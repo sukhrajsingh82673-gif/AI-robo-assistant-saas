@@ -24,13 +24,13 @@
       "is_symlink": false
     },
     ".github/dependabot.yml": {
-      "sha256": "7f8f2338ac1c9f7977ea914f025969723d35939d02072d40553a4691684e0acb",
-      "size": 666,
+      "sha256": "1f7db4dcc6d18797decf3ccbdd5fd854f4b07a29ff8caf237359d1362008d666",
+      "size": 1192,
       "is_symlink": false
     },
     ".github/workflows/ci.yml": {
-      "sha256": "02df5c6fad390c1f04f1f66f6e64ec7f8096bd64b527e9e9f3e7d6b7cc5b28af",
-      "size": 20494,
+      "sha256": "629bfcbfa41ce41322d3ca71f54aa605f27f3f2c25628c31ec3bcded735e715a",
+      "size": 20090,
       "is_symlink": false
     },
     ".github/workflows/ci_cd.yml": {
@@ -59,8 +59,8 @@
       "is_symlink": false
     },
     ".gitignore": {
-      "sha256": "81c5469041326945aad09e0a9715079392258b33db98c35f3ba3d14d7d7253ad",
-      "size": 1209,
+      "sha256": "32a854cd2933021ee1cc89d9d3d6d8f1788111f1ec1b87f1d042adecdd09e051",
+      "size": 1379,
       "is_symlink": false
     },
     ".gitleaks.toml": {
@@ -94,8 +94,8 @@
       "is_symlink": false
     },
     "README.md": {
-      "sha256": "7fd488d85068200b66c5b77669fdde365761a3b5e1d04f49a50da7d67c6e0c8a",
-      "size": 12732,
+      "sha256": "3fa0111ca0d8bd439a8eee36e28ef2f8509cc9e916f978535a660555c6abde2a",
+      "size": 14623,
       "is_symlink": false
     },
     "THIRD_PARTY_LICENSES.md": {

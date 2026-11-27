@@ -1,0 +1,92 @@
+# ZONATA Security: Protected Paths Policy (Step 10 Preservation & Rule 85 Fix Lane)
+# Steps 1 to 9 are frozen under tag `step10-baseline` (commit 4017ba8 on green main; step9-final anchored at bb1fdba).
+# Any modification to protected Step 1-9 files during Step 10 requires a signed Rule 85 `fix-<id>` change request.
+
+version: "zonata.protected_paths/v4"
+governing_rule: "Rule 85 (Step 10 Fix Lane & Cumulative Steps 1-9 Preservation)"
+status: "FROZEN"
+baseline_tag: "step10-baseline"
+baseline_commit: "4017ba8"
+step9_anchor_tag: "step9-final"
+step9_anchor_commit: "bb1fdba"
+
+protected_directories:
+  - "core/"
+  - "models/"
+  - "db/"
+  - "scripts/"
+  - "web/"
+  - "tests/"
+  - "storage/"
+  - ".github/workflows/"
+  - "packs/"
+  - "docs/adr/"
+  - "migrations/"
+  - "sdk/"
+
+protected_files:
+  - "api_server.py"
+  - "requirements.txt"
+  - "pytest.ini"
+  - "Dockerfile"
+  - "docker-compose.yml"
+  - "docker-compose.dev.yml"
+  - "docker-compose.prod.yml"
+  - ".github/workflows/ci.yml"
+  - "README.md"
+  - "LICENSE"
+  - "PROJECT_MEMORY.md"
+  - "SECURITY.md"
+  - "openapi_v9_public.json"
+
+# Explicit additive namespaces and outputs permitted for Step 10 (10A-10H)
+allowed_step10_paths:
+  - "core/readiness/"
+  - "security/fix_requests/"
+  - "security/protected_paths_step10.yaml"
+  - "docs/baselines/STEP1-9_BASELINE.json"
+  - "docs/reports/DEPARTMENT_CAPABILITY_STATUS.md"
+  - "docs/reports/GAP_REGISTER.md"
+  - "docs/reports/EXTERNAL_EVIDENCE_INDEX.md"
+  - "docs/reports/LAUNCH_READINESS_REPORT.md"
+  - "docs/reports/STEP10_REPORT.md"
+  - "docs/reviews/step10*"
+  - "docs/runbooks/"
+  - "docs/operations/"
+  - "docs/pilot/"
+  - "docs/security/PENTEST_SCOPE.md"
+  - "docker/docker-compose.integration.yml"
+  - "scripts/generate_step9_baseline.py"
+  - "scripts/generate_department_status.py"
+  - "scripts/generate_gap_register.py"
+  - "scripts/step10_lifecycle.py"
+  - "scripts/run_soak.py"
+  - "scripts/launch_readiness.py"
+  - "tests/test_preservation_step10.py"
+  - "tests/test_step10*"
+  - ".github/workflows/ci-step10.yml"
+
+# Pre-10A open-source repository security posture hardening present before cutting Step 10A
+pre_step10_working_tree_hardening:
+  - ".github/CODEOWNERS"
+  - ".github/dependabot.yml"
+  - ".github/workflows/ci.yml"
+  - ".github/workflows/codeql.yml"
+  - ".github/workflows/dependency-review.yml"
+  - ".github/workflows/scorecard.yml"
+  - ".gitignore"
+  - "README.md"
+  - "SECURITY.md"
+  - "docs/security/SECURITY_POSTURE.md"
+  - "security/protected_paths.yaml"
+  - "docs/baselines/STEP1-5_BASELINE.json"
+  - "docs/baselines/STEP1-6_BASELINE.json"
+  - "docs/baselines/STEP1-7_BASELINE.json"
+  - "docs/baselines/STEP1-8_BASELINE.json"
+
+enforcement:
+  deny_modifications_to_baseline_files_without_fix_request: true
+  require_signed_fix_request_for_protected: true
+  deny_deletions_of_baseline_files: true
+  deny_destructive_ddl_migrations: true
+  evolution_flag_default: false

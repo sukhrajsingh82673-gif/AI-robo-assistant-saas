@@ -1,12 +1,17 @@
 # ZONATA — Autonomous AI Company Operating System
 
-[![CI Pipeline](https://github.com/sukhrajsingh82673-gif/AI-robo-assistant-saas/actions/workflows/ci.yml/badge.svg)](https://github.com/sukhrajsingh82673-gif/AI-robo-assistant-saas/actions/workflows/ci.yml)
+[![CI](https://github.com/sukhrajsingh82673-gif/AI-robo-assistant-saas/actions/workflows/ci.yml/badge.svg)](https://github.com/sukhrajsingh82673-gif/AI-robo-assistant-saas/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/sukhrajsingh82673-gif/AI-robo-assistant-saas/actions/workflows/codeql.yml/badge.svg)](https://github.com/sukhrajsingh82673-gif/AI-robo-assistant-saas/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/sukhrajsingh82673-gif/AI-robo-assistant-saas/badge)](https://securityscorecards.dev/viewer/?uri=github.com/sukhrajsingh82673-gif/AI-robo-assistant-saas)
+[![Security Policy](https://img.shields.io/badge/security-policy-blue)](SECURITY.md)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Node](https://img.shields.io/badge/node-20%2B-green)
 ![OpenAPI](https://img.shields.io/badge/OpenAPI-3.1.0-brightgreen)
-![Release Status](https://img.shields.io/badge/status-Step%209%20Product%20Readiness%20Certified-success)
+![Release Status](https://img.shields.io/badge/release-restricted%20pilot%20GO-yellow)
 
 **A governed AI workforce, enterprise operations, and developer platform.** Define a company; ZONATA provisions an executive hierarchy (AI CEO, C-suite roles, departments, and outcome-owning AI employees), orchestrates work across 10 functional departments and 88 UN ISIC Rev. 4 industry divisions, filters every side effect through policy/authority/budget gates, and seals outcomes into a cryptographic evidence ledger.
+
+> **Release status:** Restricted production pilot — **GO**. Public GA — **NO-GO** until the owner actions in [`RELEASE_BLOCKER_LEDGER.md`](docs/reports/RELEASE_BLOCKER_LEDGER.md) are completed.
 
 > **Verification & Honesty Contract:** This README describes strictly what is implemented and verified in the repository. Unconfigured live third-party credentials (such as commercial billing gateways or customer ERPs) explicitly report `NOT_CONFIGURED` or `NOT_IMPLEMENTED`, and live PostgreSQL 16 / container contracts require CI or Docker environments rather than lightweight local SQLite runs. Authoritative evidence lives in [`docs/reports/`](docs/reports/).
 
@@ -140,6 +145,8 @@ docker compose -f docker-compose.prod.yml config --quiet
 | `openapi_v4.json` – `openapi_v9_public.json` | Versioned OpenAPI specifications (including OpenAPI 3.1.0 Public API v1) |
 | `tests/` | Comprehensive unit, contract, preservation, security, chaos, and scenario test suite (250 test files) |
 
+> **Repository hygiene:** Historical Step 1–5 files are retained because the preservation contract is cryptographic. Cleanup is additive and must pass the preservation and git-diff gates; deleting a baseline file is treated as a security violation.
+
 ---
 
 ## Core Governance Invariants
@@ -152,6 +159,18 @@ docker compose -f docker-compose.prod.yml config --quiet
 6. **UX Honesty & Regulatory Readiness (Rule 84 & ADR 0057):** Automated Dead-Control Detector checks, WCAG 2.2 AA quality gates (`DRAFT_ACR_VPAT.md`), EU Data Act zero-fee export, and CRA 24h/72h incident runbooks.
 
 ---
+
+## Security & Cyber Assurance
+
+- **Security posture and control matrix:** [`docs/security/SECURITY_POSTURE.md`](docs/security/SECURITY_POSTURE.md)
+- **Vulnerability disclosure:** [`SECURITY.md`](SECURITY.md) — private GitHub Security Advisories only.
+- **Threat model:** [`docs/architecture/22_SECURITY_THREAT_MODEL.md`](docs/architecture/22_SECURITY_THREAT_MODEL.md)
+- **Incident response / CRA runbook:** [`docs/security/CRA_INCIDENT_RUNBOOK.md`](docs/security/CRA_INCIDENT_RUNBOOK.md)
+- **Automated gates:** gitleaks, CodeQL, Dependency Review, OpenSSF Scorecard, pip-audit, CycloneDX SBOM, AST policy linters, preservation tests.
+
+The repository is intentionally honest about runtime boundaries: browser and desktop automation report
+`NOT_IMPLEMENTED` where no live backend exists, billing/payments run in sandbox until owner credentials
+are supplied, and PostgreSQL RLS is verified only in a correctly provisioned production database.
 
 ## Documentation, Contributing & Security
 

@@ -49,6 +49,10 @@ allowed_step6_paths:
   - "tests/test_step6_*"
   - "scripts/step6_*"
   - ".github/workflows/ci-evolution.yml"
+  - ".github/workflows/codeql.yml"
+  - ".github/workflows/scorecard.yml"
+  - ".github/workflows/dependency-review.yml"
+  - ".github/CODEOWNERS"
 
 # Authorized security-remediation edits to Step 1-5 files. Each path was
 # reviewed, fixed, and re-sealed in docs/baselines/STEP1-5_BASELINE.json.
@@ -167,6 +171,7 @@ remediated_step5_paths:
 
   - "tests/test_preservation_step9.py"
 
+  - ".github/dependabot.yml"
   - ".github/workflows/ci.yml"
 
   - ".github/workflows/ci_cd.yml"
@@ -180,6 +185,7 @@ remediated_step5_paths:
   - ".gitignore"
 
   - "README.md"
+  - "SECURITY.md"
 
   - "core/db.py"
 

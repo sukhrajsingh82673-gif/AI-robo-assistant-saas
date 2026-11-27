@@ -1,0 +1,11 @@
+# Default owner for the repository.
+* @sukhrajsingh82673-gif
+
+# Security-sensitive surfaces require explicit owner review.
+/.github/ @sukhrajsingh82673-gif
+/security/ @sukhrajsingh82673-gif
+/core/identity/ @sukhrajsingh82673-gif
+/core/authority/ @sukhrajsingh82673-gif
+/core/secret_vault.py @sukhrajsingh82673-gif
+/migrations/ @sukhrajsingh82673-gif
+/docs/baselines/ @sukhrajsingh82673-gif

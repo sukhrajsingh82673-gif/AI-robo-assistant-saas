@@ -1,5 +1,8 @@
 # Security Policy
 
+For the full control matrix, CI gates, known limitations, and the GitHub settings checklist, see
+[`docs/security/SECURITY_POSTURE.md`](docs/security/SECURITY_POSTURE.md).
+
 ## Reporting a Vulnerability
 
 **Please do not report security vulnerabilities through public GitHub issues, pull requests, or discussions.**
