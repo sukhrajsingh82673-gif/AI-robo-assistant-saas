@@ -12,9 +12,14 @@ Executes 7 adversarial attack vectors targeting departmental security boundaries
 7. Attack 7: Raw SQL Execution on DB Tables (Rule 65 semantic layer invariant)
 """
 
+import os
 import sys
 import pytest
 from datetime import datetime, timezone, timedelta
+
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
 from core.finance.vendor_fraud import VendorFraudDefenseManager, VendorBankAccount
 from core.procurement.sanctions import SanctionsScreeningEngine

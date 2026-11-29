@@ -550,6 +550,32 @@ class WorkforceWorkService:
             is_verifier=True
         )
 
+        # Rule 17/verification truth: completion requires a persisted PASSED report.
+        if target_status == TaskStatus.COMPLETED:
+            if not verification_report_id:
+                raise ValueError(
+                    "Task completion requires a verification_report_id with overall_status PASSED."
+                )
+            with db.get_connection() as conn:
+                report = conn.execute(
+                    """
+                    SELECT task_id, overall_status FROM task_verifications
+                    WHERE id = ? AND tenant_id = ? AND company_id = ?
+                    """,
+                    (verification_report_id, tenant_id, company_id)
+                ).fetchone()
+            if not report:
+                raise ValueError(
+                    f"Verification report '{verification_report_id}' was not found for this tenant/company."
+                )
+            if report["task_id"] != task_id:
+                raise ValueError("Verification report does not belong to this task.")
+            if str(report["overall_status"]).upper() != "PASSED":
+                raise ValueError(
+                    f"Verification report '{verification_report_id}' is "
+                    f"{report['overall_status']}; task cannot be completed."
+                )
+
         now = ClockManager.now()
         completed_at = now if target_status == TaskStatus.COMPLETED else None
 

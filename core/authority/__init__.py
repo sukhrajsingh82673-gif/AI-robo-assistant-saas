@@ -53,49 +53,44 @@ from core.authority.autonomy import (
 )
 
 
+def _apply_authority_migrations(conn: Any, root_dir: pathlib.Path) -> None:
+    is_sqlite = getattr(db, "dialect", None) == DatabaseDialect.SQLITE
+    dialect_dir = "common" if is_sqlite else "pg"
+    if not db.pg_tables_ready(
+        conn,
+        "policy_decisions",
+        "authority_profiles",
+        "authority_delegations",
+        "action_approvals",
+        "company_constitutions",
+    ):
+        sql_path = root_dir / "migrations" / dialect_dir / "0020_action_gateway_and_authority.sql"
+        if sql_path.exists():
+            if is_sqlite and hasattr(conn, "executescript"):
+                conn.executescript(sql_path.read_text(encoding="utf-8"))
+            else:
+                conn.execute(sql_path.read_text(encoding="utf-8"))
+    if not db.pg_tables_ready(conn, "company_spend_budgets", "authority_spend_ledger"):
+        m0036 = root_dir / "migrations" / dialect_dir / "0036_step10_spend_budgets_and_ledger.sql"
+        if m0036.exists():
+            if is_sqlite and hasattr(conn, "executescript"):
+                conn.executescript(m0036.read_text(encoding="utf-8"))
+            else:
+                conn.execute(m0036.read_text(encoding="utf-8"))
+    spend_budget_guard._ensure_table(conn)
+    authority_profile_manager._ensure_spend_ledger(conn)
+
+
 def ensure_authority_tables(conn: Optional[Any] = None) -> None:
-    """Ensures policy_decisions, authority_profiles, authority_delegations, action_approvals, and company_constitutions exist."""
-    migration_file = "0020_action_gateway_and_authority.sql"
+    """Ensures policy_decisions, authority_profiles, spend budgets/ledger, and approvals exist."""
     root_dir = pathlib.Path(__file__).resolve().parent.parent.parent
-
     if conn is not None:
-        if not db.pg_tables_ready(
-            conn,
-            "policy_decisions",
-            "authority_profiles",
-            "authority_delegations",
-            "action_approvals",
-            "company_constitutions",
-        ):
-            if hasattr(conn, "executescript") and getattr(db, "dialect", None) == DatabaseDialect.SQLITE:
-                sql_path = root_dir / "migrations" / "common" / migration_file
-                if sql_path.exists():
-                    conn.executescript(sql_path.read_text(encoding="utf-8"))
-            else:
-                sql_path = root_dir / "migrations" / "pg" / migration_file
-                if sql_path.exists():
-                    conn.execute(sql_path.read_text(encoding="utf-8"))
-        spend_budget_guard._ensure_table(conn)
+        _apply_authority_migrations(conn, root_dir)
         return
-
     with db.get_connection() as connection:
-        if not db.pg_tables_ready(
-            connection,
-            "policy_decisions",
-            "authority_profiles",
-            "authority_delegations",
-            "action_approvals",
-            "company_constitutions",
-        ):
-            if getattr(db, "dialect", None) == DatabaseDialect.SQLITE:
-                sql_path = root_dir / "migrations" / "common" / migration_file
-                if sql_path.exists():
-                    connection.executescript(sql_path.read_text(encoding="utf-8"))
-            else:
-                sql_path = root_dir / "migrations" / "pg" / migration_file
-                if sql_path.exists():
-                    connection.execute(sql_path.read_text(encoding="utf-8"))
-        spend_budget_guard._ensure_table(connection)
+        _apply_authority_migrations(connection, root_dir)
+        if getattr(db, "dialect", None) == DatabaseDialect.SQLITE:
+            connection.commit()
 
 
 # Ensure tables on initial import

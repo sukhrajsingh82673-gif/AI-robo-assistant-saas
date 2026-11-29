@@ -1,27 +1,185 @@
 # Antigravity Step 10: Release-Candidate Qualification & Go-Live Gate Report
 
-## Executive Summary
-This report records continuous execution, preservation checks, rule-governed fixes, multi-service integration readiness, lifecycle and fault-injection drills, external audit trackers, pilot readiness controls, and the evidence-driven Go-Live Gate on branch `step10-release-candidate` (branched from green consolidated `main` `4017ba8`, tagged `step10-baseline`; `step9-final` preserved at `bb1fdba`).
+**Branch:** `step10-release-candidate`  
+**Baseline:** `step10-baseline` = `4017ba8`  
+**10A commit:** `417723e`  
+**Evaluated:** 2026-11-29  
+**Launch status:** `NOT_READY`  
+**Automated GO emitted:** `false`
 
-> [!IMPORTANT]
-> Per Rules 86 and 87, neither the builder nor the software declares a production go decision. The Go-Live Gate in `scripts/launch_readiness.py` computes status strictly from recorded evidence (`NOT_READY` or `READY_FOR_OWNER_GO_DECISION`), leaving human commissioning, external audits, N>=7 day hosted soak execution, and the final launch decision solely with the Owner.
+> The gate never emits `GO`. Its strongest possible result is
+> `READY_FOR_OWNER_GO_DECISION`. External audits, the hosted 7-day soak,
+> pilot signatures, and the final go/no-go decision remain owner actions.
 
----
+## 1. Executive Summary
 
-## Sub-Step 10A: Preflight Gate Check, Preservation Extension & Generated Gap Register
+Step 10A is committed and independently reviewed as **PASS**. Steps 10B–10G are
+implemented in this change set with automated tests, but Step 10B still lacks
+branch CI evidence and all six Rule 85 fix requests remain unsigned. The
+7-day hosted soak, external evidence, operations drills, and pilot gate are
+**not** complete. The launch gate therefore returns **NOT_READY** with
+**61 blockers** and `go_emitted: false`.
 
-### 1. Preflight Gate Check (Rule 10A.1 — Stopped & Reported to Owner)
-- **Consolidated `main` (`4017ba8`):** All 4 `main` GitHub Actions workflows passed (`45931419868`, `45931419960`, `45931419967`, `45931419905`). `ci-evolution.yml` passed on `step6-evolution` (`45339637149`).
-- **Step 6 Exposure & Rotation Artifacts:** [`docs/security/PUBLIC_EXPOSURE_REPORT.md`](file:///data/data/com.termux/files/home/AI-robo-assistant-saas/docs/security/PUBLIC_EXPOSURE_REPORT.md) and [`docs/security/OWNER_ROTATION_ATTESTATION.md`](file:///data/data/com.termux/files/home/AI-robo-assistant-saas/docs/security/OWNER_ROTATION_ATTESTATION.md) (`ATTESTED AND RECORDED`, `2026-11-24T06:45:00Z`) are on file.
-- **Disclosed Gate Findings & Owner-Approved Resolutions:**
-  1. Unmerged Step 2 (`d25b13b..9674f85`) and Step 3 (`5ea23d1`) security/budget commits (`NOT_ANCESTOR` of `main`) queued for formal Rule 85 `fix-<id>` porting in 10B without modifying `main`.
-  2. Baseline anchored at `step10-baseline` (`4017ba8`, keeping `step9-final` at `bb1fdba`), covering 2,364 Steps 1–9 files in [`docs/baselines/STEP1-9_BASELINE.json`](file:///data/data/com.termux/files/home/AI-robo-assistant-saas/docs/baselines/STEP1-9_BASELINE.json).
-  3. Generated missing [`docs/reports/DEPARTMENT_CAPABILITY_STATUS.md`](file:///data/data/com.termux/files/home/AI-robo-assistant-saas/docs/reports/DEPARTMENT_CAPABILITY_STATUS.md) programmatically and logged `PUBLIC` visibility (`private: False`), unprotected `main`, `ci-departments.yml` history, and human external audits/soak as explicit launch blockers in [`docs/reports/GAP_REGISTER.md`](file:///data/data/com.termux/files/home/AI-robo-assistant-saas/docs/reports/GAP_REGISTER.md).
+| Sub-step | Implementation | Automated tests | Gate status | Remaining blocker |
+| :--- | :---: | :---: | :--- | :--- |
+| 10A | Committed `417723e` | `10 passed` | **PASS** | None |
+| 10B | This change set | `54 passed` (Step 10 suite) | **CONDITIONAL** | Branch CI + 6 fix signatures |
+| 10C | This change set | Included above | **FAIL** | 7-day hosted soak not run |
+| 10D | This change set | Included above | **FAIL** | 0/12 external evidence supplied |
+| 10E | This change set | Included above | **FAIL** | 6 drills not run |
+| 10F | This change set | Included above | **FAIL** | 2/12 pilot criteria pass |
+| 10G | This change set | Included above | **FAIL** | 61 launch blockers |
+| 10H | This report | `54 passed` + legacy `7 passed` | **NOT_READY** | Owner/external evidence |
 
-### 2. Preservation & Data-Driven Gap Artifacts
-- Policy: [`security/protected_paths_step10.yaml`](file:///data/data/com.termux/files/home/AI-robo-assistant-saas/security/protected_paths_step10.yaml)
-- Baseline Manifest: [`docs/baselines/STEP1-9_BASELINE.json`](file:///data/data/com.termux/files/home/AI-robo-assistant-saas/docs/baselines/STEP1-9_BASELINE.json) (2,364 files)
-- Engines & Generators: [`core/readiness/preservation.py`](file:///data/data/com.termux/files/home/AI-robo-assistant-saas/core/readiness/preservation.py), [`core/readiness/department_status.py`](file:///data/data/com.termux/files/home/AI-robo-assistant-saas/core/readiness/department_status.py), [`core/readiness/gap_register.py`](file:///data/data/com.termux/files/home/AI-robo-assistant-saas/core/readiness/gap_register.py)
-- Generated Registers: [`docs/reports/DEPARTMENT_CAPABILITY_STATUS.md`](file:///data/data/com.termux/files/home/AI-robo-assistant-saas/docs/reports/DEPARTMENT_CAPABILITY_STATUS.md) (10 domains, 0 production `DepartmentBasePort` adopters), [`docs/reports/GAP_REGISTER.md`](file:///data/data/com.termux/files/home/AI-robo-assistant-saas/docs/reports/GAP_REGISTER.md) (126 items: 51 launch-blocking, 75 non-blocking; breakdown: `capability`: 17, `connector`: 23, `department`: 13, `external_audit`: 4, `industry_overlay`: 21, `jurisdiction`: 30, `operations_soak`: 2, `security_exposure`: 3, `step_report`: 13)
-- Post-Audit Hardening (reviewer `01a0df61`): fixed `DepartmentBasePort` self-count (`0` non-test adopters), captured `Sandbox=Yes` (`capability:workflow_engine`), removed premature non-existent `EXTERNAL_EVIDENCE_INDEX.md` reference, preserved interior `*` wildcards, loaded allowed Step 10 path rules dynamically with `git diff step10-baseline` enforcement, and hardened Markdown cell escaping plus `category`/`source` validation.
-- Verification: `pytest tests/test_step6_preservation_contract.py tests/test_preservation_step7.py tests/test_preservation_step8.py tests/test_preservation_step9.py tests/test_preservation_step10.py tests/test_step10a_gap_register.py -v` -> **30 passed in 5.49s** (observed failing-first with 7 failed, 3 errors before implementation); `scripts/anti_bypass_linter.py` and `scripts/anti_evasion_linter.py` -> `[PASS]`.
+## 2. Sub-Step 10A — Preflight, Preservation & Gap Register
+
+- Commit `417723e` contains the Step 1–9 baseline extension, generated gap
+  register, baseline generators, and the pre-existing open-source hardening.
+- Independent review: `docs/reviews/step10-10a-review.md` → **PASS**.
+- `STEP1-9_BASELINE.json`: `2,361` verified entries + `3` dynamic skips =
+  `2,364` total.
+- 10A tests: `10 passed`.
+- Generators regenerate byte-identically; preservation diff passed with `31`
+  allowed changes.
+- Main `4017ba8` had four successful GitHub Actions runs. At evaluation time the Step 10 branch
+  still had **zero** runs.
+
+## 3. Sub-Step 10B — Fix Lane, Integration Environment & Contracts
+
+### Implemented
+- `core/readiness/fix_lane.py`, `scripts/check_fix_lane.py`, and
+  `security/fix_requests/fix-001..fix-006.md`.
+- `core/readiness/integration_env.py`: Compose validation, pinned-image and
+  plaintext-secret checks, tenant/company bootstrap, durable spend budgets, and
+  process-local flag hydration.
+- `docker/docker-compose.integration.yml`, isolated status cell, DB role init,
+  OpenBao/Keycloak config, and `.github/workflows/ci-step10.yml`.
+- Additive migrations `0036`/`0037` for spend budgets and company-scoped agent
+  certification.
+
+### Review blockers addressed
+| Blocker | Fix |
+| :--- | :--- |
+| B1 process-local flags/caps | `ensure_integration_bootstrap()` in API and worker; `fix-006` |
+| B2 status probe missing deps | probe imports moved out of Compose validator; stdlib-only path; host mapping |
+| B3 main stack never booted | CI boots the main Compose cell, waits for `/readyz`, captures logs, tears down |
+| B4 plaintext CI credentials | trust auth for CI Postgres; KMS generated in-step |
+| B5 psql interpolation in `DO` | `format(...)` + `\gexec` role creation |
+| B6 no branch CI | **Still open** — branch not pushed |
+
+### Evidence
+- Step 10 suite: **`54 passed`**.
+- Anti-bypass linter: **PASS**.
+- Anti-evasion linter: **PASS**.
+- `scripts/check_fix_lane.py`: exits `1` only because `fix-001..fix-006` await
+  external OpenCode approval digests and owner signatures.
+- 10B review remains **FAIL** until B6 and signatures are resolved; see the
+  addendum in `docs/reviews/step10-10b-review.md`.
+
+## 4. Sub-Step 10C — Lifecycle & Soak
+
+- `core/readiness/lifecycle.py`: restart-safe append-only JSONL recorder,
+  event-id deduplication, secret-leak detection, approval-bypass detection,
+  Compose command builders, HTTP health probes, and fail-closed command
+  execution.
+- `scripts/step10_lifecycle.py`: `up`, `down`, `reset`, `health`, `soak`,
+  `status`.
+- `scripts/run_soak.py`: restart-safe soak entry point.
+- Local short soak against a real local HTTP endpoint: **PASS**, `24` events,
+  `0` duplicate event ids, `2s` observed. The local 2-second artifact is
+  intentionally not retained as qualification evidence.
+- **Not done:** the required hosted 7-day soak. The gate correctly rejects the
+  2-second local run.
+
+## 5. Sub-Step 10D — External Evidence
+
+- `core/readiness/external_evidence.py`: parses the owner-maintained index and
+  fails closed on missing, unowned, unsupplied, future-dated, or expired rows.
+- `docs/reports/EXTERNAL_EVIDENCE_INDEX.md`: all 12 required rows are
+  `NOT_SUPPLIED`, each with an accountable owner role.
+- Validator result: **FAIL**, `0/12` supplied, `12` blockers.
+- No evidence was fabricated.
+
+## 6. Sub-Step 10E — Operations
+
+- Ten runbooks under `docs/operations/`: database restore, regional failover,
+  queue drain, provider outage, security incident, key compromise, customer
+  communications, rollback, on-call escalation, and backup/restore drill.
+- `docs/operations/ONCALL_ROTA.md` names the required paging/escalation fields;
+  the paging provider remains `UNASSIGNED`.
+- `docs/operations/DRILL_RESULTS.json`: six drills, all `NOT_RUN`.
+- `core/readiness/operations_readiness.py` generates
+  `docs/operations/OPERATIONS_READINESS_REPORT.md`.
+- Validator result: **FAIL**, `25` blockers.
+
+## 7. Sub-Step 10F — Pilot
+
+- `core/readiness/pilot_readiness.py` evaluates 12 criteria from artifacts, not
+  hardcoded booleans. It never emits `GO`.
+- Toolkit added: `PILOT_TOOLKIT.md`, `PILOT_TERMS.md`, `SUPPORT_RUNBOOK.md`,
+  `INCIDENT_COMMS.md`, `DPIA_PILOT_TEMPLATE.md`,
+  `SECURITY_QUESTIONNAIRE.md`, `EXIT_PLAN.md`, and
+  `PILOT_EVIDENCE_PACK.md`.
+- Current result: **NOT_READY**, `2/12` criteria pass (`CRIT-01` baseline and
+  `CRIT-11` charter template). Missing shadow-mode, kill-switch, exit, SOC 2 /
+  ISO, tax, RLS, residency, and gatekeeper evidence.
+- Legacy Step 8 pilot tests still pass (`7 passed`); the Step 10F strict gate is
+  the authoritative launch input.
+
+## 8. Sub-Step 10G — Launch Gate
+
+- `core/readiness/launch_gate.py` and `scripts/launch_readiness.py`.
+- Consumes 10A–10F artifacts plus the Rule 85 fix lane.
+- Current result: **NOT_READY**, `61` blockers, `go_emitted: false`.
+- Gate breakdown:
+  - `10A` PASS
+  - `10B` PASS
+  - `10C` FAIL (soak below 7 days)
+  - `10D` FAIL (0/12 evidence)
+  - `10E` FAIL (6 drills not run)
+  - `10F` FAIL (2/12 criteria)
+  - `10B-FIX` FAIL (6 reviews/signatures pending)
+- `docs/reports/LAUNCH_READINESS_REPORT.md` contains the blocker list and owner
+  signature block.
+
+## 9. Sub-Step 10H — Final Qualification
+
+### Automated verification
+```text
+Step 10 suite:                 54 passed
+Legacy Step 8 pilot tests:      7 passed
+Anti-bypass linter:            PASS
+Anti-evasion linter:           PASS
+Fix-lane structural check:     PASS except unsigned approvals/signatures
+Launch gate:                   NOT_READY (61 blockers, no GO)
+```
+
+### Not verified
+- Branch CI for `step10-release-candidate` (no push; `gh` unauthenticated).
+- Main 18-service Compose boot on real CI runners.
+- Hosted 7-day soak.
+- External pentest, accessibility, legal, privacy/DPIA, SOC 2, ISO 27001, and
+  independent AI review.
+- Signed pilot charter, gatekeepers, paging provider, key-recovery shares, and
+  PITR restore drill.
+- Real PG16/RLS, Temporal, OpenBao, Keycloak, Playwright, and native desktop
+  execution in this Termux environment.
+
+## 10. Owner Actions Before Any Launch Decision
+
+1. Push `step10-release-candidate` (never `main`) and attach CI run IDs.
+2. Obtain external OpenCode Appendix A review digests and owner signatures for
+   `fix-001..fix-006`.
+3. Run the hosted 7-day soak and attach the summary.
+4. Supply all 12 external evidence rows with dates, owners, and references.
+5. Run the six operations drills and attach evidence.
+6. Complete the pilot charter, DPIA, security questionnaire, and gatekeeper
+   signatures.
+7. Re-run `scripts/launch_readiness.py`; only then may the owner decide
+   `GO` or `NO-GO`. The repository never decides this automatically.
+
+## 11. Verdict
+
+**NOT_READY.** The code and automated gates are substantially built, but Step 10
+is not qualified for launch. No production, pilot, or customer traffic should
+be enabled from this state.

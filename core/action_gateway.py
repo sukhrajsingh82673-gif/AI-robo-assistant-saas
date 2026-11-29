@@ -21,7 +21,7 @@ from core.action_envelope import ActionEnvelope, RiskClass
 from core.evidence_service import evidence_service
 from core.distributed_coordination import coordination
 from core.database_engine import engine, WorkloadType
-from core.db import db
+from core.db import db, tenant_scope
 
 from core.authority.types import (
     ActionClass,
@@ -72,11 +72,29 @@ class ZonataActionGateway:
         """Register adapter executor for specific capability prefixes (e.g. 'nango.', 'mcp.', 'browser.')."""
         self._subsystem_executors[prefix] = executor_fn
 
+    @staticmethod
+    def _spend_amount_minor_units(envelope: ActionEnvelope) -> int:
+        amount = envelope.spend_amount_minor_units or (
+            envelope.parameters.get("amount_minor_units", 0) if envelope.parameters else 0
+        )
+        if amount == 0 and envelope.parameters and "amount_usd" in envelope.parameters:
+            from decimal import Decimal
+            amount = int(Decimal(str(envelope.parameters["amount_usd"])) * 100)
+        return int(amount or 0)
+
+    @staticmethod
+    def _budget_category(envelope: ActionEnvelope) -> str:
+        return (envelope.parameters.get("budget_category") if envelope.parameters else None) or "OPERATING"
+
     # =========================================================================
     # CANONICAL 9-STEP POLICY DECISION GATE (OpenCode Step 2C)
     # =========================================================================
 
     def evaluate_decision_gate(self, envelope: ActionEnvelope) -> PolicyDecisionResult:
+        with tenant_scope(envelope.tenant_id, envelope.company_id):
+            return self._evaluate_decision_gate(envelope)
+
+    def _evaluate_decision_gate(self, envelope: ActionEnvelope) -> PolicyDecisionResult:
         """
         Evaluates the fixed 9-step policy decision order.
         First denial wins. Every decision is stored as a PolicyDecision and sealed in evidence.
@@ -130,8 +148,12 @@ class ZonataActionGateway:
                         steps_path=steps_path,
                     )
         except Exception as e:
-            # Table might be missing in edge unit test, check coordination
-            pass
+            if "no such table" not in str(e).lower():
+                return self._record_and_reject(
+                    decision_id, envelope, step=1, rule_id="KILL_SWITCH_UNAVAILABLE",
+                    reason=f"Unable to evaluate kill switch state: {e}",
+                    steps_path=steps_path,
+                )
 
         killed, reason = coordination.is_killed("AGENT", envelope.agent_id)
         if killed:
@@ -184,8 +206,13 @@ class ZonataActionGateway:
                             reason=f"Tenant '{envelope.tenant_id}' is suspended/inactive.",
                             steps_path=steps_path,
                         )
-        except Exception:
-            pass
+        except Exception as e:
+            if "no such table" not in str(e).lower():
+                return self._record_and_reject(
+                    decision_id, envelope, step=2, rule_id="COMPANY_STATUS_UNAVAILABLE",
+                    reason=f"Unable to verify company/tenant status: {e}",
+                    steps_path=steps_path,
+                )
 
         steps_path.append({"step": 2, "gate": "COMPANY_STATUS", "status": "PASSED"})
 
@@ -202,7 +229,6 @@ class ZonataActionGateway:
                 steps_path=steps_path,
             )
 
-        # Capability live check
         if envelope.capability_id:
             try:
                 from core.ports import capability_truth_table
@@ -213,8 +239,12 @@ class ZonataActionGateway:
                         reason=f"Capability '{envelope.capability_id}' status is '{cap_status}' (not live)",
                         steps_path=steps_path,
                     )
-            except Exception:
-                pass
+            except Exception as e:
+                return self._record_and_reject(
+                    decision_id, envelope, step=3, rule_id="CAPABILITY_TRUTH_UNAVAILABLE",
+                    reason=f"Unable to verify capability truth for '{envelope.capability_id}': {e}",
+                    steps_path=steps_path,
+                )
 
         steps_path.append({"step": 3, "gate": "CAPABILITY_TRUTH", "status": "PASSED"})
 
@@ -304,13 +334,8 @@ class ZonataActionGateway:
             if "max_single_spend_usd" in del_scope:
                 effective_single_limit = del_scope["max_single_spend_usd"]
 
-        # Spend amount calculation in USD and minor units
-        spend_amount_cents = envelope.spend_amount_minor_units or (
-            envelope.parameters.get("amount_minor_units", 0) if envelope.parameters else 0
-        )
-        if spend_amount_cents == 0 and envelope.parameters and "amount_usd" in envelope.parameters:
-            spend_amount_cents = int(float(envelope.parameters["amount_usd"]) * 100)
-
+        # Spend amount calculation using exact Decimal minor units
+        spend_amount_cents = self._spend_amount_minor_units(envelope)
         spend_usd = spend_amount_cents / 100.0
 
         # Check ledger posting threshold (Step 1 posting policy merged into ActionGateway)
@@ -331,14 +356,29 @@ class ZonataActionGateway:
                     steps_path=steps_path,
                 )
 
+        principal_id = envelope.principal_id or envelope.agent_id
+        if spend_amount_cents > 0 and not authority_profile_manager.check_monthly_limit(
+            envelope.tenant_id, envelope.company_id, principal_id,
+            spend_amount_cents, profile.get("monthly"),
+        ):
+            return self._record_and_reject(
+                decision_id, envelope, step=5, rule_id="MONTHLY_LIMIT_EXCEEDED",
+                reason=(
+                    f"Spend of {spend_amount_cents} minor units would exceed the monthly "
+                    f"limit for principal '{principal_id}'."
+                ),
+                steps_path=steps_path,
+            )
+
         steps_path.append({"step": 5, "gate": "AUTHORITY_PROFILE", "status": "PASSED"})
 
         # ---------------------------------------------------------------------
-        # Step 6: Budget reservation (Rule 20, concurrency-safe)
+        # Step 6: Budget availability (Rule 20). Actual reservation happens
+        # immediately before execution so rejected actions never consume budget.
         # ---------------------------------------------------------------------
         if spend_amount_cents > 0:
-            category = (envelope.parameters.get("budget_category") if envelope.parameters else None) or "OPERATING"
-            budget_ok = spend_budget_guard.reserve_and_spend(
+            category = self._budget_category(envelope)
+            budget_ok = spend_budget_guard.check_available(
                 envelope.tenant_id, envelope.company_id, category, spend_amount_cents
             )
             if not budget_ok:
@@ -348,7 +388,7 @@ class ZonataActionGateway:
                     steps_path=steps_path,
                 )
 
-        steps_path.append({"step": 6, "gate": "BUDGET_RESERVATION", "status": "PASSED"})
+        steps_path.append({"step": 6, "gate": "BUDGET_AVAILABILITY", "status": "PASSED"})
 
         # ---------------------------------------------------------------------
         # Step 7: Segregation of duties (requester != maker != approver)
@@ -371,8 +411,13 @@ class ZonataActionGateway:
                                 reason=f"Self-approval strictly refused: Approver '{app_id}' cannot be requester '{req_id}' or maker '{mkr_id}'",
                                 steps_path=steps_path,
                             )
-            except Exception:
-                pass
+            except Exception as e:
+                if "no such table" not in str(e).lower():
+                    return self._record_and_reject(
+                        decision_id, envelope, step=7, rule_id="APPROVAL_LOOKUP_UNAVAILABLE",
+                        reason=f"Unable to verify segregation of duties: {e}",
+                        steps_path=steps_path,
+                    )
 
         steps_path.append({"step": 7, "gate": "SEGREGATION_OF_DUTIES", "status": "PASSED"})
 
@@ -536,6 +581,12 @@ class ZonataActionGateway:
                 )
                 conn.commit()
         except Exception as e:
+            err_msg = str(e).lower()
+            if allowed and "foreign key" not in err_msg and "no such table" not in err_msg:
+                raise ActionGatewayRejection(
+                    step_number, "DECISION_RECORD_FAILED",
+                    f"Allowed decision could not be persisted: {e}",
+                )
             logger.debug(f"Failed to record policy decision: {e}")
 
         # Seal in evidence ledger
@@ -559,7 +610,12 @@ class ZonataActionGateway:
                 verification_state="VERIFIED" if allowed else "REJECTED",
             )
             return ev_receipt.get("event_id")
-        except Exception:
+        except Exception as e:
+            if allowed:
+                raise ActionGatewayRejection(
+                    step_number, "EVIDENCE_SEAL_FAILED",
+                    f"Allowed decision could not be sealed in the evidence ledger: {e}",
+                )
             return None
 
     # =========================================================================
@@ -609,6 +665,10 @@ class ZonataActionGateway:
     # =========================================================================
 
     def execute_action(self, envelope: ActionEnvelope) -> Dict[str, Any]:
+        with tenant_scope(envelope.tenant_id, envelope.company_id):
+            return self._execute_action(envelope)
+
+    def _execute_action(self, envelope: ActionEnvelope) -> Dict[str, Any]:
         """
         Execute an ActionEnvelope through the canonical 20-step pipeline.
         Evaluates the mandatory 9-step decision gate before executing mutations.
@@ -655,26 +715,64 @@ class ZonataActionGateway:
         if is_duplicate:
             return previous_result
 
-        # Step 15: Execute
-        raw_result, execution_error = self._step_15_execute(envelope, credential)
+        # Step 15 (pre-flight): Reserve budget immediately before costed execution.
+        spend_amount_cents = self._spend_amount_minor_units(envelope)
+        budget_category = self._budget_category(envelope)
+        budget_reserved = False
+        if spend_amount_cents > 0:
+            budget_reserved = spend_budget_guard.reserve(
+                envelope.tenant_id, envelope.company_id, budget_category, spend_amount_cents
+            )
+            if not budget_reserved:
+                raise ActionGatewayRejection(
+                    6, "BUDGET_EXHAUSTED",
+                    f"Unable to reserve {spend_amount_cents} minor units in '{budget_category}'.",
+                )
 
-        # Step 16: Observe Real-World State
-        observation = self._step_16_observe(envelope, raw_result, execution_error)
+        try:
+            # Step 15: Execute
+            raw_result, execution_error = self._step_15_execute(envelope, credential)
 
-        # Step 17: Verify Business Reality
-        verification_status, confidence = self._step_17_verify(envelope, observation, raw_result)
+            # Step 16: Observe Real-World State
+            observation = self._step_16_observe(envelope, raw_result, execution_error)
 
-        # Step 18: Reconcile If Needed
-        reconciliation_info = self._step_18_reconcile_if_needed(envelope, verification_status, raw_result)
+            # Step 17: Verify Business Reality
+            verification_status, confidence = self._step_17_verify(envelope, observation, raw_result)
 
-        # Step 19: Seal Evidence in Distributed Merkle Ledger
-        evidence_receipt = self._step_19_seal_evidence(envelope, verification_status, raw_result, observation)
+            # Step 18: Reconcile If Needed
+            reconciliation_info = self._step_18_reconcile_if_needed(envelope, verification_status, raw_result)
 
-        # Step 20: Return Canonical Business Outcome
-        return self._step_20_return_outcome(
-            envelope, verification_status, confidence, raw_result,
-            observation, reconciliation_info, evidence_receipt,
-        )
+            # Step 19: Seal Evidence in Distributed Merkle Ledger
+            evidence_receipt = self._step_19_seal_evidence(envelope, verification_status, raw_result, observation)
+
+            # Step 20: Return Canonical Business Outcome
+            outcome = self._step_20_return_outcome(
+                envelope, verification_status, confidence, raw_result,
+                observation, reconciliation_info, evidence_receipt,
+            )
+        except Exception:
+            if budget_reserved:
+                spend_budget_guard.release(
+                    envelope.tenant_id, envelope.company_id, budget_category, spend_amount_cents
+                )
+            raise
+
+        if budget_reserved:
+            if execution_error is None:
+                spend_budget_guard.settle(
+                    envelope.tenant_id, envelope.company_id, budget_category, spend_amount_cents
+                )
+                authority_profile_manager.record_spend(
+                    envelope.tenant_id, envelope.company_id,
+                    envelope.principal_id or envelope.agent_id,
+                    spend_amount_cents,
+                )
+            else:
+                spend_budget_guard.release(
+                    envelope.tenant_id, envelope.company_id, budget_category, spend_amount_cents
+                )
+
+        return outcome
 
     # --- Step Implementations ---
 

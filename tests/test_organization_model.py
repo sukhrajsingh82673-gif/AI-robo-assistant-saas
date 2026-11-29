@@ -472,6 +472,7 @@ def test_agents_can_never_command_employees_in_gateway():
     """Proves ActionGateway Step 4 strictly enforces that agents cannot invoke or command employees."""
     tenant_id = f"ten_gw_{uuid.uuid4().hex[:8]}"
     company_id = f"cmp_gw_{uuid.uuid4().hex[:8]}"
+    _seed_tenant_and_company(tenant_id, company_id)
 
     # Envelope 1: Agent principal attempting to command an AI employee
     env_agent_to_emp = ActionEnvelope.create(

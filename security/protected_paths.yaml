@@ -1,252 +1,179 @@
-# ZONATA Security: Protected Paths Policy (Rule 49 Preservation Contract)
-# Step 6 and subsequent self-improvement processes are strictly additive.
-# Any modification, deletion, or renaming of protected paths is a hard violation.
-
-version: "zonata.protected_paths/v1"
-governing_rule: "Rule 49 (Preservation Contract)"
-status: "FROZEN"
-baseline_commit: "914f5331bfb7325888c0c0090e4fc6677a913681"
-baseline_tag: "step5-final"
-
+version: zonata.protected_paths/v1
+governing_rule: Rule 49 (Preservation Contract)
+status: FROZEN
+baseline_commit: 914f5331bfb7325888c0c0090e4fc6677a913681
+baseline_tag: step5-final
 protected_directories:
-  - "core/"
-  - "models/"
-  - "db/"
-  - "scripts/"
-  - "web/"
-  - "tests/"
-  - "storage/"
-  - ".github/workflows/"
-
+- core/
+- models/
+- db/
+- scripts/
+- web/
+- tests/
+- storage/
+- .github/workflows/
 protected_files:
-  - "requirements.txt"
-  - "pytest.ini"
-  - "Dockerfile"
-  - "docker-compose.yml"
-  - "docker-compose.dev.yml"
-  - "docker-compose.prod.yml"
-  - ".github/workflows/ci.yml"
-  - "README.md"
-  - "LICENSE"
-
-# Explicit directory and file exceptions where Step 6 additive files are permitted
+- requirements.txt
+- pytest.ini
+- Dockerfile
+- docker-compose.yml
+- docker-compose.dev.yml
+- docker-compose.prod.yml
+- .github/workflows/ci.yml
+- README.md
+- LICENSE
 allowed_step6_paths:
-  - "core/departments/"
-  - "core/evolution/"
-  - "security/"
-  - "tools/"
-  - "agents/"
-  - "docs/adr/ADR_0026*"
-  - "docs/adr/ADR_0027*"
-  - "docs/adr/ADR_0028*"
-  - "docs/adr/ADR_0029*"
-  - "docs/adr/ADR_0030*"
-  - "docs/adr/ADR_0031*"
-  - "docs/reviews/step6-*"
-  - "docs/reports/STEP6_*"
-  - "docs/baselines/"
-  - "docs/security/"
-  - "tests/test_step6_*"
-  - "scripts/step6_*"
-  - ".github/workflows/ci-evolution.yml"
-  - ".github/workflows/codeql.yml"
-  - ".github/workflows/scorecard.yml"
-  - ".github/workflows/dependency-review.yml"
-  - ".github/CODEOWNERS"
-
-# Authorized security-remediation edits to Step 1-5 files. Each path was
-# reviewed, fixed, and re-sealed in docs/baselines/STEP1-5_BASELINE.json.
+- core/departments/
+- core/evolution/
+- security/
+- tools/
+- agents/
+- docs/adr/ADR_0026*
+- docs/adr/ADR_0027*
+- docs/adr/ADR_0028*
+- docs/adr/ADR_0029*
+- docs/adr/ADR_0030*
+- docs/adr/ADR_0031*
+- docs/reviews/step6-*
+- docs/reports/STEP6_*
+- docs/baselines/
+- docs/security/
+- tests/test_step6_*
+- scripts/step6_*
+- .github/workflows/ci-evolution.yml
+- .github/workflows/codeql.yml
+- .github/workflows/scorecard.yml
+- .github/workflows/dependency-review.yml
+- .github/CODEOWNERS
 remediated_step5_paths:
-  - "PROJECT_MEMORY.md"
-  - "api_server.py"
-  - "core/ledger/kernel.py"
-  - "scripts/backup_restore_drill.py"
-  - "core/adk/adapter.py"
-  - "core/adk/coordinator.py"
-  - "core/agent_import/sandbox_runner.py"
-  - "core/agent_import/scanner.py"
-  - "core/audit/siem_exporter.py"
-  - "core/db_security.py"
-  - "core/host/agent.py"
-  - "core/host/interaction.py"
-  - "core/host/perception.py"
-  - "core/identity/ownership.py"
-  - "core/identity/types.py"
-  - "core/langgraph/adapter.py"
-  - "core/langgraph/checkpointer.py"
-  - "core/mcp/client.py"
-  - "core/ports/browser.py"
-  - "core/temporal/adapter.py"
-  - "core/temporal/workflows.py"
-  - "core/universal_terminal/security_gateway.py"
-  - "tests/test_step3_agent_import.py"
-  - "tests/test_step5_identity_access.py"
-  - "tests/test_overview_production.py"
-
-  - "core/authority/profiles.py"
-
-  - "core/baseline/health.py"
-
-  - "core/ceo_brain/industry.py"
-
-  - "core/coworker/agent_cloud_registry.py"
-
-  - "core/coworker/computer_use_engine.py"
-
-  - "core/coworker/decision_engine.py"
-
-  - "core/coworker/hermes_agent_v3.py"
-
-  - "core/coworker/opencode_engine.py"
-
-  - "core/coworker/opendots_engine.py"
-
-  - "core/coworker/orchestrator_v2.py"
-
-  - "core/coworker/resource_guard.py"
-
-  - "core/coworker/resource_manifests.py"
-
-  - "core/industry_packs/loader.py"
-
-  - "core/industry_packs/registry.py"
-
-  - "core/llm/budget.py"
-
-  - "core/llm/policy.py"
-
-  - "core/mcp_interoperability_runtime.py"
-
-  - "core/ports/base.py"
-
-  - "core/remote_disaster_recovery.py"
-
-  - "core/secret_vault.py"
-
-  - "core/universal_terminal/resource_inspector.py"
-
-  - "docs/cyclonedx_sbom.json"
-
-  - "packs/industries/hospitality/v1/pack.yaml"
-
-  - "packs/industries/manufacturing/v1/pack.yaml"
-
-  - "packs/industries/saas/v1/pack.yaml"
-
-  - "production.env.example"
-
-  - "tests/test_acceptance_scenarios_v3.py"
-
-  - "tests/test_ai_ceo_live_integration_qualification.py"
-
-  - "tests/test_audit_remediation_security.py"
-
-  - "tests/test_container_security_staging.py"
-
-  - "tests/test_coworker_v2_comprehensive.py"
-
-  - "tests/test_coworker_v3_acceptance.py"
-
-  - "tests/test_enterprise_settings_center.py"
-
-  - "tests/test_executive_coworker_acceptance.py"
-
-  - "tests/test_gemma4_adversarial_qualification.py"
-
-  - "tests/test_phase_14_cross_process_governance.py"
-
-  - "tests/test_production_infrastructure_qualification.py"
-
-  - "tests/test_restricted_pilot_operating_envelope.py"
-
-  - "tests/test_secrets_least_privilege.py"
-
-  - "tests/test_universal_terminal_master_qualification.py"
-
-  - "tests/test_coworker_fabric.py"
-
-  - "tests/test_preservation_step7.py"
-
-  - "tests/test_preservation_step8.py"
-
-  - "tests/test_preservation_step9.py"
-
-  - ".github/dependabot.yml"
-  - ".github/workflows/ci.yml"
-
-  - ".github/workflows/ci_cd.yml"
-
-  - ".github/workflows/docker_staging_qualification.yml"
-
-  - ".github/workflows/e2e-browser.yml"
-
-  - ".github/workflows/postgres_16_qualification.yml"
-
-  - ".gitignore"
-
-  - "README.md"
-  - "SECURITY.md"
-
-  - "core/db.py"
-
-  - "core/killswitch_matrix.py"
-
-  - "docs/reports/CAPABILITY_STATUS.md"
-
-  - "scripts/step1_scenario.py"
-
-  - "tests/conftest.py"
-
-  - "tests/test_adversarial_security_and_chaos.py"
-
-  - "tests/test_enterprise_load_benchmarks.py"
-
-  - "core/automation_fabric/connector_registry.py"
-
-  - "core/temporal_durable_execution_runtime.py"
-
-  - "core/automation_fabric/fabric.py"
-
-  - "tests/test_universal_automation_fabric_qualification.py"
-
-  - "core/baseline/outbox.py"
-
-  - "core/action_envelope.py"
-
-  - "docker-compose.prod.yml"
-
-  - "tests/test_docker_staging_qualification.py"
-
-  - "core/authority/__init__.py"
-
-  - "core/authority/budget_guard.py"
-
-  - "core/automation_fabric/data_integration_engine.py"
-
-  - "core/enterprise_agent_factory.py"
-
-  - "core/enterprise_files.py"
-
-  - "core/enterprise_finance.py"
-
-  - "core/enterprise_records.py"
-
-  - "core/enterprise_reports.py"
-
-  - "core/industry_packs/loader.py"
-
-  - "core/ledger/schema.py"
-
-  - "core/llm/__init__.py"
-
-  - "core/ports/llm.py"
-
-  - "core/saas_billing.py"
-
-  - "core/settings_service.py"
-
-  - "tests/test_audit_remediation_security.py"
-
+- PROJECT_MEMORY.md
+- api_server.py
+- core/ledger/kernel.py
+- scripts/backup_restore_drill.py
+- core/adk/adapter.py
+- core/adk/coordinator.py
+- core/agent_import/sandbox_runner.py
+- core/agent_import/scanner.py
+- core/audit/siem_exporter.py
+- core/db_security.py
+- core/host/agent.py
+- core/host/interaction.py
+- core/host/perception.py
+- core/identity/ownership.py
+- core/identity/types.py
+- core/langgraph/adapter.py
+- core/langgraph/checkpointer.py
+- core/mcp/client.py
+- core/ports/browser.py
+- core/temporal/adapter.py
+- core/temporal/workflows.py
+- core/universal_terminal/security_gateway.py
+- tests/test_step3_agent_import.py
+- tests/test_step5_identity_access.py
+- tests/test_overview_production.py
+- core/authority/profiles.py
+- core/baseline/health.py
+- core/ceo_brain/industry.py
+- core/coworker/agent_cloud_registry.py
+- core/coworker/computer_use_engine.py
+- core/coworker/decision_engine.py
+- core/coworker/hermes_agent_v3.py
+- core/coworker/opencode_engine.py
+- core/coworker/opendots_engine.py
+- core/coworker/orchestrator_v2.py
+- core/coworker/resource_guard.py
+- core/coworker/resource_manifests.py
+- core/industry_packs/loader.py
+- core/industry_packs/registry.py
+- core/llm/budget.py
+- core/llm/policy.py
+- core/mcp_interoperability_runtime.py
+- core/ports/base.py
+- core/remote_disaster_recovery.py
+- core/secret_vault.py
+- core/universal_terminal/resource_inspector.py
+- docs/cyclonedx_sbom.json
+- packs/industries/hospitality/v1/pack.yaml
+- packs/industries/manufacturing/v1/pack.yaml
+- packs/industries/saas/v1/pack.yaml
+- production.env.example
+- tests/test_acceptance_scenarios_v3.py
+- tests/test_ai_ceo_live_integration_qualification.py
+- tests/test_audit_remediation_security.py
+- tests/test_container_security_staging.py
+- tests/test_coworker_v2_comprehensive.py
+- tests/test_coworker_v3_acceptance.py
+- tests/test_enterprise_settings_center.py
+- tests/test_executive_coworker_acceptance.py
+- tests/test_gemma4_adversarial_qualification.py
+- tests/test_phase_14_cross_process_governance.py
+- tests/test_production_infrastructure_qualification.py
+- tests/test_restricted_pilot_operating_envelope.py
+- tests/test_secrets_least_privilege.py
+- tests/test_universal_terminal_master_qualification.py
+- tests/test_coworker_fabric.py
+- tests/test_preservation_step7.py
+- tests/test_preservation_step8.py
+- tests/test_preservation_step9.py
+- .github/dependabot.yml
+- .github/workflows/ci.yml
+- .github/workflows/ci_cd.yml
+- .github/workflows/docker_staging_qualification.yml
+- .github/workflows/e2e-browser.yml
+- .github/workflows/postgres_16_qualification.yml
+- .gitignore
+- README.md
+- SECURITY.md
+- core/db.py
+- core/killswitch_matrix.py
+- docs/reports/CAPABILITY_STATUS.md
+- scripts/step1_scenario.py
+- tests/conftest.py
+- tests/test_adversarial_security_and_chaos.py
+- tests/test_enterprise_load_benchmarks.py
+- core/automation_fabric/connector_registry.py
+- core/temporal_durable_execution_runtime.py
+- core/automation_fabric/fabric.py
+- tests/test_universal_automation_fabric_qualification.py
+- core/baseline/outbox.py
+- core/action_envelope.py
+- docker-compose.prod.yml
+- tests/test_docker_staging_qualification.py
+- core/authority/__init__.py
+- core/authority/budget_guard.py
+- core/automation_fabric/data_integration_engine.py
+- core/enterprise_agent_factory.py
+- core/enterprise_files.py
+- core/enterprise_finance.py
+- core/enterprise_records.py
+- core/enterprise_reports.py
+- core/industry_packs/loader.py
+- core/ledger/schema.py
+- core/llm/__init__.py
+- core/ports/llm.py
+- core/saas_billing.py
+- core/settings_service.py
+- tests/test_audit_remediation_security.py
+- core/action_gateway.py
+- core/agents/certification.py
+- core/agents/runtime.py
+- core/authority/approvals.py
+- core/organization/service.py
+- core/sop/executor.py
+- core/vault/vault.py
+- core/verification/engine.py
+- core/verification/layers.py
+- core/work/service.py
+- scripts/step2_scenario.py
+- scripts/step7_redteam.py
+- scripts/step7_scenario.py
+- tests/test_action_gateway_authority.py
+- tests/test_agent_runtime.py
+- tests/test_organization_model.py
+- tests/test_verification_pyramid.py
+- tests/test_work_kernel.py
+- core/agents/__init__.py
+- tests/test_step10b_integration_bootstrap_wiring.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

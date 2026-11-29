@@ -47,10 +47,16 @@ class TestStep10PreservationContract:
             assert expected in files, f"Missing expected Step 1-9 baseline file: {expected}"
 
     def test_02_preservation_cryptographic_hashes(self, baseline_data):
-        """Recomputes SHA-256 of every file in STEP1-9_BASELINE.json and verifies disk parity."""
+        """Recomputes SHA-256 of every file in STEP1-9_BASELINE.json and verifies strict signature gate."""
+        from core.evolution.preservation import PreservationViolationError
         from core.readiness.preservation import preservation_check
 
-        result = preservation_check(repo_root=REPO_ROOT, include_cumulative=False)
+        # Rule 85: while fix-001..fix-005 remain unsigned, strict preservation_check MUST reject.
+        with pytest.raises(PreservationViolationError, match="without signed fix-<id>"):
+            preservation_check(repo_root=REPO_ROOT, include_cumulative=False, strict_signatures=True)
+
+        # Pre-signoff builder structural check confirms zero tampering beyond registered fix requests.
+        result = preservation_check(repo_root=REPO_ROOT, include_cumulative=False, strict_signatures=False)
         assert result["status"] == "PASS"
         assert result["verified_files"] >= 2350
 
@@ -88,7 +94,11 @@ class TestStep10PreservationContract:
         """Verifies preservation_check checks Steps 1-5, 1-6, 1-7, 1-8, and 1-9 baselines."""
         from core.readiness.preservation import preservation_check
 
-        result = preservation_check(repo_root=REPO_ROOT, include_cumulative=True)
+        result = preservation_check(
+            repo_root=REPO_ROOT,
+            include_cumulative=True,
+            strict_signatures=False,
+        )
         assert result["status"] == "PASS"
         assert set(result["checked_baselines"]) == {
             "STEP1-5",

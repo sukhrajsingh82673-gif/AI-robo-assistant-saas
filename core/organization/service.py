@@ -754,8 +754,9 @@ class OrganizationService:
                         "stage": r[3],
                         "created_at": r[4],
                     })
-            except Exception:
-                pass
+            except Exception as e:
+                if "no such table" not in str(e).lower():
+                    raise RuntimeError(f"Handover pack source query failed: {e}") from e
 
             # 2. Pending approvals query: retrieve pending approvals involving previous occupant
             pending_approvals: List[Dict[str, Any]] = []
@@ -776,8 +777,9 @@ class OrganizationService:
                         "status": r[2],
                         "created_at": r[3],
                     })
-            except Exception:
-                pass
+            except Exception as e:
+                if "no such table" not in str(e).lower():
+                    raise RuntimeError(f"Handover pack source query failed: {e}") from e
 
             # 3. Context documents query: relevant company documents
             context_docs: List[Dict[str, Any]] = []
@@ -798,8 +800,9 @@ class OrganizationService:
                         "sensitivity": r[3],
                         "created_at": r[4],
                     })
-            except Exception:
-                pass
+            except Exception as e:
+                if "no such table" not in str(e).lower():
+                    raise RuntimeError(f"Handover pack source query failed: {e}") from e
 
             # 4. Recent policy decisions query
             recent_decisions: List[Dict[str, Any]] = []
@@ -820,13 +823,14 @@ class OrganizationService:
                         "rule_id": r[3],
                         "created_at": r[4],
                     })
-            except Exception:
-                pass
+            except Exception as e:
+                if "no such table" not in str(e).lower():
+                    raise RuntimeError(f"Handover pack source query failed: {e}") from e
 
             # Seal evidence in Merkle evidence ledger
             evidence_id = None
             try:
-                evidence_res = evidence_service.seal_evidence(
+                evidence_res = evidence_service.record_event(
                     tenant_id=tenant_id,
                     company_id=company_id,
                     event_type="HANDOVER_PACK_GENERATED",
@@ -837,10 +841,12 @@ class OrganizationService:
                         "open_tasks_count": len(open_tasks),
                         "pending_approvals_count": len(pending_approvals),
                     },
+                    action_id=f"handover_{pack_id}",
                 )
-                evidence_id = evidence_res.get("evidence_id")
-            except Exception:
-                pass
+                evidence_id = evidence_res.get("event_id")
+            except Exception as e:
+                if "no such table" not in str(e).lower():
+                    raise RuntimeError(f"Handover evidence seal failed: {e}") from e
 
             # Insert into handover_packs table
             c.execute(

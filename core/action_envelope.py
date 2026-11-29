@@ -383,6 +383,11 @@ class AsynchronousCommandBus:
         from core.action_gateway import ZonataActionGateway
         worker_id = worker_id or f"worker_{uuid.uuid4().hex[:8]}"
         iterations = 0
+        try:
+            from core.readiness.integration_env import ensure_integration_bootstrap
+            ensure_integration_bootstrap()
+        except Exception as exc:
+            logger.warning(f"Integration bootstrap unavailable in worker: {type(exc).__name__}")
         logger.info(f"Asynchronous worker '{worker_id}' started.")
 
         if self._stop_event.is_set():

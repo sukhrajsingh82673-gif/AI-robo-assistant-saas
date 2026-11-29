@@ -81,7 +81,9 @@ class SOPConditionEvaluator:
             return True, f"Field '{field_name}' is greater than {min_val}"
 
         elif cond_type == "custom_code":
-            expression = condition.get("expression", "True")
+            expression = condition.get("expression")
+            if not expression:
+                return False, "Custom condition has no expression"
             safe_globals = {"__builtins__": None}
             safe_locals = {"outputs": outputs, "context": context}
             try:
@@ -92,7 +94,7 @@ class SOPConditionEvaluator:
             except Exception as e:
                 return False, f"Failed evaluating custom expression '{expression}': {str(e)}"
 
-        return True, "Default pass"
+        return False, f"Unknown condition type '{cond_type}'"
 
 
 @tenant_scoped_class
@@ -488,14 +490,18 @@ class SOPExecutor:
             out = dict(res)
             if "data" in res and isinstance(res["data"], dict):
                 out.update(res["data"])
-            evidence_id = f"ev_tool_{uuid.uuid4().hex[:8]}"
-            evidence_service.record_event(
+            evidence = evidence_service.record_event(
                 tenant_id=tenant_id,
                 company_id=company_id,
                 event_type="SOP_TOOL_EXECUTED",
                 payload={"tool_name": tool_name, "inputs": resolved_inputs, "result": res},
-                action_id=evidence_id,
+                action_id=f"sop_tool_{uuid.uuid4().hex[:12]}",
             )
+            evidence_id = evidence.get("event_id") if isinstance(evidence, dict) else None
+            if not evidence_id:
+                raise SOPStepExecutionError(
+                    f"Tool '{tool_name}' executed but its evidence could not be sealed"
+                )
             return out, evidence_id
 
         elif step_type == SOPStepType.CHECK.value:
@@ -507,13 +513,16 @@ class SOPExecutor:
             return {"check_passed": bool(check_result)}, None
 
         elif step_type in (SOPStepType.HUMAN.value, SOPStepType.APPROVAL.value):
-            # Human-in-the-loop step
-            return {"status": "AWAITING_HUMAN", "input": resolved_inputs}, None
+            raise SOPStepExecutionError(
+                f"Step type '{step_type}' requires durable human inbox resolution before continuing"
+            )
 
         elif step_type == SOPStepType.MODEL.value:
-            return {"model_output": "Generated response based on prompt", **resolved_inputs}, None
+            raise SOPStepExecutionError(
+                "MODEL steps must be executed through the LLM gateway, not synthesised by the SOP kernel"
+            )
 
-        return {"status": "SUCCESS"}, None
+        raise SOPStepExecutionError(f"Unsupported SOP step type '{step_type}'")
 
     @classmethod
     def _record_step(

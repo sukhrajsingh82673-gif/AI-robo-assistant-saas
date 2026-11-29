@@ -29,6 +29,7 @@ from core.work import (
     TaskSubmitRequest,
     AssigneeSelfCompletionForbiddenError,
     ensure_work_kernel_tables,
+    human_inbox_service,
 )
 from core.verification import (
     VerificationLayer,
@@ -49,6 +50,18 @@ TENANT_ID = "tnt_verif_test"
 COMPANY_ID = "comp_verif_test"
 ASSIGNEE_ID = "agent_tax_analyst"
 VERIFIER_ID = "system_verifier"
+
+
+def _independent_critic(task, deliverable, rubric, tenant_id, company_id):
+    return {
+        "accuracy": 95,
+        "completeness": 90,
+        "evidence_quality": 90,
+        "weighted_score": 92.0,
+        "verdict": "PASSED",
+        "evidence_references": [f"task:{task.get('id')}"],
+        "critic_notes": "Independent critic reviewed the deliverable.",
+    }
 
 
 @pytest.fixture(autouse=True)
@@ -317,6 +330,7 @@ def test_03_spot_check_sampling_is_deterministic_and_reproducible():
         invoker_id=VERIFIER_ID,
         submission_data={"deliverable": {"subtotal": 100, "tax": 20, "total": 120}},
         spot_check_rates={"PEER_MODEL": 1.0},  # Force spot check for PEER_MODEL
+        layer_configs_override={"PEER_MODEL": {"critic_evaluator": _independent_critic}},
     )
 
     assert report.overall_status == VerificationStatus.PASSED
@@ -352,6 +366,7 @@ def test_04_layer_4_peer_model_cannot_be_called_by_tasks_own_agent_principal():
         task=task,
         invoker_id="independent_verifier_01",
         submission_data={"deliverable": {"subtotal": 100, "tax": 20, "total": 120}},
+        config={"critic_evaluator": _independent_critic},
     )
     assert res.status == LayerResultStatus.PASSED
     assert "Score: 92.0" in res.observed_value
@@ -364,28 +379,58 @@ def test_05_layer_5_human_verification_requires_human_principal():
     """
     task = _create_and_submit_test_task()
 
-    # Agent role attempts to approve Layer 5 directly -> strictly refused
-    with pytest.raises(UnauthorizedLayerInvokerError) as exc_info:
-        HumanVerificationLayer.evaluate(
-            tenant_id=TENANT_ID,
-            company_id=COMPANY_ID,
-            task=task,
-            invoker_id="agent_bot",
-            submission_data={
-                "human_decision": {"decision": "APPROVED", "actor_role": "AGENT_BOT"}
-            },
-        )
-    assert "cannot resolve Layer 5 HUMAN verification" in str(exc_info.value)
+    # Caller-supplied human_decision is never trusted; it only enqueues inbox work.
+    res_pending = HumanVerificationLayer.evaluate(
+        tenant_id=TENANT_ID,
+        company_id=COMPANY_ID,
+        task=task,
+        invoker_id="agent_bot",
+        submission_data={
+            "human_decision": {"decision": "APPROVED", "actor_role": "AGENT_BOT"}
+        },
+    )
+    assert res_pending.status == LayerResultStatus.SKIPPED
+    assert res_pending.rule_name == "HUMAN_INBOX_CREATED"
 
-    # Verified human owner approves Layer 5 -> passes
+    with db.get_connection() as conn:
+        row = conn.execute(
+            "SELECT id FROM human_inbox WHERE task_id = ? AND tenant_id = ? AND company_id = ? "
+            "ORDER BY created_at DESC LIMIT 1",
+            (task["id"], TENANT_ID, COMPANY_ID),
+        ).fetchone()
+    assert row is not None
+
+    # Non-human resolver cannot satisfy Layer 5.
+    human_inbox_service.resolve(
+        tenant_id=TENANT_ID,
+        company_id=COMPANY_ID,
+        inbox_id=row["id"],
+        actor_id="agent_bot",
+        resolution_data={"decision": "APPROVED"},
+    )
+    res_non_human = HumanVerificationLayer.evaluate(
+        tenant_id=TENANT_ID,
+        company_id=COMPANY_ID,
+        task=task,
+        invoker_id="principal_owner",
+        submission_data={},
+    )
+    assert res_non_human.status == LayerResultStatus.FAILED
+
+    # Verified human owner resolves the durable inbox item -> passes.
+    human_inbox_service.resolve(
+        tenant_id=TENANT_ID,
+        company_id=COMPANY_ID,
+        inbox_id=row["id"],
+        actor_id="principal_owner",
+        resolution_data={"decision": "APPROVED"},
+    )
     res_human = HumanVerificationLayer.evaluate(
         tenant_id=TENANT_ID,
         company_id=COMPANY_ID,
         task=task,
         invoker_id="principal_owner",
-        submission_data={
-            "human_decision": {"decision": "APPROVED", "actor_role": "OWNER"}
-        },
+        submission_data={},
     )
     assert res_human.status == LayerResultStatus.PASSED
     assert res_human.observed_value == "APPROVED"

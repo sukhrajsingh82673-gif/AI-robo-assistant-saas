@@ -59,25 +59,28 @@ class ApprovalsManager:
         approver_role: str = "MANAGER",
         expires_in_seconds: float = 3600.0,
         quorum_required: int = 1,
+        notification_email: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Creates a pending approval request bound to the SHA-256 digest of the payload."""
         approval_id = f"appr_{uuid.uuid4().hex[:16]}"
         now = time.time()
         expires_at = now + expires_in_seconds
         payload_digest = compute_payload_digest(payload)
+        if quorum_required < 1:
+            raise ValueError("quorum_required must be at least 1")
 
-        # Notify via email adapter if configured (honest status reporting)
         notification_status = "NOT_CONFIGURED"
-        try:
-            from core.ports.email import email_adapter
-            res = email_adapter.send(
-                to="approvers@company.internal",
-                subject=f"Approval Required: {action_class} [{action_id}]",
-                body=f"Action {action_id} of class {action_class} requires approval.\nDigest: {payload_digest}",
-            )
-            notification_status = res.status
-        except Exception:
-            pass
+        if notification_email:
+            try:
+                from core.ports.email import email_adapter
+                res = email_adapter.send(
+                    to=[notification_email],
+                    subject=f"Approval Required: {action_class} [{action_id}]",
+                    body=f"Action {action_id} of class {action_class} requires approval.\nDigest: {payload_digest}",
+                )
+                notification_status = res.status
+            except Exception:
+                notification_status = "FAILED"
 
         with db.get_connection() as conn:
             cur = conn.cursor()
@@ -124,7 +127,7 @@ class ApprovalsManager:
             cur.execute(
                 """
                 SELECT approval_id, action_id, action_class, payload_digest, requester_id, maker_id,
-                       status, expires_at, quorum_required, approvals_received
+                       status, expires_at, quorum_required, approvals_received, approver_role
                 FROM action_approvals
                 WHERE approval_id = ? AND tenant_id = ? AND company_id = ?
                 """,
@@ -136,13 +139,13 @@ class ApprovalsManager:
 
             (
                 appr_id, action_id, action_class, digest, requester_id, maker_id,
-                status, expires_at, quorum_required, appr_received_json
+                status, expires_at, quorum_required, appr_received_json, required_role
             ) = row
 
             if now > expires_at:
                 cur.execute(
-                    "UPDATE action_approvals SET status = 'EXPIRED' WHERE approval_id = ?",
-                    (approval_id,)
+                    "UPDATE action_approvals SET status = 'EXPIRED' WHERE approval_id = ? AND tenant_id = ? AND company_id = ?",
+                    (approval_id, tenant_id, company_id)
                 )
                 conn.commit()
                 raise ValueError("Approval request has expired and cannot be approved")
@@ -161,6 +164,14 @@ class ApprovalsManager:
                 )
 
             approvals_received = json.loads(appr_received_json) if appr_received_json else []
+            if any(a.get("approver_id") == approver_id for a in approvals_received):
+                raise ValueError(
+                    f"Principal '{approver_id}' has already approved this request; duplicate approvals do not count toward quorum."
+                )
+            if required_role and approver_role.upper() != str(required_role).upper():
+                raise ValueError(
+                    f"Approver role '{approver_role}' does not satisfy required role '{required_role}'."
+                )
             approvals_received.append({
                 "approver_id": approver_id,
                 "approver_type": approver_type,
@@ -174,14 +185,14 @@ class ApprovalsManager:
             cur.execute(
                 """
                 UPDATE action_approvals
-                SET status = ?, approver_id = ?, approver_type = ?, approver_role = ?,
+                SET status = ?, approver_id = ?, approver_type = ?,
                     approvals_received = ?, decided_at = ?, decision_reason = ?
-                WHERE approval_id = ?
+                WHERE approval_id = ? AND tenant_id = ? AND company_id = ?
                 """,
                 (
-                    new_status, approver_id, approver_type, approver_role,
+                    new_status, approver_id, approver_type,
                     json.dumps(approvals_received), now, decision_reason or "Approved",
-                    approval_id
+                    approval_id, tenant_id, company_id
                 ),
             )
             conn.commit()

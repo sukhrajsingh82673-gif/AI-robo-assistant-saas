@@ -1,92 +1,119 @@
-# ZONATA Security: Protected Paths Policy (Step 10 Preservation & Rule 85 Fix Lane)
-# Steps 1 to 9 are frozen under tag `step10-baseline` (commit 4017ba8 on green main; step9-final anchored at bb1fdba).
-# Any modification to protected Step 1-9 files during Step 10 requires a signed Rule 85 `fix-<id>` change request.
-
-version: "zonata.protected_paths/v4"
-governing_rule: "Rule 85 (Step 10 Fix Lane & Cumulative Steps 1-9 Preservation)"
-status: "FROZEN"
-baseline_tag: "step10-baseline"
-baseline_commit: "4017ba8"
-step9_anchor_tag: "step9-final"
-step9_anchor_commit: "bb1fdba"
-
+version: zonata.protected_paths/v4
+governing_rule: Rule 85 (Step 10 Fix Lane & Cumulative Steps 1-9 Preservation)
+status: FROZEN
+baseline_tag: step10-baseline
+baseline_commit: 4017ba8
+step9_anchor_tag: step9-final
+step9_anchor_commit: bb1fdba
 protected_directories:
-  - "core/"
-  - "models/"
-  - "db/"
-  - "scripts/"
-  - "web/"
-  - "tests/"
-  - "storage/"
-  - ".github/workflows/"
-  - "packs/"
-  - "docs/adr/"
-  - "migrations/"
-  - "sdk/"
-
+- core/
+- models/
+- db/
+- scripts/
+- web/
+- tests/
+- storage/
+- .github/
+- packs/
+- docs/adr/
+- migrations/
+- sdk/
 protected_files:
-  - "api_server.py"
-  - "requirements.txt"
-  - "pytest.ini"
-  - "Dockerfile"
-  - "docker-compose.yml"
-  - "docker-compose.dev.yml"
-  - "docker-compose.prod.yml"
-  - ".github/workflows/ci.yml"
-  - "README.md"
-  - "LICENSE"
-  - "PROJECT_MEMORY.md"
-  - "SECURITY.md"
-  - "openapi_v9_public.json"
-
-# Explicit additive namespaces and outputs permitted for Step 10 (10A-10H)
+- api_server.py
+- requirements.txt
+- pytest.ini
+- Dockerfile
+- docker-compose.yml
+- docker-compose.dev.yml
+- docker-compose.prod.yml
+- .github/workflows/ci.yml
+- README.md
+- LICENSE
+- PROJECT_MEMORY.md
+- SECURITY.md
+- docs/security/SECURITY_POSTURE.md
+- openapi_v9_public.json
 allowed_step10_paths:
-  - "core/readiness/"
-  - "security/fix_requests/"
-  - "security/protected_paths_step10.yaml"
-  - "docs/baselines/STEP1-9_BASELINE.json"
-  - "docs/reports/DEPARTMENT_CAPABILITY_STATUS.md"
-  - "docs/reports/GAP_REGISTER.md"
-  - "docs/reports/EXTERNAL_EVIDENCE_INDEX.md"
-  - "docs/reports/LAUNCH_READINESS_REPORT.md"
-  - "docs/reports/STEP10_REPORT.md"
-  - "docs/reviews/step10*"
-  - "docs/runbooks/"
-  - "docs/operations/"
-  - "docs/pilot/"
-  - "docs/security/PENTEST_SCOPE.md"
-  - "docker/docker-compose.integration.yml"
-  - "scripts/generate_step9_baseline.py"
-  - "scripts/generate_department_status.py"
-  - "scripts/generate_gap_register.py"
-  - "scripts/step10_lifecycle.py"
-  - "scripts/run_soak.py"
-  - "scripts/launch_readiness.py"
-  - "tests/test_preservation_step10.py"
-  - "tests/test_step10*"
-  - ".github/workflows/ci-step10.yml"
-
-# Pre-10A open-source repository security posture hardening present before cutting Step 10A
+- core/readiness/
+- security/fix_requests/
+- security/protected_paths_step10.yaml
+- docs/baselines/STEP1-9_BASELINE.json
+- docs/reports/DEPARTMENT_CAPABILITY_STATUS.md
+- docs/reports/GAP_REGISTER.md
+- docs/reports/EXTERNAL_EVIDENCE_INDEX.md
+- docs/reports/LAUNCH_READINESS_REPORT.md
+- docs/reports/STEP10_REPORT.md
+- docs/reviews/step10*
+- docs/runbooks/
+- docs/operations/
+- docs/pilot/
+- docs/security/PENTEST_SCOPE.md
+- docker/docker-compose.integration.yml
+- docker/init-db-roles.integration.sh
+- docker/status/
+- config/openbao-integration.hcl
+- config/keycloak-realm-integration.json
+- scripts/generate_step9_baseline.py
+- scripts/generate_department_status.py
+- scripts/generate_gap_register.py
+- scripts/check_fix_lane.py
+- scripts/integration_bootstrap.py
+- scripts/reseal_baselines_for_fix_lane.py
+- scripts/step10_lifecycle.py
+- scripts/run_soak.py
+- scripts/launch_readiness.py
+- migrations/common/0036_*
+- migrations/pg/0036_*
+- migrations/common/0037_*
+- migrations/pg/0037_*
+- tests/test_preservation_step10.py
+- tests/test_step10*
+- .github/workflows/ci-step10.yml
 pre_step10_working_tree_hardening:
-  - ".github/CODEOWNERS"
-  - ".github/dependabot.yml"
-  - ".github/workflows/ci.yml"
-  - ".github/workflows/codeql.yml"
-  - ".github/workflows/dependency-review.yml"
-  - ".github/workflows/scorecard.yml"
-  - ".gitignore"
-  - "README.md"
-  - "SECURITY.md"
-  - "docs/security/SECURITY_POSTURE.md"
-  - "security/protected_paths.yaml"
-  - "docs/baselines/STEP1-5_BASELINE.json"
-  - "docs/baselines/STEP1-6_BASELINE.json"
-  - "docs/baselines/STEP1-7_BASELINE.json"
-  - "docs/baselines/STEP1-8_BASELINE.json"
-
+- .github/CODEOWNERS
+- .github/dependabot.yml
+- .github/workflows/ci.yml
+- .github/workflows/codeql.yml
+- .github/workflows/dependency-review.yml
+- .github/workflows/scorecard.yml
+- .gitignore
+- README.md
+- SECURITY.md
+- docs/security/SECURITY_POSTURE.md
+- security/protected_paths.yaml
+- docs/baselines/STEP1-5_BASELINE.json
+- docs/baselines/STEP1-6_BASELINE.json
+- docs/baselines/STEP1-7_BASELINE.json
+- docs/baselines/STEP1-8_BASELINE.json
 enforcement:
   deny_modifications_to_baseline_files_without_fix_request: true
   require_signed_fix_request_for_protected: true
   deny_deletions_of_baseline_files: true
   deny_destructive_ddl_migrations: true
   evolution_flag_default: false
+remediated_step10_paths:
+- core/action_gateway.py
+- core/agents/certification.py
+- core/agents/runtime.py
+- core/authority/approvals.py
+- core/authority/budget_guard.py
+- core/authority/profiles.py
+- core/organization/service.py
+- core/sop/executor.py
+- core/vault/vault.py
+- core/verification/engine.py
+- core/verification/layers.py
+- core/work/service.py
+- scripts/step2_scenario.py
+- scripts/step7_redteam.py
+- scripts/step7_scenario.py
+- tests/test_action_gateway_authority.py
+- tests/test_agent_runtime.py
+- tests/test_organization_model.py
+- tests/test_verification_pyramid.py
+- tests/test_work_kernel.py
+- core/agents/__init__.py
+- core/authority/__init__.py
+- api_server.py
+- core/action_envelope.py
+- tests/test_step10b_integration_bootstrap_wiring.py

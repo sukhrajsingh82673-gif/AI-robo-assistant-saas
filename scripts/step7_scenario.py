@@ -10,11 +10,16 @@ Simulates 30 consecutive days of company operations across all 10 departments:
 - Days 29-30: Finance Close & BI (Support Triage, GST E-Invoice, AP Match, Bank Rec, Depreciation, Period Lock, BI KPIs)
 """
 
+import os
 import sys
 import json
 import time
 import hashlib
 from datetime import datetime, timezone, timedelta
+
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
 # Import domain components
 from core.hr.recruiting import RecruitingManager, InclusiveLanguageLinter

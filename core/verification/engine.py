@@ -83,6 +83,8 @@ class VerificationEngine:
         task_type: Optional[str] = None,
         spot_check_rates: Optional[Dict[str, float]] = None,
         recipe_override: Optional[List[VerificationLayer]] = None,
+        layer_configs_override: Optional[Dict[str, Dict[str, Any]]] = None,
+        auto_complete: bool = True,
     ) -> VerificationReport:
         """
         Executes progressive verification across required layers.
@@ -102,8 +104,9 @@ class VerificationEngine:
         if current_status == TaskStatus.SUBMITTED:
             with db.get_connection() as conn:
                 conn.execute(
-                    "UPDATE work_tasks SET status = 'VERIFYING', updated_at = ? WHERE id = ?",
-                    (time.time(), task_id)
+                    "UPDATE work_tasks SET status = 'VERIFYING', updated_at = ? "
+                    "WHERE id = ? AND tenant_id = ? AND company_id = ?",
+                    (time.time(), task_id, tenant_id, company_id)
                 )
                 conn.commit()
             task["status"] = "VERIFYING"
@@ -118,7 +121,9 @@ class VerificationEngine:
         resolved_task_type = task_type or task.get("task_type") or acc_criteria.get("task_type", "DEFAULT")
         base_recipe = cls.get_recipe(resolved_task_type)
         required_layers = recipe_override if recipe_override is not None else base_recipe.required_layers
-        layer_configs = base_recipe.layer_configs
+        layer_configs = dict(base_recipe.layer_configs)
+        for layer_key, cfg in (layer_configs_override or {}).items():
+            layer_configs[layer_key] = {**layer_configs.get(layer_key, {}), **cfg}
 
         verification_id = f"ver_{uuid.uuid4().hex[:12]}"
         now = time.time()
@@ -333,16 +338,17 @@ class VerificationEngine:
             )
             conn.commit()
 
-        # Complete task in workforce work service
-        workforce_work_service.verify_task(
-            tenant_id=tenant_id,
-            company_id=company_id,
-            task_id=task_id,
-            decision="APPROVED",
-            verifier_id=invoker_id,
-            verification_report_id=verification_id,
-            reason="All progressive verification pyramid layers passed successfully."
-        )
+        # Complete task in workforce work service unless caller transitions explicitly
+        if auto_complete:
+            workforce_work_service.verify_task(
+                tenant_id=tenant_id,
+                company_id=company_id,
+                task_id=task_id,
+                decision="APPROVED",
+                verifier_id=invoker_id,
+                verification_report_id=verification_id,
+                reason="All progressive verification pyramid layers passed successfully."
+            )
 
         evidence_service.record_event(
             tenant_id=tenant_id,

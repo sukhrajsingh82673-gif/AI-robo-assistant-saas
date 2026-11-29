@@ -53,6 +53,21 @@ from core.work import (
     ensure_work_kernel_tables,
 )
 from core.workforce_api import handle_get, handle_post
+from core.verification import verification_engine
+
+
+def _persist_passed_report(task_id: str) -> str:
+    report = verification_engine.verify_task(
+        tenant_id=TENANT_ID,
+        company_id=COMPANY_ID,
+        task_id=task_id,
+        invoker_id="system_verifier",
+        submission_data={},
+        recipe_override=[],
+        auto_complete=False,
+    )
+    assert report.overall_status.value == "PASSED"
+    return report.verification_id
 
 
 TENANT_ID = "tnt_work_kernel_test"
@@ -230,11 +245,13 @@ def test_03_assignee_cannot_self_complete_rule17():
     assert "ASSIGNEE_SELF_COMPLETION_FORBIDDEN" in str(exc_self.value)
     assert "Rule 17" in str(exc_self.value)
 
-    # Independent verifier signs off -> SUCCEEDS
+    # Independent verifier signs off with persisted PASSED report -> SUCCEEDS
+    report_id = _persist_passed_report(task["id"])
     completed_task = workforce_work_service.verify_task(
         TENANT_ID, COMPANY_ID, task["id"],
         decision="APPROVED",
         verifier_id="pos_lead",  # INDEPENDENT SUPERVISOR
+        verification_report_id=report_id,
     )
     assert completed_task["status"] == TaskStatus.COMPLETED.value
     assert completed_task["completed_by"] == "pos_lead"
@@ -286,7 +303,11 @@ def test_05_prerequisite_must_be_completed_before_start():
     workforce_work_service.accept_task(TENANT_ID, COMPANY_ID, task_pre["id"], actor_id="pos_analyst")
     workforce_work_service.start_task(TENANT_ID, COMPANY_ID, task_pre["id"], actor_id="pos_analyst")
     workforce_work_service.submit_task(TENANT_ID, COMPANY_ID, task_pre["id"], deliverable={"clean": True}, actor_id="pos_analyst")
-    workforce_work_service.verify_task(TENANT_ID, COMPANY_ID, task_pre["id"], decision="APPROVED", verifier_id="pos_lead")
+    report_id = _persist_passed_report(task_pre["id"])
+    workforce_work_service.verify_task(
+        TENANT_ID, COMPANY_ID, task_pre["id"], decision="APPROVED",
+        verifier_id="pos_lead", verification_report_id=report_id,
+    )
 
     # Now dependent task can be accepted and started
     accepted_dep = workforce_work_service.accept_task(TENANT_ID, COMPANY_ID, task_dep["id"], actor_id="pos_specialist")
@@ -465,9 +486,10 @@ def test_09_workforce_http_api_lifecycle():
     assert "ASSIGNEE_SELF_COMPLETION_FORBIDDEN" in res_self["error"]
 
     # 7. POST /api/workforce/tasks/{task_id}/verify (By independent verifier -> 200 OK)
+    report_id = _persist_passed_report(task_id)
     res_ver, code_ver = handle_post(
         f"/api/workforce/tasks/{task_id}/verify",
-        {"decision": "APPROVED", "verifier_id": "pos_lead"},
+        {"decision": "APPROVED", "verifier_id": "pos_lead", "verification_report_id": report_id},
         TENANT_ID, COMPANY_ID, auth_ctx
     )
     assert code_ver == 200

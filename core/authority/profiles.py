@@ -166,5 +166,107 @@ class AuthorityProfileManager:
             "can_modify_sops": modify_sops,
         }
 
+    @staticmethod
+    def _period_start(now: Optional[float] = None) -> str:
+        return time.strftime("%Y-%m", time.gmtime(now or time.time()))
+
+    def _ensure_spend_ledger(self, conn) -> None:
+        if db.is_postgresql():
+            return
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS authority_spend_ledger (
+                id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                company_id TEXT NOT NULL,
+                principal_id TEXT NOT NULL,
+                period_start TEXT NOT NULL,
+                spent_minor_units INTEGER NOT NULL DEFAULT 0,
+                updated_at REAL NOT NULL,
+                UNIQUE(tenant_id, company_id, principal_id, period_start)
+            )
+            """
+        )
+
+    def get_monthly_spent(
+        self,
+        tenant_id: str,
+        company_id: str,
+        principal_id: str,
+        period_start: Optional[str] = None,
+    ) -> int:
+        period = period_start or self._period_start()
+        with db.get_connection() as conn:
+            self._ensure_spend_ledger(conn)
+            row = conn.execute(
+                """
+                SELECT spent_minor_units FROM authority_spend_ledger
+                WHERE tenant_id = ? AND company_id = ? AND principal_id = ? AND period_start = ?
+                """,
+                (tenant_id, company_id, principal_id, period),
+            ).fetchone()
+        return int(row[0]) if row else 0
+
+    def record_spend(
+        self,
+        tenant_id: str,
+        company_id: str,
+        principal_id: str,
+        amount_minor_units: int,
+        period_start: Optional[str] = None,
+    ) -> int:
+        if amount_minor_units <= 0:
+            return self.get_monthly_spent(tenant_id, company_id, principal_id, period_start)
+        period = period_start or self._period_start()
+        now = time.time()
+        ledger_id = f"asl_{tenant_id}_{company_id}_{principal_id}_{period}"
+        with db.get_connection() as conn:
+            self._ensure_spend_ledger(conn)
+            if db.is_postgresql():
+                conn.execute(
+                    """
+                    INSERT INTO authority_spend_ledger (
+                        id, tenant_id, company_id, principal_id, period_start,
+                        spent_minor_units, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (tenant_id, company_id, principal_id, period_start)
+                    DO UPDATE SET spent_minor_units = authority_spend_ledger.spent_minor_units
+                        + EXCLUDED.spent_minor_units,
+                        updated_at = EXCLUDED.updated_at
+                    """,
+                    (ledger_id, tenant_id, company_id, principal_id, period, amount_minor_units, now),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO authority_spend_ledger (
+                        id, tenant_id, company_id, principal_id, period_start,
+                        spent_minor_units, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (tenant_id, company_id, principal_id, period_start)
+                    DO UPDATE SET spent_minor_units = spent_minor_units + excluded.spent_minor_units,
+                        updated_at = excluded.updated_at
+                    """,
+                    (ledger_id, tenant_id, company_id, principal_id, period, amount_minor_units, now),
+                )
+            conn.commit()
+        return self.get_monthly_spent(tenant_id, company_id, principal_id, period)
+
+    def check_monthly_limit(
+        self,
+        tenant_id: str,
+        company_id: str,
+        principal_id: str,
+        amount_minor_units: int,
+        monthly_limit_usd: Optional[int],
+    ) -> bool:
+        if monthly_limit_usd is None:
+            return True
+        limit_minor = int(monthly_limit_usd) * 100
+        if limit_minor <= 0:
+            return amount_minor_units <= 0
+        spent = self.get_monthly_spent(tenant_id, company_id, principal_id)
+        return (spent + amount_minor_units) <= limit_minor
+
 
 authority_profile_manager = AuthorityProfileManager()

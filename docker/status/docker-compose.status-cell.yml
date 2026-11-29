@@ -1,0 +1,55 @@
+version: '3.8'
+
+# Separate Status Page Infrastructure (Rule 83 / Step 10B.1)
+# Isolated network and storage so status page survives core cluster & DB outages.
+
+services:
+  status-page-probe:
+    image: python:3.11.10-slim
+    restart: unless-stopped
+    command:
+      - python3
+      - scripts/integration_bootstrap.py
+      - --role
+      - status-probe
+    environment:
+      - TARGET_GATEWAY_URL=${TARGET_GATEWAY_URL:-http://host.docker.internal:8080/readyz}
+      - STATUS_EXPORT_PATH=/srv/status/status.json
+      - STATUS_PROBE_INTERVAL_SECONDS=15
+      - PYTHONPATH=/workspace
+    volumes:
+      - ../..:/workspace:ro
+      - status-cell-data:/srv/status
+    working_dir: /workspace
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /srv/status/status.json"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - status-isolated
+
+  status-page-web:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:80"
+    volumes:
+      - status-cell-data:/usr/share/caddy:ro
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - status-isolated
+    depends_on:
+      - status-page-probe
+
+networks:
+  status-isolated:
+    driver: bridge
+
+volumes:
+  status-cell-data:

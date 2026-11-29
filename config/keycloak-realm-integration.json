@@ -1,0 +1,24 @@
+{
+  "realm": "zonata-integration",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "clients": [
+    {
+      "clientId": "zonata-api",
+      "enabled": true,
+      "publicClient": false,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": true,
+      "serviceAccountsEnabled": true
+    }
+  ],
+  "roles": {
+    "realm": [
+      { "name": "OWNER" },
+      { "name": "ADMIN" },
+      { "name": "OPERATOR" },
+      { "name": "HUMAN_APPROVER" }
+    ]
+  }
+}

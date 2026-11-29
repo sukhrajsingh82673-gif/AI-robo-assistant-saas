@@ -591,6 +591,38 @@ def _parse_step_report_and_preflight_gaps(repo_root: str) -> List[GapRow]:
                 target_date="2026-12-03",
             ))
 
+    # Inspect Rule 85 fix-<id> requests on disk: any unsigned request stays visibly blocking (Rule 85/88)
+    fix_dir = os.path.join(repo_root, "security", "fix_requests")
+    if os.path.isdir(fix_dir):
+        try:
+            import pathlib
+            from core.readiness.fix_lane import build_fix_tracker
+
+            tracker = build_fix_tracker(pathlib.Path(repo_root))
+            for row in tracker.get("fixes", []):
+                needs_oc = row.get("opencode_review") != "APPROVED"
+                needs_owner = not bool(row.get("owner_signed"))
+                if needs_oc or needs_owner:
+                    missing_parts = []
+                    if needs_oc:
+                        missing_parts.append("external OpenCode Appendix A review digest")
+                    if needs_owner:
+                        missing_parts.append("Owner signature")
+                    fix_id = row["fix_id"]
+                    rows.append(GapRow(
+                        item=f"fix_lane:{fix_id}_pending_signatures",
+                        category="fix_lane",
+                        source=f"security/fix_requests/{fix_id}.md",
+                        status="UNVERIFIED",
+                        clearing_action=f"Obtain {' and '.join(missing_parts)} for {fix_id} ({row['title'][:80]}).",
+                        owner="owner",
+                        blocking=True,
+                        blocking_reason="Rule 85 requires independent OpenCode review and Owner signature for every protected-file fix-<id>",
+                        target_date="2026-12-05",
+                    ))
+        except Exception:
+            pass
+
     # Mandatory Step 10C/10D/10E owner-gated external & soak requirements cited strictly against existing STEP10_REPORT.md & runbooks/docs
     rows.extend([
         GapRow(

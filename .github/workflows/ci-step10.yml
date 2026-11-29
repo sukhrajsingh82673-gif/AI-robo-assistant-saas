@@ -1,0 +1,195 @@
+name: CI — Step 10 Release Candidate & Rule 85 Fix Lane
+
+on:
+  push:
+    branches: [step10-release-candidate]
+  pull_request:
+    branches: [main, step10-release-candidate]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fix_lane_gate:
+    name: "Rule 85 Fix Lane & Protected Paths Gate"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Source Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Minimal Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyyaml pytest
+
+      - name: Enforce Rule 85 Signed Fix-Request Gate
+        run: |
+          python3 scripts/check_fix_lane.py
+
+  integration_environment_rebuild:
+    name: "Rebuild Integration Environment From Clean Checkout"
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout Source Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Python Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pyyaml
+
+      - name: Generate Ephemeral CI Runtime Credentials
+        run: |
+          {
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)"
+            echo "KEYCLOAK_ADMIN_PASSWORD=$(openssl rand -hex 16)"
+            echo "ZONATA_AUTH_SECRET=$(openssl rand -hex 24)"
+            echo "KMS_MASTER_KEY=$(openssl rand -hex 24)"
+            echo "DB_APP_PASSWORD=$(openssl rand -hex 16)"
+            echo "DB_WORKER_PASSWORD=$(openssl rand -hex 16)"
+            echo "GF_SECURITY_ADMIN_PASSWORD=$(openssl rand -hex 16)"
+          } >> "$GITHUB_ENV"
+
+      - name: Validate Compose Definitions, Pinning & Bootstrap Config
+        run: |
+          docker compose -f docker/docker-compose.integration.yml config --quiet
+          docker compose -f docker/status/docker-compose.status-cell.yml config --quiet
+          python3 scripts/integration_bootstrap.py
+
+      - name: Build Integration Stack Images From Scratch
+        run: |
+          docker compose -f docker/docker-compose.integration.yml build zonata-api zonata-worker nginx-ingress host-agent-harness
+
+      - name: Boot Main Integration Cell
+        run: |
+          docker compose -f docker/docker-compose.integration.yml up -d
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          docker compose -f docker/docker-compose.integration.yml ps
+          curl -fsS http://127.0.0.1:8080/readyz >/dev/null
+          docker compose -f docker/docker-compose.integration.yml logs --tail=120
+          docker compose -f docker/docker-compose.integration.yml down -v
+
+      - name: Boot Separate Status Page Infrastructure Cell
+        run: |
+          docker compose -f docker/status/docker-compose.status-cell.yml up -d
+          for i in $(seq 1 15); do
+            if docker compose -f docker/status/docker-compose.status-cell.yml ps --status running | grep -q status-page-probe; then
+              if curl -fsS http://127.0.0.1:8090/status.json >/dev/null 2>&1; then
+                break
+              fi
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8090/status.json | python3 -c "import json,sys; d=json.load(sys.stdin); assert 'status' in d and 'services' in d"
+          docker compose -f docker/status/docker-compose.status-cell.yml down -v
+
+  cross_step_contracts_real_services:
+    name: "Cross-Step Contracts & Scenarios (Real PG16 + Services)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16.4-alpine
+        env:
+          POSTGRES_DB: zonata_integration
+          POSTGRES_USER: zonata_admin
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U zonata_admin -d zonata_integration"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      seaweedfs:
+        image: chrislusf/seaweedfs:3.79
+        ports:
+          - 8333:8333
+          - 8888:8888
+        command: "server -s3 -filer"
+
+      mailpit:
+        image: axllent/mailpit:v1.21.8
+        ports:
+          - 1025:1025
+          - 8025:8025
+
+      tika:
+        image: apache/tika:2.9.2.1
+        ports:
+          - 9998:9998
+
+    steps:
+      - name: Checkout Source Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Python Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pyyaml requests
+
+      - name: Apply Additive Migrations and Run Cross-Step Contracts
+        env:
+          DATABASE_URL: postgresql://zonata_admin@localhost:5432/zonata_integration
+          S3_ENDPOINT: http://localhost:8333
+          SMTP_HOST: localhost
+          SMTP_PORT: 1025
+          MAILPIT_URL: http://localhost:8025
+          TIKA_ENDPOINT: http://localhost:9998
+          ZONATA_TEST_MODE: "1"
+          APP_ENV: staging
+        run: |
+          export KMS_MASTER_KEY="$(openssl rand -hex 24)"
+          python3 -c "
+          from core.db import db
+          db.verify_readiness()
+          db._init_db()
+          with db.get_connection() as conn:
+              for m in (
+                  'migrations/pg/0036_step10_spend_budgets_and_ledger.sql',
+                  'migrations/pg/0037_step10_agent_cert_company_scope.sql',
+              ):
+                  with open(m, 'r', encoding='utf-8') as f:
+                      conn.execute(f.read())
+              conn.commit()
+          "
+          python3 -m pytest tests/test_step10b_cross_step_contracts.py tests/test_step10b_fix_regressions.py tests/test_step10b_fix_lane.py -v
+          python3 scripts/step2_scenario.py
+          python3 scripts/step3_scenario.py
+          python3 scripts/step5_scenario.py
+          python3 scripts/step7_scenario.py
+          python3 scripts/step7_redteam.py
+          python3 scripts/step9_scenario.py

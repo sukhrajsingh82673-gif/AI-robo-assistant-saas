@@ -386,47 +386,92 @@ class PeerModelVerificationLayer(BaseVerificationLayer):
         })
         min_passing = rubric.get("min_passing_score", 75.0)
 
-        # In production, invokes LLMGateway with critic prompt;
-        # in test / sandbox, deterministic scorecard evaluation is performed
         deliverable = submission_data.get("deliverable", submission_data)
-        
-        # Check simulated / critic evaluation
-        critic_score = 92.0
-        critic_eval = {
-            "accuracy": 95,
-            "completeness": 90,
-            "evidence_quality": 90,
-            "weighted_score": critic_score,
-            "verdict": "PASSED" if critic_score >= min_passing else "FAILED",
-            "evidence_references": [f"task:{task.get('id')}", f"deliverable_keys:{list(deliverable.keys())}"],
-            "critic_notes": "All required artifacts and factual statements match reference data.",
-        }
+        evaluator = config.get("critic_evaluator")
+        critic_eval = None
 
-        # If config injects a simulated low score
-        if config.get("simulate_failure"):
-            critic_score = 45.0
-            critic_eval["weighted_score"] = critic_score
-            critic_eval["verdict"] = "FAILED"
+        if callable(evaluator):
+            try:
+                critic_eval = evaluator(
+                    task=task, deliverable=deliverable, rubric=rubric,
+                    tenant_id=tenant_id, company_id=company_id,
+                )
+            except Exception as e:
+                return VerificationLayerResult(
+                    layer=cls.layer,
+                    status=LayerResultStatus.SKIPPED,
+                    rule_name="PEER_MODEL_UNAVAILABLE",
+                    observed_value="UNAVAILABLE",
+                    expected_value=f"Min Score: {min_passing}",
+                    error_message=f"Independent critic failed: {e}",
+                    evaluated_at=now,
+                )
+        else:
+            # Invoke an independent critic model via LLM gateway rather than returning hardcoded scores.
+            try:
+                from core.ports.llm import llm_gateway, ModelTier
+                prompt = (
+                    "You are an independent auditor. Score the deliverable against the rubric. "
+                    "Return ONLY JSON with keys weighted_score (0-100), accuracy, completeness, "
+                    "evidence_quality, evidence_references (array), and critic_notes.\n"
+                    f"Rubric: {json.dumps(rubric)}\n"
+                    f"Deliverable: {json.dumps(deliverable, default=str)}"
+                )
+                llm_result = llm_gateway.generate(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    tier=ModelTier.WORKER,
+                    prompt=prompt,
+                    max_tokens=800,
+                    temperature=0.0,
+                )
+                critic_eval = json.loads(llm_result.text)
+            except Exception as e:
+                return VerificationLayerResult(
+                    layer=cls.layer,
+                    status=LayerResultStatus.SKIPPED,
+                    rule_name="PEER_MODEL_UNAVAILABLE",
+                    observed_value="UNAVAILABLE",
+                    expected_value=f"Min Score: {min_passing}",
+                    error_message=f"Independent critic unavailable: {e}",
+                    evaluated_at=now,
+                )
+
+        try:
+            critic_score = float(critic_eval.get("weighted_score"))
+        except (TypeError, ValueError, AttributeError):
             return VerificationLayerResult(
                 layer=cls.layer,
-                status=LayerResultStatus.FAILED,
-                rule_name="PEER_MODEL_RUBRIC_EVALUATION",
-                observed_value=f"Score: {critic_score}",
+                status=LayerResultStatus.SKIPPED,
+                rule_name="PEER_MODEL_INVALID_SCORECARD",
+                observed_value="INVALID",
                 expected_value=f"Min Score: {min_passing}",
-                scorecard=critic_eval,
-                evidence_pointers=critic_eval["evidence_references"],
-                error_message=f"Peer model rejected deliverable: score {critic_score} is below required {min_passing}.",
+                error_message="Critic response did not contain a numeric weighted_score.",
                 evaluated_at=now,
             )
 
+        evidence_refs = critic_eval.get("evidence_references") or []
+        if not isinstance(evidence_refs, list) or not evidence_refs:
+            return VerificationLayerResult(
+                layer=cls.layer,
+                status=LayerResultStatus.SKIPPED,
+                rule_name="PEER_MODEL_NO_EVIDENCE",
+                observed_value="NO_EVIDENCE",
+                expected_value=f"Min Score: {min_passing}",
+                error_message="Critic response did not cite any evidence references.",
+                evaluated_at=now,
+            )
+
+        passed = critic_score >= min_passing
         return VerificationLayerResult(
             layer=cls.layer,
-            status=LayerResultStatus.PASSED,
+            status=LayerResultStatus.PASSED if passed else LayerResultStatus.FAILED,
             rule_name="PEER_MODEL_RUBRIC_EVALUATION",
             observed_value=f"Score: {critic_score}",
             expected_value=f"Min Score: {min_passing}",
             scorecard=critic_eval,
-            evidence_pointers=critic_eval["evidence_references"],
+            evidence_pointers=evidence_refs,
+            error_message=None if passed else f"Peer model rejected deliverable: score {critic_score} is below required {min_passing}.",
             evaluated_at=now,
         )
 
@@ -452,50 +497,61 @@ class HumanVerificationLayer(BaseVerificationLayer):
         task_id = task["id"]
         config = config or {}
 
-        # Check if human review is being submitted directly
-        human_decision = submission_data.get("human_decision")
-        if human_decision:
-            decision = str(human_decision.get("decision", "")).upper()
-            actor_role = str(human_decision.get("actor_role", "")).upper()
-            if actor_role not in ("OWNER", "HUMAN", "HUMAN_EMPLOYEE", "EXEC_COO", "EXEC_CEO"):
-                raise UnauthorizedLayerInvokerError(
-                    f"Principal with role '{actor_role}' cannot resolve Layer 5 HUMAN verification. "
-                    "Layer 5 can only be approved by a verified human principal."
-                )
-
-            if decision == "APPROVED":
-                return VerificationLayerResult(
-                    layer=cls.layer,
-                    status=LayerResultStatus.PASSED,
-                    rule_name="HUMAN_SIGNOFF",
-                    observed_value="APPROVED",
-                    expected_value="APPROVED",
-                    error_message=None,
-                    evaluated_at=now,
-                )
-            else:
-                reason = human_decision.get("reason", "Human reviewer rejected the submission")
-                return VerificationLayerResult(
-                    layer=cls.layer,
-                    status=LayerResultStatus.FAILED,
-                    rule_name="HUMAN_SIGNOFF",
-                    observed_value="REJECTED",
-                    expected_value="APPROVED",
-                    error_message=reason,
-                    evaluated_at=now,
-                )
-
-        # Otherwise, ensure an item exists in human inbox
+        # Caller-supplied human_decision is never authoritative; resolution must
+        # come from a persisted, human-resolved durable inbox item.
         with db.get_connection() as conn:
             existing = conn.execute(
-                "SELECT id, status, decision_recorded FROM human_inbox WHERE task_id = ? AND tenant_id = ?",
-                (task_id, tenant_id)
+                """
+                SELECT id, status, resolved_by, resolution_data, target_principal_type
+                FROM human_inbox
+                WHERE task_id = ? AND tenant_id = ? AND company_id = ?
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                (task_id, tenant_id, company_id)
             ).fetchone()
 
         if existing:
-            status = existing["status"]
-            decision_rec = existing["decision_recorded"]
+            status = str(existing["status"]).upper()
+            resolution = existing["resolution_data"]
+            if isinstance(resolution, str):
+                try:
+                    resolution = json.loads(resolution)
+                except Exception:
+                    resolution = {}
+            resolution = resolution or {}
+            decision_rec = str(resolution.get("decision", "")).upper()
+            target_type = str(existing["target_principal_type"] or "").upper()
+            resolved_by = existing["resolved_by"]
+
             if status == "RESOLVED":
+                resolved_lower = str(resolved_by or "").strip().lower()
+                non_human_prefixes = (
+                    "agent_",
+                    "agt_",
+                    "bot_",
+                    "ai_",
+                    "model_",
+                    "llm_",
+                    "auto_",
+                    "system_",
+                )
+                non_human_exact = {"ai", "bot", "system", "model", "llm", "verifier_sys"}
+                if (
+                    target_type not in ("HUMAN", "OWNER", "EXEC_COO", "EXEC_CEO")
+                    or not resolved_lower
+                    or resolved_lower in non_human_exact
+                    or resolved_lower.startswith(non_human_prefixes)
+                ):
+                    return VerificationLayerResult(
+                        layer=cls.layer,
+                        status=LayerResultStatus.FAILED,
+                        rule_name="HUMAN_INBOX_INVALID_RESOLVER",
+                        observed_value="NON_HUMAN_OR_UNATTRIBUTED",
+                        expected_value="HUMAN",
+                        error_message="Inbox item was not resolved by an attributed human principal.",
+                        evaluated_at=now,
+                    )
                 if decision_rec == "APPROVED":
                     return VerificationLayerResult(
                         layer=cls.layer,
@@ -505,16 +561,15 @@ class HumanVerificationLayer(BaseVerificationLayer):
                         expected_value="APPROVED",
                         evaluated_at=now,
                     )
-                else:
-                    return VerificationLayerResult(
-                        layer=cls.layer,
-                        status=LayerResultStatus.FAILED,
-                        rule_name="HUMAN_INBOX_REVIEW",
-                        observed_value="REJECTED",
-                        expected_value="APPROVED",
-                        error_message="Human rejected the task in inbox review.",
-                        evaluated_at=now,
-                    )
+                return VerificationLayerResult(
+                    layer=cls.layer,
+                    status=LayerResultStatus.FAILED,
+                    rule_name="HUMAN_INBOX_REVIEW",
+                    observed_value="REJECTED",
+                    expected_value="APPROVED",
+                    error_message=resolution.get("reason", "Human rejected the task in inbox review."),
+                    evaluated_at=now,
+                )
             return VerificationLayerResult(
                 layer=cls.layer,
                 status=LayerResultStatus.SKIPPED,
@@ -525,11 +580,11 @@ class HumanVerificationLayer(BaseVerificationLayer):
                 evaluated_at=now,
             )
 
-        # Create inbox item
+        # Create durable inbox item
         item = human_inbox_service.create_item(
             tenant_id=tenant_id,
             company_id=company_id,
-            item_type=InboxItemType.TASK_REVIEW,
+            item_type=InboxItemType.TASK_APPROVAL,
             title=f"Verification Review for Task: {task.get('title', task_id)}",
             context_data={"task": task, "submission": submission_data},
             target_principal_type="OWNER",

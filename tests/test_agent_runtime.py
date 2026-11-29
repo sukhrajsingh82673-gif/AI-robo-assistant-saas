@@ -528,6 +528,7 @@ def test_08_uncertified_agent_clamped_to_shadow():
         requested_autonomy=AutonomyLevel.AUTONOMOUS,
         agent_id=uncertified_agent_id,
         tenant_id=tenant_id,
+        company_id="comp_step2e",
         spec=None,
     )
 
@@ -539,6 +540,7 @@ def test_08_uncertified_agent_clamped_to_shadow():
     certification_service.record_certification(
         agent_id=uncertified_agent_id,
         tenant_id=tenant_id,
+        company_id="comp_step2e",
         status="CERTIFIED",
         test_records=[{"task_id": "qual_01", "result": "PASSED"}],
         certified_by="qa_verifier",
@@ -548,6 +550,7 @@ def test_08_uncertified_agent_clamped_to_shadow():
         requested_autonomy=AutonomyLevel.AUTONOMOUS,
         agent_id=uncertified_agent_id,
         tenant_id=tenant_id,
+        company_id="comp_step2e",
         spec=None,
     )
 
@@ -580,6 +583,7 @@ def test_09_mutation_checks_fail_when_invariants_broken():
         requested_autonomy=AutonomyLevel.AUTONOMOUS,
         agent_id=fake_uncertified_id,
         tenant_id="tnt_step2e",
+        company_id="comp_step2e",
     )
     assert ceiling != AutonomyLevel.AUTONOMOUS
     assert ceiling == AutonomyLevel.SHADOW

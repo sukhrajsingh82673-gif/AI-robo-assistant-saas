@@ -194,6 +194,16 @@ class OriginBoundSecretVault:
 
         with db.get_connection() as conn:
             self.ensure_tables(conn)
+            # Supersede any prior active entries with same name so key rotations
+            # or secret updates never collide on historical ciphertext rows.
+            conn.execute(
+                """
+                UPDATE enterprise_secret_vault
+                SET revoked_at = ?
+                WHERE tenant_id = ? AND company_id = ? AND name = ? AND revoked_at IS NULL
+                """,
+                (now, tenant_id, company_id, name),
+            )
             cur = conn.execute("PRAGMA table_info(enterprise_secret_vault);") if not db.is_postgresql() else None
             existing_cols = {row[1] for row in cur.fetchall()} if cur else set()
 
@@ -275,6 +285,7 @@ class OriginBoundSecretVault:
                        expires_at, revoked_at
                 FROM enterprise_secret_vault
                 WHERE tenant_id = ? AND company_id = ? AND name = ?
+                ORDER BY (revoked_at IS NOT NULL) ASC, created_at DESC
                 LIMIT 1
                 """,
                 (tenant_id, company_id, name),

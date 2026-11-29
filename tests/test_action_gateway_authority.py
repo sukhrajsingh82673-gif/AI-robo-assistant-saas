@@ -538,7 +538,7 @@ def test_08_two_concurrent_spends_at_edge_of_budget_let_exactly_one_pass():
             capability_id="billing.spend",
             target="payment_gateway/charge",
             intent=f"Concurrent charge {worker_id}",
-            parameters={"budget_category": category, "amount_minor_units": 8_000},
+            parameters={"budget_category": category, "amount_minor_units": 8_000, "worker": worker_id},
             action_class="COMMIT_SPEND",
             principal_id=f"emp_worker_{worker_id}",
             principal_grade="G4",  # G4 limit is $25,000
@@ -719,6 +719,15 @@ def test_11_ledger_posting_above_threshold_requires_approval_through_engine():
     kernel.add_journal_line(tenant_id, company_id, entry_id, rev_acct, debit_amount=0, credit_amount=posting_amount, currency="USD")
 
     poster_g6 = "emp_bookkeeper_g6"
+    authority_profile_manager.set_profile(
+        tenant_id=tenant_id,
+        company_id=company_id,
+        principal_id=poster_g6,
+        grade="G6",
+        single_spend_limit_usd=2_500,
+        monthly_spend_limit_usd=100_000,
+        caller_principal_type="HUMAN",
+    )
 
     # 1. Posting without approval must be rejected by ActionGateway through LedgerKernel
     with pytest.raises(LedgerError) as exc_info:
@@ -753,7 +762,7 @@ def test_11_ledger_posting_above_threshold_requires_approval_through_engine():
         company_id=company_id,
         approver_id="emp_cfo_g2",
         approver_type="HUMAN",
-        approver_role="EXECUTIVE",
+        approver_role="CFO",
         decision_reason="Approved high-value enterprise contract journal posting",
     )
 

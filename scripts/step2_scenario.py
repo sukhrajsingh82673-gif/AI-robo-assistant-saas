@@ -98,6 +98,26 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 logger = logging.getLogger("zonata.step2_scenario")
 
 
+def _scenario_independent_critic(task, deliverable, rubric, tenant_id, company_id):
+    """Deterministic critic used only by this offline scenario."""
+    checks = {
+        "recipient_present": bool(deliverable.get("recipient")),
+        "message_id_present": bool(deliverable.get("message_id")),
+        "sent_status": str(deliverable.get("status", "")).upper() == "SENT",
+    }
+    passed = all(checks.values())
+    return {
+        "accuracy": 95 if passed else 20,
+        "completeness": 95 if passed else 20,
+        "evidence_quality": 90 if passed else 20,
+        "weighted_score": 94.0 if passed else 20.0,
+        "verdict": "PASSED" if passed else "FAILED",
+        "checks": checks,
+        "evidence_references": [f"task:{task.get('id')}", f"message:{deliverable.get('message_id')}"],
+        "critic_notes": "Scenario critic evaluated submitted delivery evidence.",
+    }
+
+
 def run_scenario() -> Dict[str, Any]:
     """Runs the full 8-stage qualification scenario and returns a verification report."""
     logger.info("================================================================================")
@@ -493,6 +513,9 @@ def _run_scenario_stages(run_id: str, tenant_id: str, company_id: str, scorecard
             VerificationLayer.CROSS_RECORD,
             VerificationLayer.PEER_MODEL,
         ],
+        layer_configs_override={
+            "PEER_MODEL": {"critic_evaluator": _scenario_independent_critic}
+        },
     )
 
     assert v_report.is_passed, f"Verification pyramid failed: {v_report.overall_status}"

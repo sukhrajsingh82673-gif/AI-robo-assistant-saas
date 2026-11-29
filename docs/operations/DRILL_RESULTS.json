@@ -1,0 +1,53 @@
+{
+  "schema_version": "step10e.drills.v1",
+  "drills": [
+    {
+      "id": "DR-01",
+      "status": "NOT_RUN",
+      "operator": "UNASSIGNED",
+      "executed_at": null,
+      "evidence": "-",
+      "notes": "Owner/SRE must run an isolated PostgreSQL 16 PITR restore and attach evidence."
+    },
+    {
+      "id": "DR-02",
+      "status": "NOT_RUN",
+      "operator": "UNASSIGNED",
+      "executed_at": null,
+      "evidence": "-",
+      "notes": "Owner/SRE must run regional failover and failback in the hosted environment."
+    },
+    {
+      "id": "DR-03",
+      "status": "NOT_RUN",
+      "operator": "UNASSIGNED",
+      "executed_at": null,
+      "evidence": "-",
+      "notes": "Owner/SRE must drain and resume a real queue with idempotent replay."
+    },
+    {
+      "id": "DR-04",
+      "status": "NOT_RUN",
+      "operator": "UNASSIGNED",
+      "executed_at": null,
+      "evidence": "-",
+      "notes": "Owner/SRE must roll back a canary release and verify smoke results."
+    },
+    {
+      "id": "DR-05",
+      "status": "NOT_RUN",
+      "operator": "UNASSIGNED",
+      "executed_at": null,
+      "evidence": "-",
+      "notes": "Owner/Security must rotate a compromised key and verify revocation."
+    },
+    {
+      "id": "DR-06",
+      "status": "NOT_RUN",
+      "operator": "UNASSIGNED",
+      "executed_at": null,
+      "evidence": "-",
+      "notes": "Owner/Security must run a tabletop with legal, DPO, and incident command."
+    }
+  ]
+}

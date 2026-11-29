@@ -163,17 +163,55 @@ def generate_step1_9_baseline(
     return manifest
 
 
+def _registered_fix_paths_with_disk_parity(
+    root: str,
+    policy: Dict[str, Any],
+    strict_signatures: bool = True,
+) -> set[str]:
+    remediated = set(policy.get("remediated_step10_paths", []))
+    if not remediated:
+        return set()
+    try:
+        from core.readiness.fix_lane import load_all_fix_requests, _validate_single_fix_structure
+    except Exception:
+        return set()
+    root_path = os.path.abspath(root)
+    baseline_tag = str(policy.get("baseline_tag") or "step10-baseline")
+    valid_paths: set[str] = set()
+    import pathlib
+    root_p = pathlib.Path(root_path)
+    for rec in load_all_fix_requests(root_p):
+        if _validate_single_fix_structure(root_p, rec, baseline_tag=baseline_tag):
+            continue
+        if strict_signatures and not (rec.is_opencode_approved and rec.is_owner_signed):
+            continue
+        for entry in rec.protected_files:
+            rel = entry.get("path")
+            if rel and rel in remediated:
+                valid_paths.add(rel)
+    return valid_paths
+
+
 def verify_step10_git_diff(
     repo_root: Optional[str] = None,
     base_ref: str = "step10-baseline",
     signed_fix_paths: Optional[set[str]] = None,
+    strict_signatures: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    """Verifies changed paths since step10-baseline stay in allowed_step10_paths or signed fix-lane paths."""
+    """Verifies changed and untracked paths since step10-baseline stay in allowed_step10_paths or signed fix-lane paths."""
     root = os.path.abspath(repo_root or os.getcwd())
     policy = load_step10_policy(root)
-    hardening_set = set(policy.get("pre_step10_working_tree_hardening", []))
+    if strict_signatures is None:
+        strict_signatures = bool(
+            (policy.get("enforcement") or {}).get("require_signed_fix_request_for_protected", True)
+        )
     dynamic_set = set(PreservationEngine.DYNAMIC_GENERATED_FILES)
-    fix_set = set(signed_fix_paths or set())
+    if signed_fix_paths is not None:
+        fix_set = set(signed_fix_paths)
+    else:
+        fix_set = _registered_fix_paths_with_disk_parity(
+            root, policy, strict_signatures=strict_signatures
+        )
 
     check_ref = subprocess.run(
         ["git", "cat-file", "-e", f"{base_ref}^{{commit}}"],
@@ -191,21 +229,45 @@ def verify_step10_git_diff(
         text=True,
         check=True,
     )
+    untracked = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    from core.readiness.fix_lane import is_unchanged_pre_step10_hardening
+    import pathlib
+
+    root_p = pathlib.Path(root)
     violations: List[str] = []
     allowed_count = 0
+
+    diff_entries: List[tuple[str, str]] = []
     for line in res.stdout.splitlines():
         if not line.strip():
             continue
         parts = line.split(maxsplit=1)
-        if len(parts) != 2:
-            continue
-        status, rel_path = parts[0], parts[1].strip().replace("\\", "/")
+        if len(parts) == 2:
+            diff_entries.append((parts[0], parts[1].strip().replace("\\", "/")))
+    for uline in untracked.stdout.splitlines():
+        if uline.strip():
+            diff_entries.append(("??", uline.strip().replace("\\", "/")))
+
+    for status, rel_path in diff_entries:
         if rel_path.startswith("storage/") or rel_path in dynamic_set:
             continue
-        if is_step10_allowed_path(rel_path, policy) or rel_path in hardening_set or rel_path in fix_set:
+        if (
+            is_step10_allowed_path(rel_path, policy)
+            or rel_path in fix_set
+            or is_unchanged_pre_step10_hardening(root_p, rel_path, policy)
+        ):
             allowed_count += 1
         else:
-            violations.append(f"Protected Step 1-9 path changed without signed fix-<id> ({status}): {rel_path}")
+            violations.append(
+                f"Protected Step 1-9 path changed without signed fix-<id> ({status}): {rel_path}"
+            )
 
     if violations:
         raise PreservationViolationError("\n".join(violations))
@@ -216,6 +278,7 @@ def preservation_check(
     repo_root: Optional[str] = None,
     include_cumulative: bool = True,
     signed_fix_paths: Optional[set[str]] = None,
+    strict_signatures: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Verifies Steps 1-9 baseline hashes (and optionally cumulative Steps 1-5..1-8 manifests) plus git diff policy."""
     root = os.path.abspath(repo_root or os.getcwd())
@@ -228,7 +291,11 @@ def preservation_check(
         checked[label] = res
         verified_total = res["verified_files"]
 
-    diff_res = verify_step10_git_diff(root, signed_fix_paths=signed_fix_paths)
+    diff_res = verify_step10_git_diff(
+        root,
+        signed_fix_paths=signed_fix_paths,
+        strict_signatures=strict_signatures,
+    )
 
     return {
         "status": "PASS",

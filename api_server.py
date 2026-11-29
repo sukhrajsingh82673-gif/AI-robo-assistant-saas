@@ -10465,6 +10465,21 @@ def run_server(port=8080):
     from core.database_engine import engine
     engine.verify_readiness()
 
+    # Integration cells must hydrate feature flags and spend caps in this
+    # process; a one-shot sidecar cannot mutate this process's memory.
+    try:
+        from core.readiness.integration_env import ensure_integration_bootstrap
+        boot = ensure_integration_bootstrap()
+        if boot is not None:
+            print(
+                f"[*] Integration bootstrap applied for {len(boot.get('tenants', []))} tenants",
+                flush=True,
+            )
+    except Exception as exc:
+        if (os.environ.get("ZONATA_REQUIRE_INTEGRATION_BOOTSTRAP", "0") == "1"):
+            raise
+        print(f"[!] Integration bootstrap unavailable: {type(exc).__name__}", flush=True)
+
     tls_cert = os.environ.get("TLS_CERT_PATH") or os.environ.get("SSL_CERTFILE")
     tls_key = os.environ.get("TLS_KEY_PATH") or os.environ.get("SSL_KEYFILE")
     use_tls = False

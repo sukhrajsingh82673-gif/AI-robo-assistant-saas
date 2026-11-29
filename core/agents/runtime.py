@@ -374,6 +374,7 @@ class ZonataAgentRuntime:
             requested_autonomy=AutonomyLevel.AUTONOMOUS,
             agent_id=agent_id,
             tenant_id=tenant_id,
+            company_id=company_id,
             spec=agent_spec,
         )
 
@@ -456,6 +457,17 @@ class ZonataAgentRuntime:
                     completed_steps, spent_micro_units, working_memory
                 )
             call_history.append((tool_name, args_hash))
+
+            # Pre-reserve worst-case tool cost against task budget before dispatch
+            tool = tool_registry.get(tool_name)
+            estimated_micro_units = int(getattr(tool, "cost_cents", 0) or 0) * 10_000
+            if estimated_micro_units > 0 and (spent_micro_units + estimated_micro_units) > budget_micro_units:
+                return self._finalize_run(
+                    run_id, AgentRunStatus.HALTED_LIMIT,
+                    f"Tool '{tool_name}' would exceed task budget reservation "
+                    f"({budget_micro_units} micro-units)",
+                    completed_steps, spent_micro_units, working_memory
+                )
 
             # Execute plan step
             step_res = self.execute_plan_step(
