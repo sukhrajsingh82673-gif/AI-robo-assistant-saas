@@ -35,6 +35,12 @@ def main() -> int:
     from tests.schema_bootstrap import init_all_subsystem_schemas
 
     init_all_subsystem_schemas()
+    # API module-level singletons that still own idempotent DDL. Create the
+    # table without seeding tenant data from the migration process.
+    from core.enterprise_agent_factory import EnterpriseAgentFactory
+
+    EnterpriseAgentFactory.__new__(EnterpriseAgentFactory)._init_db()
+
     print("integration schema migrated")
     return 0
 
