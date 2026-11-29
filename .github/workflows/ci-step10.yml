@@ -100,6 +100,15 @@ jobs:
           docker compose -f docker/docker-compose.integration.yml ps || true
           docker compose -f docker/docker-compose.integration.yml logs --tail=200 temporal postgres zonata-api || true
 
+      - name: Inspect Temporal Health On Failure
+        if: failure()
+        run: |
+          TID=$(docker compose -f docker/docker-compose.integration.yml ps -q temporal || true)
+          if [ -n "$TID" ]; then
+            docker inspect --format '{{json .State.Health}}' "$TID" || true
+            docker exec "$TID" sh -c 'temporal operator cluster health; echo exit:$?' || true
+          fi
+
       - name: Boot Separate Status Page Infrastructure Cell
         run: |
           docker compose -f docker/status/docker-compose.status-cell.yml up -d
