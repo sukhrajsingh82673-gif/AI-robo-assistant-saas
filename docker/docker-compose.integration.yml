@@ -177,7 +177,8 @@ services:
       dockerfile: docker/Dockerfile.api
     image: zonata/api:step10-rc
     restart: "no"
-    command: ["python3", "scripts/integration_migrate.py"]
+    entrypoint: ["python3", "scripts/integration_migrate.py"]
+    command: []
     environment:
       - APP_ENV=integration
       - DATABASE_URL=postgresql://zonata_migrator:${DB_APP_PASSWORD:?set DB_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-zonata_integration}
@@ -272,7 +273,7 @@ services:
       dockerfile: docker/Dockerfile.worker
     image: zonata/host-agent-harness:step10-rc
     restart: "no"
-    command: ["python3", "scripts/integration_bootstrap.py", "--role", "host-harness"]
+    entrypoint: ["python3", "scripts/integration_bootstrap.py", "--role", "host-harness"]
     environment:
       - APP_ENV=integration
       - ZONATA_REGION_CELL=${ZONATA_REGION_CELL:-eu-central-1}

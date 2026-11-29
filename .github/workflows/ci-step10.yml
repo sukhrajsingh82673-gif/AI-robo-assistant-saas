@@ -98,7 +98,7 @@ jobs:
         if: failure()
         run: |
           docker compose -f docker/docker-compose.integration.yml ps || true
-          docker compose -f docker/docker-compose.integration.yml logs --tail=200 temporal postgres zonata-api || true
+          docker compose -f docker/docker-compose.integration.yml logs --tail=200 temporal postgres zonata-migrate zonata-api || true
 
       - name: Inspect Temporal Health On Failure
         if: failure()
