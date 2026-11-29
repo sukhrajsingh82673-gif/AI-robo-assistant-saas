@@ -85,12 +85,15 @@ services:
   openbao:
     image: quay.io/openbao/openbao:2.0.1
     restart: unless-stopped
-    command: ["server", "-config=/openbao/config/openbao-integration.hcl"]
+    command:
+      - server
+      - -dev
+      - -dev-root-token-id=${OPENBAO_DEV_ROOT_TOKEN:?set OPENBAO_DEV_ROOT_TOKEN}
+      - -dev-listen-address=0.0.0.0:8200
+    environment:
+      - OPENBAO_DEV_ROOT_TOKEN=${OPENBAO_DEV_ROOT_TOKEN:?set OPENBAO_DEV_ROOT_TOKEN}
     ports:
       - "127.0.0.1:8200:8200"
-    volumes:
-      - ../config/openbao-integration.hcl:/openbao/config/openbao-integration.hcl:ro
-      - integration-openbao-data:/openbao/file
     cap_add:
       - IPC_LOCK
     healthcheck:
@@ -211,6 +214,7 @@ services:
       - DATABASE_URL=${DATABASE_URL:-postgresql://zonata_app:${DB_APP_PASSWORD:?set DB_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-zonata_integration}}
       - TEMPORAL_HOST=temporal:7233
       - VAULT_ADDR=http://openbao:8200
+      - VAULT_TOKEN=${OPENBAO_DEV_ROOT_TOKEN:?set OPENBAO_DEV_ROOT_TOKEN}
       - KEYCLOAK_URL=http://keycloak:8080/auth
       - S3_ENDPOINT=http://seaweedfs:8333
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
@@ -253,6 +257,7 @@ services:
       - NATS_URL=nats://nats:4222
       - TEMPORAL_HOST=temporal:7233
       - VAULT_ADDR=http://openbao:8200
+      - VAULT_TOKEN=${OPENBAO_DEV_ROOT_TOKEN:?set OPENBAO_DEV_ROOT_TOKEN}
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
     healthcheck:
       test: ["CMD", "python3", "-c", "import core.action_gateway; print('ok')"]
