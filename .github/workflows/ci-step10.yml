@@ -94,6 +94,12 @@ jobs:
           docker compose -f docker/docker-compose.integration.yml logs --tail=120
           docker compose -f docker/docker-compose.integration.yml down -v
 
+      - name: Dump Integration Logs On Failure
+        if: failure()
+        run: |
+          docker compose -f docker/docker-compose.integration.yml ps || true
+          docker compose -f docker/docker-compose.integration.yml logs --tail=200 temporal postgres zonata-api || true
+
       - name: Boot Separate Status Page Infrastructure Cell
         run: |
           docker compose -f docker/status/docker-compose.status-cell.yml up -d

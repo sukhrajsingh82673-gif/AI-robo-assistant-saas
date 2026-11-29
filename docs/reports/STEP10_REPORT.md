@@ -18,18 +18,18 @@ implemented in this change set with automated tests, but Step 10B still lacks
 branch CI evidence and all six Rule 85 fix requests remain unsigned. The
 7-day hosted soak, external evidence, operations drills, and pilot gate are
 **not** complete. The launch gate therefore returns **NOT_READY** with
-**61 blockers** and `go_emitted: false`.
+**63 blockers** and `go_emitted: false`.
 
 | Sub-step | Implementation | Automated tests | Gate status | Remaining blocker |
 | :--- | :---: | :---: | :--- | :--- |
 | 10A | Committed `417723e` | `10 passed` | **PASS** | None |
-| 10B | This change set | `54 passed` (Step 10 suite) | **CONDITIONAL** | Branch CI + 6 fix signatures |
+| 10B | This change set | `55 passed` (Step 10 suite) | **CONDITIONAL** | Green branch CI + 7 fix signatures |
 | 10C | This change set | Included above | **FAIL** | 7-day hosted soak not run |
 | 10D | This change set | Included above | **FAIL** | 0/12 external evidence supplied |
 | 10E | This change set | Included above | **FAIL** | 6 drills not run |
 | 10F | This change set | Included above | **FAIL** | 2/12 pilot criteria pass |
-| 10G | This change set | Included above | **FAIL** | 61 launch blockers |
-| 10H | This report | `54 passed` + legacy `7 passed` | **NOT_READY** | Owner/external evidence |
+| 10G | This change set | Included above | **FAIL** | 63 launch blockers |
+| 10H | This report | `55 passed` + legacy `7 passed` | **NOT_READY** | Owner/external evidence |
 
 ## 2. Sub-Step 10A — Preflight, Preservation & Gap Register
 
@@ -48,7 +48,7 @@ branch CI evidence and all six Rule 85 fix requests remain unsigned. The
 
 ### Implemented
 - `core/readiness/fix_lane.py`, `scripts/check_fix_lane.py`, and
-  `security/fix_requests/fix-001..fix-006.md`.
+  `security/fix_requests/fix-001..fix-007.md`.
 - `core/readiness/integration_env.py`: Compose validation, pinned-image and
   plaintext-secret checks, tenant/company bootstrap, durable spend budgets, and
   process-local flag hydration.
@@ -65,15 +65,16 @@ branch CI evidence and all six Rule 85 fix requests remain unsigned. The
 | B3 main stack never booted | CI boots the main Compose cell, waits for `/readyz`, captures logs, tears down |
 | B4 plaintext CI credentials | trust auth for CI Postgres; KMS generated in-step |
 | B5 psql interpolation in `DO` | `format(...)` + `\gexec` role creation |
-| B6 no branch CI | **Still open** — branch not pushed |
+| B6 no branch CI | Branch pushed and workflow runs; CI remains red until signatures and integration boot are fixed |
+| B7 fresh-database kill switch | **Fixed** — `enterprise_killswitch_matrix` added to base schema; `fix-007` |
 
 ### Evidence
-- Step 10 suite: **`54 passed`**.
+- Step 10 suite: **`55 passed`**.
 - Anti-bypass linter: **PASS**.
 - Anti-evasion linter: **PASS**.
-- `scripts/check_fix_lane.py`: exits `1` only because `fix-001..fix-006` await
+- `scripts/check_fix_lane.py`: exits `1` only because `fix-001..fix-007` await
   external OpenCode approval digests and owner signatures.
-- 10B review remains **FAIL** until B6 and signatures are resolved; see the
+- 10B review remains **FAIL** until CI is green and signatures are resolved; see the
   addendum in `docs/reviews/step10-10b-review.md`.
 
 ## 4. Sub-Step 10C — Lifecycle & Soak
@@ -130,7 +131,7 @@ branch CI evidence and all six Rule 85 fix requests remain unsigned. The
 
 - `core/readiness/launch_gate.py` and `scripts/launch_readiness.py`.
 - Consumes 10A–10F artifacts plus the Rule 85 fix lane.
-- Current result: **NOT_READY**, `61` blockers, `go_emitted: false`.
+- Current result: **NOT_READY**, `63` blockers, `go_emitted: false`.
 - Gate breakdown:
   - `10A` PASS
   - `10B` PASS
@@ -138,7 +139,7 @@ branch CI evidence and all six Rule 85 fix requests remain unsigned. The
   - `10D` FAIL (0/12 evidence)
   - `10E` FAIL (6 drills not run)
   - `10F` FAIL (2/12 criteria)
-  - `10B-FIX` FAIL (6 reviews/signatures pending)
+  - `10B-FIX` FAIL (7 reviews/signatures pending)
 - `docs/reports/LAUNCH_READINESS_REPORT.md` contains the blocker list and owner
   signature block.
 
@@ -146,12 +147,12 @@ branch CI evidence and all six Rule 85 fix requests remain unsigned. The
 
 ### Automated verification
 ```text
-Step 10 suite:                 54 passed
+Step 10 suite:                 55 passed
 Legacy Step 8 pilot tests:      7 passed
 Anti-bypass linter:            PASS
 Anti-evasion linter:           PASS
 Fix-lane structural check:     PASS except unsigned approvals/signatures
-Launch gate:                   NOT_READY (61 blockers, no GO)
+Launch gate:                   NOT_READY (63 blockers, no GO)
 ```
 
 ### Not verified
@@ -169,7 +170,7 @@ Launch gate:                   NOT_READY (61 blockers, no GO)
 
 1. Push `step10-release-candidate` (never `main`) and attach CI run IDs.
 2. Obtain external OpenCode Appendix A review digests and owner signatures for
-   `fix-001..fix-006`.
+   `fix-001..fix-007`.
 3. Run the hosted 7-day soak and attach the summary.
 4. Supply all 12 external evidence rows with dates, owners, and references.
 5. Run the six operations drills and attach evidence.

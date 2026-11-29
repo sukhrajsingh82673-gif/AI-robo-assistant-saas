@@ -4240,6 +4240,20 @@ CREATE TABLE IF NOT EXISTS meeting_integrations (
     FOREIGN KEY(tenant_id) REFERENCES tenants(tenant_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_mtg_int_comp ON meeting_integrations(tenant_id, company_id);
+
+-- 50. Nine-level enterprise kill-switch matrix (queried by ActionGateway Step 1)
+CREATE TABLE IF NOT EXISTS enterprise_killswitch_matrix (
+    switch_id TEXT PRIMARY KEY,
+    level TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    activated_by TEXT NOT NULL,
+    activated_at REAL NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    deactivated_at REAL,
+    deactivated_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ks_level ON enterprise_killswitch_matrix(level, target_id, is_active);
 """
 
 class DatabaseDialect:

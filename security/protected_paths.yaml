@@ -174,6 +174,7 @@ remediated_step5_paths:
 - tests/test_work_kernel.py
 - core/agents/__init__.py
 - tests/test_step10b_integration_bootstrap_wiring.py
+- tests/test_step10b_killswitch_bootstrap.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

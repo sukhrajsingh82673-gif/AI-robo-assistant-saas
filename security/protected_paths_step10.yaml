@@ -117,3 +117,5 @@ remediated_step10_paths:
 - api_server.py
 - core/action_envelope.py
 - tests/test_step10b_integration_bootstrap_wiring.py
+- core/db.py
+- tests/test_step10b_killswitch_bootstrap.py
