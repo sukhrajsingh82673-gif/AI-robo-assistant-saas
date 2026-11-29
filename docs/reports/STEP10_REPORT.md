@@ -14,8 +14,9 @@
 ## 1. Executive Summary
 
 Step 10A is committed and independently reviewed as **PASS**. Steps 10B–10G are
-implemented in this change set with automated tests, but Step 10B still lacks
-branch CI evidence and all six Rule 85 fix requests remain unsigned. The
+implemented in this change set with automated tests. Branch CI run `46224944447`
+boots the main integration cell and passes cross-step contracts; the only red
+job is the Rule 85 fix lane because `fix-001..fix-007` remain unsigned. The
 7-day hosted soak, external evidence, operations drills, and pilot gate are
 **not** complete. The launch gate therefore returns **NOT_READY** with
 **63 blockers** and `go_emitted: false`.
@@ -23,13 +24,13 @@ branch CI evidence and all six Rule 85 fix requests remain unsigned. The
 | Sub-step | Implementation | Automated tests | Gate status | Remaining blocker |
 | :--- | :---: | :---: | :--- | :--- |
 | 10A | Committed `417723e` | `10 passed` | **PASS** | None |
-| 10B | This change set | `55 passed` (Step 10 suite) | **CONDITIONAL** | Green branch CI + 7 fix signatures |
+| 10B | This change set | `55 passed` (Step 10 suite) | **CONDITIONAL** | 7 fix reviews/signatures |
 | 10C | This change set | Included above | **FAIL** | 7-day hosted soak not run |
 | 10D | This change set | Included above | **FAIL** | 0/12 external evidence supplied |
 | 10E | This change set | Included above | **FAIL** | 6 drills not run |
 | 10F | This change set | Included above | **FAIL** | 2/12 pilot criteria pass |
 | 10G | This change set | Included above | **FAIL** | 63 launch blockers |
-| 10H | This report | `55 passed` + legacy `7 passed` | **NOT_READY** | Owner/external evidence |
+| 10H | This report | `55 passed` + legacy `72 passed` | **NOT_READY** | Owner/external evidence |
 
 ## 2. Sub-Step 10A — Preflight, Preservation & Gap Register
 
@@ -67,16 +68,21 @@ branch CI evidence and all six Rule 85 fix requests remain unsigned. The
 | B3 main stack never booted | CI boots the main Compose cell, waits for `/readyz`, captures logs, tears down |
 | B4 plaintext CI credentials | trust auth for CI Postgres; KMS generated in-step |
 | B5 psql interpolation in `DO` | `format(...)` + `\gexec` role creation |
-| B6 no branch CI | Branch pushed and workflow runs; CI remains red until signatures and integration boot are fixed |
+| B6 no branch CI | **Fixed** — run `46224944447`: integration cell and cross-step jobs pass; only the Rule 85 fix lane is red pending signatures |
 | B7 fresh-database kill switch | **Fixed** — `enterprise_killswitch_matrix` added to base schema; `fix-007` |
 
 ### Evidence
-- Step 10 suite: **`55 passed`**.
+- Step 10 suite: **`55 passed`**; legacy targeted regression: **`72 passed`**.
 - Anti-bypass linter: **PASS**.
 - Anti-evasion linter: **PASS**.
+- Branch CI run `46224944447`: **integration environment PASS**, **cross-step
+  contracts PASS**; the Rule 85 fix lane fails only on unsigned fix requests.
+- Integration boot uses an ephemeral dev-mode OpenBao (unsealed, CI-generated
+  root token) and applies the base schema, `0036`/`0037`, API-owned tables, and
+  `outbox_events` with the migrator role before API readiness.
 - `scripts/check_fix_lane.py`: exits `1` only because `fix-001..fix-007` await
   external OpenCode approval digests and owner signatures.
-- 10B review remains **FAIL** until CI is green and signatures are resolved; see the
+- 10B review remains **FAIL** until signatures are resolved; see the
   addendum in `docs/reviews/step10-10b-review.md`.
 
 ## 4. Sub-Step 10C — Lifecycle & Soak
@@ -150,27 +156,26 @@ branch CI evidence and all six Rule 85 fix requests remain unsigned. The
 ### Automated verification
 ```text
 Step 10 suite:                 55 passed
-Legacy Step 8 pilot tests:      7 passed
+Legacy targeted regression:    72 passed
 Anti-bypass linter:            PASS
 Anti-evasion linter:           PASS
 Fix-lane structural check:     PASS except unsigned approvals/signatures
+Branch CI (46224944447):       Integration PASS, Cross-step PASS, Fix lane FAIL (unsigned)
 Launch gate:                   NOT_READY (63 blockers, no GO)
 ```
 
 ### Not verified
-- Branch CI for `step10-release-candidate` (no push; `gh` unauthenticated).
-- Main 18-service Compose boot on real CI runners.
 - Hosted 7-day soak.
 - External pentest, accessibility, legal, privacy/DPIA, SOC 2, ISO 27001, and
   independent AI review.
 - Signed pilot charter, gatekeepers, paging provider, key-recovery shares, and
   PITR restore drill.
-- Real PG16/RLS, Temporal, OpenBao, Keycloak, Playwright, and native desktop
-  execution in this Termux environment.
+- Real PG16/RLS, Temporal, OpenBao, Keycloak, and Playwright execution in this
+  Termux environment; CI covers the Compose cell, but not native desktop control.
 
 ## 10. Owner Actions Before Any Launch Decision
 
-1. Push `step10-release-candidate` (never `main`) and attach CI run IDs.
+1. Attach CI run `46224944447` to the handoff and re-run after signatures.
 2. Obtain external OpenCode Appendix A review digests and owner signatures for
    `fix-001..fix-007`.
 3. Run the hosted 7-day soak and attach the summary.

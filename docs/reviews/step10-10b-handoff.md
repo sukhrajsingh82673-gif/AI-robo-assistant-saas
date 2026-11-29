@@ -27,7 +27,8 @@
   - Full repo `pytest tests/` sweep: `2,845 passed, 32 skipped, 1 failed` (`tests/test_ui_shell_smoke.py` failed solely due to offline external font fetch `fonts.googleapis.com` in Termux sandbox).
   - All 11 scenario/red-team scripts (`step1`..`step9`, `step6_redteam`, `step7_redteam`): `PASS` (exit `0`).
   - Rule 25/34 linters (`anti_bypass_linter.py`, `anti_evasion_linter.py`) & `0036`/`0037` SQLite migration validation: `PASS`.
-  - Strict fix-lane CI gate (`python3 scripts/check_fix_lane.py`): `EXIT 1` (reports all 7 fixes structurally valid and awaits external OpenCode + Owner signatures).
+  - Branch CI run `46224944447`: integration environment **PASS**, cross-step contracts **PASS**, Rule 85 fix lane **FAIL** only on unsigned fix requests.
+- Strict fix-lane CI gate (`python3 scripts/check_fix_lane.py`): `EXIT 1` (reports all 7 fixes structurally valid and awaits external OpenCode + Owner signatures).
   - Re-audit (`reviewer` subagent): running on remediated state prior to Commit 2.
 
 ## 3. Claims & Invariants for Appendix A Verification

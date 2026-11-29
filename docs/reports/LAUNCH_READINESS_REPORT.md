@@ -1,13 +1,13 @@
 # Step 10 Launch Readiness Report
 
-> Evaluated: `2026-11-29T03:08:42.107132+00:00`  
+> Evaluated: `2026-11-29T04:35:15.578027+00:00`  
 > Status: **NOT_READY**  
 > The gate never emits `GO`. A human owner must decide and sign.
 
 | Gate | Check | Status | Detail |
 | :--- | :--- | :---: | :--- |
 | `10A` | Cumulative Step 1-9 baseline | PASS | docs/baselines/STEP1-9_BASELINE.json |
-| `10B` | Integration environment as code | PASS | 18 services |
+| `10B` | Integration environment as code | PASS | 19 services |
 | `10C` | Lifecycle and 7-day soak | FAIL | 0s observed |
 | `10D` | External evidence index | FAIL | 0/12 supplied |
 | `10E` | Operations runbooks and drills | FAIL | 6 drills |
