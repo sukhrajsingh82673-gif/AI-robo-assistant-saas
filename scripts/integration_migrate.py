@@ -40,6 +40,9 @@ def main() -> int:
     from core.enterprise_agent_factory import EnterpriseAgentFactory
 
     EnterpriseAgentFactory.__new__(EnterpriseAgentFactory)._init_db()
+    from core.baseline.outbox import ensure_outbox_tables
+
+    ensure_outbox_tables()
 
     print("integration schema migrated")
     return 0

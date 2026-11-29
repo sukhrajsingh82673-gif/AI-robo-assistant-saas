@@ -99,6 +99,8 @@ jobs:
         run: |
           docker compose -f docker/docker-compose.integration.yml ps || true
           docker compose -f docker/docker-compose.integration.yml logs --tail=200 temporal postgres zonata-migrate zonata-api || true
+          curl -sS http://127.0.0.1:8080/healthz || true
+          curl -sS http://127.0.0.1:8080/readyz || true
 
       - name: Inspect Temporal Health On Failure
         if: failure()
