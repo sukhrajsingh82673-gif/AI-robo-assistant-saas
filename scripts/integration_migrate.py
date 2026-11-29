@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Apply the base schema and Step 10 additive migrations with the migrator role.
+
+The API and worker run as least-privilege roles without CREATE on ``public``.
+This one-shot Compose service runs before them so the integration cell starts
+from a migrated database instead of relying on runtime DDL.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from core.db import db
+
+
+STEP10_MIGRATIONS = (
+    "migrations/pg/0036_step10_spend_budgets_and_ledger.sql",
+    "migrations/pg/0037_step10_agent_cert_company_scope.sql",
+)
+
+
+def main() -> int:
+    db.verify_readiness()
+    db._init_db()
+    with db.get_connection() as conn:
+        for rel in STEP10_MIGRATIONS:
+            path = REPO_ROOT / rel
+            conn.execute(path.read_text(encoding="utf-8"))
+        conn.commit()
+    from tests.schema_bootstrap import init_all_subsystem_schemas
+
+    init_all_subsystem_schemas()
+    print("integration schema migrated")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

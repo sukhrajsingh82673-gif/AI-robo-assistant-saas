@@ -171,6 +171,24 @@ services:
       zonata-api:
         condition: service_healthy
 
+  zonata-migrate:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    image: zonata/api:step10-rc
+    restart: "no"
+    command: ["python3", "scripts/integration_migrate.py"]
+    environment:
+      - APP_ENV=integration
+      - DATABASE_URL=postgresql://zonata_migrator:${DB_APP_PASSWORD:?set DB_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-zonata_integration}
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - integration-internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   zonata-api:
     build:
       context: ..
@@ -210,6 +228,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      zonata-migrate:
+        condition: service_completed_successfully
       temporal:
         condition: service_healthy
       openbao:
@@ -257,8 +277,12 @@ services:
       - APP_ENV=integration
       - ZONATA_REGION_CELL=${ZONATA_REGION_CELL:-eu-central-1}
       - ZONATA_GATEWAY_URL=http://zonata-api:8080
+      - DATABASE_URL=postgresql://zonata_app:${DB_APP_PASSWORD:?set DB_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-zonata_integration}
     healthcheck:
       disable: true
+    depends_on:
+      zonata-migrate:
+        condition: service_completed_successfully
     security_opt:
       - no-new-privileges:true
     networks:

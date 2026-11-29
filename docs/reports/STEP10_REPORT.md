@@ -56,6 +56,8 @@ branch CI evidence and all six Rule 85 fix requests remain unsigned. The
   OpenBao/Keycloak config, and `.github/workflows/ci-step10.yml`.
 - Additive migrations `0036`/`0037` for spend budgets and company-scoped agent
   certification.
+- One-shot `zonata-migrate` Compose service applies the base schema plus
+  `0036`/`0037` with the migrator role before API, worker, and harness start.
 
 ### Review blockers addressed
 | Blocker | Fix |

@@ -58,6 +58,7 @@ allowed_step10_paths:
 - scripts/generate_gap_register.py
 - scripts/check_fix_lane.py
 - scripts/integration_bootstrap.py
+- scripts/integration_migrate.py
 - scripts/reseal_baselines_for_fix_lane.py
 - scripts/step10_lifecycle.py
 - scripts/run_soak.py

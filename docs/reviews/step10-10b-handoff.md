@@ -3,6 +3,7 @@
 ## 1. Summary of Changes
 - **Integration Environment as Code (`10B.1`):**
   - Added [`docker/docker-compose.integration.yml`](../../docker/docker-compose.integration.yml) covering all core & observability services with pinned tags (zero `:latest`, zero plaintext secrets, parameterized `ZONATA_MODEL_PROVIDER` + `ZONATA_MODEL_MONTHLY_SPEND_CAP_CENTS`, `ZONATA_REGION_CELL=eu-central-1`).
+  - Added a one-shot `zonata-migrate` service that applies the base schema and additive migrations with `zonata_migrator` before API/worker startup.
   - Added isolated [`docker/status/docker-compose.status-cell.yml`](../../docker/status/docker-compose.status-cell.yml) on a separate bridge network and volume.
   - Added [`core/readiness/integration_env.py`](../../core/readiness/integration_env.py), [`scripts/integration_bootstrap.py`](../../scripts/integration_bootstrap.py) (seeding `ten_int_alpha`, `ten_int_beta`, `ten_canary` with all 13 feature flags ON), and [`.github/workflows/ci-step10.yml`](../../.github/workflows/ci-step10.yml).
 - **Rule 85 Fix Lane & Protected-Code Defect Remediations (`10B.2`):**
