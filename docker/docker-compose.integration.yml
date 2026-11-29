@@ -69,7 +69,7 @@ services:
       - POSTGRES_PWD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       - POSTGRES_SEEDS=postgres
     healthcheck:
-      test: ["CMD-SHELL", "temporal operator cluster health | grep -q SERVING"]
+      test: ["CMD-SHELL", "temporal operator cluster health --address temporal:7233 | grep -q SERVING"]
       interval: 10s
       timeout: 10s
       retries: 18

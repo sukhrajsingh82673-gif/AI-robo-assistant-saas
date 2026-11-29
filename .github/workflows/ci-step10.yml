@@ -106,7 +106,7 @@ jobs:
           TID=$(docker compose -f docker/docker-compose.integration.yml ps -q temporal || true)
           if [ -n "$TID" ]; then
             docker inspect --format '{{json .State.Health}}' "$TID" || true
-            docker exec "$TID" sh -c 'temporal operator cluster health; echo exit:$?' || true
+            docker exec "$TID" sh -c 'temporal operator cluster health --address temporal:7233; echo exit:$?' || true
           fi
 
       - name: Boot Separate Status Page Infrastructure Cell
