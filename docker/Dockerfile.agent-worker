@@ -1,0 +1,40 @@
+# ZONATA Step 11 Agent, Durable & Connector Worker Image
+# Isolates heavy agent orchestration (LangGraph, Google ADK), Temporal durable SDK,
+# MCP connector runtime, and Pydantic 2.x away from the lean API web image.
+
+FROM python:3.12-slim AS base
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    ZONATA_ENV=PRODUCTION \
+    HOME=/app
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements/core-pydantic2.txt /app/requirements/core-pydantic2.txt
+COPY requirements/agents.txt /app/requirements/agents.txt
+COPY requirements/durable.txt /app/requirements/durable.txt
+COPY requirements/connectors.txt /app/requirements/connectors.txt
+
+RUN pip install --no-cache-dir --require-hashes \
+    -r /app/requirements/core-pydantic2.txt \
+    -r /app/requirements/agents.txt \
+    -r /app/requirements/durable.txt \
+    -r /app/requirements/connectors.txt
+
+RUN groupadd -g 10001 zonata && \
+    useradd -u 10001 -g zonata -s /bin/bash -m zonata
+
+COPY --chown=zonata:zonata . /app
+
+RUN mkdir -p /app/storage/evidence /app/storage/data /app/storage/backups && \
+    chown -R zonata:zonata /app/storage
+
+USER 10001:10001
+
+ENTRYPOINT ["python3", "-m", "core.agents.runtime"]

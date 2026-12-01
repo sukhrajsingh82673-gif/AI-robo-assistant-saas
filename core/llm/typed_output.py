@@ -50,7 +50,10 @@ def parse_and_validate(raw_text: str, schema_cls: Type[T]) -> Tuple[Optional[T],
         return None, f"Expected JSON object, got {type(data).__name__}"
 
     try:
-        instance = schema_cls.parse_obj(data)
+        if hasattr(schema_cls, "model_validate"):
+            instance = schema_cls.model_validate(data)
+        else:
+            instance = schema_cls.parse_obj(data)
         return instance, None
     except ValidationError as ve:
         return None, str(ve)

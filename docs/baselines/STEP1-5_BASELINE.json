@@ -87,8 +87,8 @@
     },
     "THIRD_PARTY_LICENSES.md": {
       "is_symlink": false,
-      "sha256": "15ea2f82d6830a5fcdef441618b75f558fa8ba95dc0578027f5c35339576ebb3",
-      "size": 5015
+      "sha256": "673f2fc49874176ffaa80f05283880cfdda0c6cfdd079a7ac2301aba6cdf8775",
+      "size": 7073
     },
     "ZONATA_V10_RELEASE_EVIDENCE_MANIFEST.json": {
       "is_symlink": false,
@@ -482,8 +482,8 @@
     },
     "core/agents/runtime.py": {
       "is_symlink": false,
-      "sha256": "c4942063a71ec8a0c50e4590f247310e41f70e84d1c36a4785e6e10b498a9762",
-      "size": 23456
+      "sha256": "d5b651b0a34fa9a48ea9174ecaf7a6ec9b90a17a72a34c7433ff9681f503b8c8",
+      "size": 23592
     },
     "core/ai_ceo_operational_orchestrator.py": {
       "is_symlink": false,
@@ -2432,8 +2432,8 @@
     },
     "core/llm/typed_output.py": {
       "is_symlink": false,
-      "sha256": "7411b2a4536d3b149a1a0d0ac45073ee844dcf1bafd04639de905366d2112fca",
-      "size": 1985
+      "sha256": "f5ac79e53cd7eb914181eec73634620870756b84fe24f743b39a6fdc56fc4998",
+      "size": 2108
     },
     "core/llm_runtime.py": {
       "is_symlink": false,
@@ -2712,8 +2712,8 @@
     },
     "core/ports/llm.py": {
       "is_symlink": false,
-      "sha256": "43e90890152586bba5c0ba7352c9513dcabc71ede80680aea2772f9833584315",
-      "size": 27071
+      "sha256": "70932468c5a1dfafcf6a2ba7a8535a2106670a880fe1e5118c7ce1f029f2fbc8",
+      "size": 27223
     },
     "core/ports/ocr.py": {
       "is_symlink": false,
@@ -3272,13 +3272,13 @@
     },
     "core/tools/contract.py": {
       "is_symlink": false,
-      "sha256": "ed34e0d5095115079f7431898285c7ba465ae2973d637be07c666cc6ebdfac09",
-      "size": 3383
+      "sha256": "50c8cbba78e6f7f6a30f9a5144ee8246e52721d61040eb5908cd2d9679c2202d",
+      "size": 3705
     },
     "core/tools/registry.py": {
       "is_symlink": false,
-      "sha256": "549b5622df76ec9d0fd9a33c8aaa85e19a69115300e99797681275a0837568a8",
-      "size": 5091
+      "sha256": "357caedf582cb7e163ca94bc1f52e33a1146264d33fd62bb8e28ca350ce0e15d",
+      "size": 5241
     },
     "core/transactional_outbox.py": {
       "is_symlink": false,

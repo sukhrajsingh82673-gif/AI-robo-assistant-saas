@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `7` | **Structurally Complete:** `7` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `9` | **Structurally Complete:** `9` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -12,3 +12,5 @@
 | `fix-005` | Add repo-root sys.path bootstrap to Step 7 scenario and red-team scripts | `scripts/step7_scenario.py`, `scripts/step7_redteam.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-006` | Hydrate integration feature flags and spend caps inside API and worker processes | `api_server.py`, `core/action_envelope.py`, `tests/test_step10b_integration_bootstrap_wiring.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-007` | Create the enterprise kill-switch matrix in the base schema before ActionGateway Step 1 | `core/db.py`, `tests/test_step10b_killswitch_bootstrap.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-008` | Mechanical Pydantic 1+2 dual-compatibility migration across core schema, LLM typed output, and tool contracts | `core/departments/schema.py`, `core/llm/typed_output.py`, `core/ports/llm.py`, `core/tools/contract.py`, `core/tools/registry.py`, `core/agents/runtime.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-009` | Record Step 11 Phase 0 pinned & hash-locked worker packages and SPDX licenses in THIRD_PARTY_LICENSES.md | `THIRD_PARTY_LICENSES.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |

@@ -485,7 +485,12 @@ class LLMGatewayPort(Port):
         
         Enforces Rule 16: If validation fails twice, fails closed with LLMOutputValidationError.
         """
-        schema_json = json.dumps(schema.schema())
+        raw_schema = (
+            schema.model_json_schema()
+            if hasattr(schema, "model_json_schema")
+            else schema.schema()
+        )
+        schema_json = json.dumps(raw_schema)
         typed_prompt = (
             f"{prompt}\n\n"
             f"You MUST output strictly a JSON object conforming to this JSON Schema:\n"

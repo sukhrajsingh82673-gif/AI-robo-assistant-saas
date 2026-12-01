@@ -222,7 +222,11 @@ class ZonataAgentRuntime:
                 args=parsed_args,
                 idempotency_key=idempotency_key,
             )
-            raw_data = output_model.dict() if hasattr(output_model, "dict") else dict(output_model)
+            raw_data = (
+                output_model.model_dump()
+                if hasattr(output_model, "model_dump")
+                else (output_model.dict() if hasattr(output_model, "dict") else dict(output_model))
+            )
             duration_ms = (time.perf_counter() - t0) * 1000.0
 
             # Record to evidence ledger

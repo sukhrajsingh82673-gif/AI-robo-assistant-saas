@@ -43,10 +43,20 @@ def load_step10_policy(repo_root: str) -> Dict[str, Any]:
         return yaml.safe_load(f) or {}
 
 
-def is_step10_allowed_path(rel_path: str, policy: Dict[str, Any]) -> bool:
-    """Checks whether rel_path matches allowed_step10_paths from protected_paths_step10.yaml."""
+def is_step10_allowed_path(
+    rel_path: str,
+    policy: Dict[str, Any],
+    repo_root: Optional[str] = None,
+) -> bool:
+    """Checks whether rel_path matches allowed_step10_paths or strictly additive Step 11 paths."""
     norm = rel_path.replace("\\", "/")
-    for pattern in policy.get("allowed_step10_paths", []):
+    patterns = list(policy.get("allowed_step10_paths", []))
+    if repo_root:
+        p11 = os.path.join(repo_root, "security", "protected_paths_step11.yaml")
+        if os.path.exists(p11):
+            with open(p11, "r", encoding="utf-8") as f:
+                patterns.extend((yaml.safe_load(f) or {}).get("allowed_step11_paths") or [])
+    for pattern in patterns:
         if pattern.endswith("/"):
             if norm.startswith(pattern):
                 return True
@@ -172,7 +182,11 @@ def _registered_fix_paths_with_disk_parity(
     if not remediated:
         return set()
     try:
-        from core.readiness.fix_lane import load_all_fix_requests, _validate_single_fix_structure
+        from core.readiness.fix_lane import (
+            _build_chain_neighbors,
+            load_all_fix_requests,
+            _validate_single_fix_structure,
+        )
     except Exception:
         return set()
     root_path = os.path.abspath(root)
@@ -180,8 +194,12 @@ def _registered_fix_paths_with_disk_parity(
     valid_paths: set[str] = set()
     import pathlib
     root_p = pathlib.Path(root_path)
-    for rec in load_all_fix_requests(root_p):
-        if _validate_single_fix_structure(root_p, rec, baseline_tag=baseline_tag):
+    records = load_all_fix_requests(root_p)
+    chain_links = _build_chain_neighbors(records)
+    for rec in records:
+        if _validate_single_fix_structure(
+            root_p, rec, baseline_tag=baseline_tag, chain_links=chain_links
+        ):
             continue
         if strict_signatures and not (rec.is_opencode_approved and rec.is_owner_signed):
             continue
@@ -259,7 +277,7 @@ def verify_step10_git_diff(
         if rel_path.startswith("storage/") or rel_path in dynamic_set:
             continue
         if (
-            is_step10_allowed_path(rel_path, policy)
+            is_step10_allowed_path(rel_path, policy, repo_root=root)
             or rel_path in fix_set
             or is_unchanged_pre_step10_hardening(root_p, rel_path, policy)
         ):

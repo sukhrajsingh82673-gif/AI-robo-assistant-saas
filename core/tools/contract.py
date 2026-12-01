@@ -92,6 +92,14 @@ class ToolContract(ABC):
             "cost_cents": self.cost_cents,
             "timeout_seconds": self.timeout_seconds,
             "supports_idempotency": self.supports_idempotency,
-            "input_schema": self.input_schema.schema() if hasattr(self.input_schema, "schema") else {},
-            "output_schema": self.output_schema.schema() if hasattr(self.output_schema, "schema") else {},
+            "input_schema": (
+                self.input_schema.model_json_schema()
+                if hasattr(self.input_schema, "model_json_schema")
+                else (self.input_schema.schema() if hasattr(self.input_schema, "schema") else {})
+            ),
+            "output_schema": (
+                self.output_schema.model_json_schema()
+                if hasattr(self.output_schema, "model_json_schema")
+                else (self.output_schema.schema() if hasattr(self.output_schema, "schema") else {})
+            ),
         }

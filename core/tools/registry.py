@@ -122,7 +122,11 @@ class ToolRegistry:
             duration_ms = (time.perf_counter() - t0) * 1000.0
             return {
                 "success": True,
-                "data": output_model.dict(),
+                "data": (
+                    output_model.model_dump()
+                    if hasattr(output_model, "model_dump")
+                    else output_model.dict()
+                ),
                 "duration_ms": duration_ms,
                 "status": "SUCCESS",
             }

@@ -175,6 +175,11 @@ remediated_step5_paths:
 - core/agents/__init__.py
 - tests/test_step10b_integration_bootstrap_wiring.py
 - tests/test_step10b_killswitch_bootstrap.py
+- THIRD_PARTY_LICENSES.md
+- core/departments/schema.py
+- core/llm/typed_output.py
+- core/tools/contract.py
+- core/tools/registry.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

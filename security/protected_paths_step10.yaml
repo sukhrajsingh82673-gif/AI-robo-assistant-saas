@@ -120,3 +120,9 @@ remediated_step10_paths:
 - tests/test_step10b_integration_bootstrap_wiring.py
 - core/db.py
 - tests/test_step10b_killswitch_bootstrap.py
+- THIRD_PARTY_LICENSES.md
+- core/departments/schema.py
+- core/llm/typed_output.py
+- core/ports/llm.py
+- core/tools/contract.py
+- core/tools/registry.py

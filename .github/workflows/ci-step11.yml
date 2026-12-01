@@ -1,0 +1,102 @@
+name: CI — Step 11 Phase 0 Dependency Groups, Worker Images & Deploy Drift Gate
+
+on:
+  push:
+    branches: [step11-operational-autonomy]
+  pull_request:
+    branches: [main, step11-operational-autonomy]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy_branch_drift_gate:
+    name: "Deploy-Branch Drift Gate (render.yaml vs main)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout Source Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Minimal Dependencies
+        run: pip install pyyaml
+
+      - name: Verify render.yaml Is Not Behind Release Branch
+        run: |
+          python3 scripts/check_deploy_drift.py --fetch --release-branch main
+
+  worker_images_build_and_import:
+    name: "Clean-Checkout Multi-Image Build & Runtime Import Smoke"
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout Source Repository
+        uses: actions/checkout@v4
+
+      - name: Build Lean API Image
+        run: |
+          docker build -t zonata/api:step11-p0 -f docker/Dockerfile.api .
+          docker run --rm --entrypoint python3 zonata/api:step11-p0 -c "import pydantic, core.departments.schema; print('api-ok:', pydantic.__version__)"
+
+      - name: Build Agent Worker Image (Pydantic 2 + LangGraph + ADK + Temporal + MCP)
+        run: |
+          docker build -t zonata/agent-worker:step11-p0 -f docker/Dockerfile.agent-worker .
+          docker run --rm --entrypoint python3 zonata/agent-worker:step11-p0 -c "import pydantic, langgraph, google.adk, temporalio, mcp, core.departments.schema; print('agent-worker-ok:', pydantic.__version__)"
+
+      - name: Build Browser Worker Image (Playwright + Chromium)
+        run: |
+          docker build -t zonata/browser-worker:step11-p0 -f docker/Dockerfile.browser-worker .
+          docker run --rm --entrypoint python3 zonata/browser-worker:step11-p0 -c "import playwright; from playwright.sync_api import sync_playwright; print('browser-worker-ok')"
+
+  pydantic2_compat_and_step11_tests:
+    name: "Python 3.12 Pydantic 2 Compatibility & Step 11 Phase 0 Gate"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Source Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install Core-Pydantic2 + Agent + Durable + Connector Groups
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes \
+            -r requirements/core-pydantic2.txt \
+            -r requirements/agents.txt \
+            -r requirements/durable.txt \
+            -r requirements/connectors.txt
+          pip install pytest pyyaml
+
+      - name: Run Phase 0 + Pydantic 2 Targeted Compatibility Tests
+        env:
+          ZONATA_TEST_MODE: "1"
+          ZONATA_DB_DIALECT: sqlite
+        run: |
+          python3 -m pytest \
+            tests/test_step11_p0_pydantic2.py \
+            tests/test_step11_p0_phase0.py \
+            tests/test_step7b_platform.py \
+            tests/test_coworker_reality_audit.py \
+            tests/test_universal_execution_fabric.py \
+            tests/test_universal_linux_terminal_fabric.py \
+            tests/test_universal_terminal_operational_qualification.py \
+            tests/test_step6_preservation_contract.py \
+            tests/test_preservation_step7.py \
+            tests/test_preservation_step8.py \
+            tests/test_preservation_step9.py \
+            tests/test_preservation_step10.py -v

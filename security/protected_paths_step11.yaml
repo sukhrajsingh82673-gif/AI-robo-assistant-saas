@@ -1,0 +1,16 @@
+version: zonata.protected_paths/step11
+governing_rule: Step 11 Rule 2 & Rule 85 (Preserve Steps 1-10; Strictly Additive Step 11 Paths)
+status: ACTIVE
+baseline_commit: 1e07817
+allowed_step11_paths:
+  - requirements/
+  - docker/Dockerfile.agent-worker
+  - docker/Dockerfile.browser-worker
+  - docs/reports/STEP11_*
+  - docs/reviews/step11*
+  - docs/supply_chain/
+  - security/protected_paths_step11.yaml
+  - scripts/check_deploy_drift.py
+  - scripts/step11_*
+  - tests/test_step11*
+  - .github/workflows/ci-step11.yml

@@ -61,6 +61,31 @@ The following components were referenced in earlier pilot specifications but are
 
 ---
 
+## 4A. Step 11 Phase 0 Hash-Locked Worker Dependency Groups (`requirements/`)
+
+All packages below were resolved for Python 3.12 (`manylinux`) with SHA-256 hashes verified from PyPI JSON metadata and zero copyleft (GPL/AGPL/BSL/SSPL) licenses in direct or transitive graphs (`requirements/{core,core-pydantic2,agents,durable,browser,connectors}.txt`):
+
+| Package | Pinned Version | License (SPDX / PyPI) | Dependency Group(s) | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **pydantic** | `2.14.4` | `MIT` | `core-pydantic2`, `agents`, `durable`, `connectors` | PINNED & HASH-LOCKED (`fix-008` gated for root `requirements.txt`) |
+| **langgraph** | `1.2.24` | `MIT` | `agents` (`Dockerfile.agent-worker`) | PINNED & HASH-LOCKED |
+| **google-adk** | `2.15.1` | `Apache-2.0` | `agents` (`Dockerfile.agent-worker`) | PINNED & HASH-LOCKED |
+| **temporalio** | `1.37.0` | `MIT` | `durable` (`Dockerfile.agent-worker`) | PINNED & HASH-LOCKED |
+| **playwright** | `1.65.2` | `Apache-2.0` | `browser` (`Dockerfile.browser-worker`) | PINNED & HASH-LOCKED |
+| **mcp** | `2.3.0` | `MIT` | `connectors` (`Dockerfile.agent-worker`) | PINNED & HASH-LOCKED |
+| **httpx** | `0.29.0` | `BSD-3-Clause` | `agents`, `connectors` | PINNED & HASH-LOCKED |
+| **httpx2** | `2.17.0` | `BSD-3-Clause` | `connectors` | PINNED & HASH-LOCKED |
+| **fastapi** | `0.165.0` | `MIT` | `agents` | PINNED & HASH-LOCKED |
+| **starlette** | `1.10.0` | `BSD-3-Clause` | `agents`, `connectors` | PINNED & HASH-LOCKED |
+| **uvicorn** | `0.55.0` | `BSD-3-Clause` | `agents`, `connectors` | PINNED & HASH-LOCKED |
+| **google-genai** | `2.34.0` | `Apache-2.0` | `agents` | PINNED & HASH-LOCKED |
+| **langchain-core** | `1.8.5` | `MIT` | `agents` | PINNED & HASH-LOCKED |
+| **protobuf** | `7.36.2` | `BSD-3-Clause` | `agents`, `durable` | PINNED & HASH-LOCKED |
+
+*(Complete 85-package transitive lockfiles and PyPI SHA-256 digests reside in `requirements/core-pydantic2.txt`, `requirements/agents.txt`, `requirements/durable.txt`, `requirements/browser.txt`, and `requirements/connectors.txt`.)*
+
+---
+
 ## 5. Security Audit & Supply Chain Policy
 
 1. **SPDX Allowlist**: Only OSI-approved, non-viral licenses (MIT, Apache-2.0, BSD-2/3-Clause, MPL-2.0, PSFL, 0BSD, ISC) may be imported directly into Python runtime space.

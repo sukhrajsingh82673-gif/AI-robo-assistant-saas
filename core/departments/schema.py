@@ -12,13 +12,17 @@ Each department pack declares:
 """
 
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field, validator
+import pydantic as _pydantic
+from pydantic import BaseModel, Field
+
+_PYDANTIC_V2 = int(str(getattr(_pydantic, "__version__", "1")).split(".")[0]) >= 2
+_REGEX_KWARG = "pattern" if _PYDANTIC_V2 else "regex"
 
 
 class DepartmentPackMetadata(BaseModel):
     name: str = Field(..., description="Canonical department name, e.g. finance, hr, sales")
     display_name: str
-    version: str = Field(..., regex=r"^\d+\.\d+\.\d+$")
+    version: str = Field(..., **{_REGEX_KWARG: r"^\d+\.\d+\.\d+$"})
     description: str
     owner_team: str
     schema_version: str = Field("zonata.department-pack/v1")
@@ -49,8 +53,16 @@ class DepartmentPackManifest(BaseModel):
     workflows: List[str] = Field(default_factory=list, description="Registered Temporal workflow identifiers")
     metrics: List[str] = Field(default_factory=list, description="Exported KPI metric identifiers")
 
-    @validator("manifest_version")
-    def validate_manifest_version(cls, v):
-        if v != "zonata.department-pack/v1":
-            raise ValueError("Manifest version must be 'zonata.department-pack/v1'")
-        return v
+    if _PYDANTIC_V2:
+        @_pydantic.field_validator("manifest_version")
+        @classmethod
+        def validate_manifest_version(cls, v):
+            if v != "zonata.department-pack/v1":
+                raise ValueError("Manifest version must be 'zonata.department-pack/v1'")
+            return v
+    else:
+        @_pydantic.validator("manifest_version")
+        def validate_manifest_version(cls, v):
+            if v != "zonata.department-pack/v1":
+                raise ValueError("Manifest version must be 'zonata.department-pack/v1'")
+            return v

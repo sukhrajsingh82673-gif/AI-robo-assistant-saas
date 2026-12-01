@@ -161,9 +161,23 @@ def _matches_any(rel_path: str, patterns: List[str]) -> bool:
     return False
 
 
-def is_protected_step1_to_9_path(rel_path: str, policy: Dict[str, Any]) -> bool:
+def _load_step11_allowed(repo_root: Optional[pathlib.Path]) -> List[str]:
+    if repo_root is None:
+        return []
+    p11 = repo_root / "security" / "protected_paths_step11.yaml"
+    if not p11.exists():
+        return []
+    data = yaml.safe_load(p11.read_text(encoding="utf-8")) or {}
+    return list(data.get("allowed_step11_paths") or [])
+
+
+def is_protected_step1_to_9_path(
+    rel_path: str,
+    policy: Dict[str, Any],
+    repo_root: Optional[pathlib.Path] = None,
+) -> bool:
     """Returns True if `rel_path` belongs to the frozen Step 1-9 protected surface."""
-    allowed = list(policy.get("allowed_step10_paths") or [])
+    allowed = list(policy.get("allowed_step10_paths") or []) + _load_step11_allowed(repo_root)
     if _matches_any(rel_path, allowed):
         return False
     protected_dirs = list(policy.get("protected_directories") or [])
@@ -241,10 +255,30 @@ def is_unchanged_pre_step10_hardening(
     return expected_sha is not None and _sha256_file(fpath) == expected_sha
 
 
+def _build_chain_neighbors(
+    records: List[FixRequestRecord],
+) -> Dict[tuple[str, str], tuple[Optional[str], Optional[str]]]:
+    """Maps (fix_id, rel_path) -> (expected_pre_override, expected_post_override) for chained fixes."""
+    per_path: Dict[str, List[Tuple[str, Dict[str, str]]]] = {}
+    for rec in sorted(records, key=lambda r: r.fix_id):
+        for entry in rec.protected_files:
+            rel = entry.get("path") if isinstance(entry, dict) else None
+            if rel:
+                per_path.setdefault(rel, []).append((rec.fix_id, entry))
+    links: Dict[Tuple[str, str], Tuple[Optional[str], Optional[str]]] = {}
+    for rel, chain in per_path.items():
+        for idx, (fid, _) in enumerate(chain):
+            prev_post = str(chain[idx - 1][1].get("post_fix_sha256") or "") if idx > 0 else None
+            next_pre = str(chain[idx + 1][1].get("pre_fix_sha256") or "") if idx + 1 < len(chain) else None
+            links[(fid, rel)] = (prev_post, next_pre)
+    return links
+
+
 def _validate_single_fix_structure(
     repo_root: pathlib.Path,
     rec: FixRequestRecord,
     baseline_tag: Optional[str] = None,
+    chain_links: Optional[Dict[Tuple[str, str], Tuple[Optional[str], Optional[str]]]] = None,
 ) -> List[str]:
     errs: List[str] = []
     if not rec.title:
@@ -279,9 +313,17 @@ def _validate_single_fix_structure(
         if not fpath.exists():
             errs.append(f"{rec.fix_id}: referenced file missing on disk: {rel}")
             continue
+
+        prev_post, next_pre = (chain_links or {}).get((rec.fix_id, rel), (None, None))
         pre_sha = str(entry.get("pre_fix_sha256") or "")
         if not SHA256_RE.match(pre_sha):
             errs.append(f"{rec.fix_id}: invalid pre_fix_sha256 format for {rel}")
+        elif prev_post is not None:
+            if pre_sha != prev_post:
+                errs.append(
+                    f"{rec.fix_id}: chained pre_fix_sha256 mismatch for {rel} "
+                    f"(expected prior fix post {prev_post[:12]}, got {pre_sha[:12]})"
+                )
         elif has_baseline_ref and baseline_tag:
             expected_pre = _git_sha256_at_ref(repo_root, baseline_tag, rel)
             if expected_pre is not None and pre_sha != expected_pre:
@@ -292,6 +334,12 @@ def _validate_single_fix_structure(
         post_sha = str(entry.get("post_fix_sha256") or "")
         if not SHA256_RE.match(post_sha):
             errs.append(f"{rec.fix_id}: invalid post_fix_sha256 for {rel}")
+        elif next_pre is not None:
+            if post_sha != next_pre:
+                errs.append(
+                    f"{rec.fix_id}: superseded post_fix_sha256 mismatch vs next fix for {rel} "
+                    f"(expected {next_pre[:12]}, got {post_sha[:12]})"
+                )
         elif _sha256_file(fpath) != post_sha:
             errs.append(
                 f"{rec.fix_id}: SHA-256 mismatch on disk for {rel} "
@@ -335,16 +383,21 @@ def validate_protected_changes(
         {
             p
             for p in changed_files
-            if is_protected_step1_to_9_path(p, policy)
+            if is_protected_step1_to_9_path(p, policy, repo_root=repo_root)
             and not is_unchanged_pre_step10_hardening(repo_root, p, policy)
         }
     )
     records = load_all_fix_requests(repo_root)
+    chain_links = _build_chain_neighbors(records)
     errors: List[str] = []
 
     covered_files: Dict[str, List[str]] = {}
     for rec in records:
-        errors.extend(_validate_single_fix_structure(repo_root, rec, baseline_tag=baseline_tag))
+        errors.extend(
+            _validate_single_fix_structure(
+                repo_root, rec, baseline_tag=baseline_tag, chain_links=chain_links
+            )
+        )
         for entry in rec.protected_files:
             rel = entry.get("path")
             if rel:
@@ -412,6 +465,7 @@ def validate_fix_lane(
 
 def build_fix_tracker(repo_root: pathlib.Path) -> Dict[str, Any]:
     records = load_all_fix_requests(repo_root)
+    chain_links = _build_chain_neighbors(records)
     rows: List[Dict[str, Any]] = []
     struct_ok = 0
     signed_ok = 0
@@ -419,7 +473,7 @@ def build_fix_tracker(repo_root: pathlib.Path) -> Dict[str, Any]:
     pending_owner = 0
 
     for rec in records:
-        errs = _validate_single_fix_structure(repo_root, rec)
+        errs = _validate_single_fix_structure(repo_root, rec, chain_links=chain_links)
         is_struct_ok = len(errs) == 0
         oc_ok = rec.is_opencode_approved
         own_ok = rec.is_owner_signed
