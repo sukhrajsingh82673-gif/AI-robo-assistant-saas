@@ -2012,8 +2012,8 @@
     },
     "core/executive_missions.py": {
       "is_symlink": false,
-      "sha256": "8da5dee822d7643b06c0ea8f63a84843ac9c47ab75e111c37892332de5b67530",
-      "size": 12290
+      "sha256": "e9ebcc3cb60ba71a6e7424ac4cae4d77925f2da7ffbbafc465527e81779b1709",
+      "size": 12833
     },
     "core/executive_opportunity.py": {
       "is_symlink": false,
@@ -5392,8 +5392,8 @@
     },
     "docs/reports/OSS_REGISTER.md": {
       "is_symlink": false,
-      "sha256": "564ad9ed88c16f00a14a1a1212512fa70eeb2100e16a4e81ab57829b4f9e16e1",
-      "size": 3958
+      "sha256": "246b8a780024ec67862b9dc94f69561137a1568fc1305d9baf3432f0dfc35587",
+      "size": 4086
     },
     "docs/reports/POSTGRESQL_MIGRATION_PLAN.md": {
       "is_symlink": false,

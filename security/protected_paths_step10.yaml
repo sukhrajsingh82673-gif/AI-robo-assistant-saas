@@ -120,3 +120,5 @@ remediated_step10_paths:
 - tests/test_step10b_integration_bootstrap_wiring.py
 - core/db.py
 - tests/test_step10b_killswitch_bootstrap.py
+- core/executive_missions.py
+- docs/reports/OSS_REGISTER.md
