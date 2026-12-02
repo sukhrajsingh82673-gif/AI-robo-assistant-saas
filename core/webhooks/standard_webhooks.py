@@ -2,13 +2,14 @@
 Standard Webhooks Delivery, HMAC-SHA256 Signing, Replay Prevention, and SSRF Mitigation.
 """
 
+import json
 import hmac
 import hashlib
 import time
 import ipaddress
 import socket
 from urllib.parse import urlparse
-from typing import Tuple, Optional, List
+from typing import Any, Tuple, Optional, List
 
 
 class WebhookSignatureError(Exception):
@@ -25,9 +26,7 @@ class StandardWebhooksSigner:
 
     TOLERANCE_SECONDS = 300  # 5 minutes
 
-    def __init__(self, active_secret: str, previous_secret: Optional[str] = None):
-        if not active_secret:
-            raise ValueError("active_secret must be provided")
+    def __init__(self, active_secret: Optional[str] = None, previous_secret: Optional[str] = None):
         self.active_secret = active_secret
         self.previous_secret = previous_secret
 
@@ -37,6 +36,8 @@ class StandardWebhooksSigner:
         return hmac.new(secret.encode("utf-8"), to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
 
     def generate_header(self, msg_id: str, payload: str, timestamp: Optional[int] = None) -> str:
+        if not self.active_secret:
+            raise ValueError("active_secret must be provided to generate signatures")
         ts = int(timestamp if timestamp is not None else time.time())
         signature = self._sign_payload(msg_id, ts, payload, self.active_secret)
         return f"t={ts},v1={signature}"
@@ -52,6 +53,8 @@ class StandardWebhooksSigner:
         Verifies signature header. Checks timestamp tolerance and compares against
         active_secret and previous_secret (for rotation).
         """
+        if not self.active_secret:
+            raise ValueError("active_secret must be provided")
         now = current_time if current_time is not None else time.time()
 
         pairs = dict(item.split("=", 1) for item in header_value.strip().split(",") if "=" in item)
@@ -77,6 +80,33 @@ class StandardWebhooksSigner:
                 return True
 
         raise WebhookSignatureError("Signature mismatch")
+
+    def verify_signature(
+        self,
+        *,
+        payload: Any,
+        header_value: str,
+        secret: Optional[str] = None,
+        msg_id: Optional[str] = None,
+        current_time: Optional[float] = None,
+    ) -> bool:
+        """Convenience verifier accepting a dict or string payload and explicit or configured secret."""
+        sec = secret or self.active_secret
+        if not sec:
+            raise ValueError("secret must be provided for signature verification")
+        if isinstance(payload, (dict, list)):
+            payload_str = json.dumps(payload, sort_keys=True)
+            inferred_id = payload.get("event_id") or payload.get("id") or "" if isinstance(payload, dict) else ""
+        else:
+            payload_str = str(payload)
+            inferred_id = ""
+        verifier = StandardWebhooksSigner(active_secret=sec, previous_secret=self.previous_secret)
+        return verifier.verify_header(
+            msg_id if msg_id is not None else str(inferred_id),
+            payload_str,
+            header_value,
+            current_time=current_time,
+        )
 
 
 class SSRFValidator:

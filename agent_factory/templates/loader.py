@@ -164,3 +164,183 @@ class TemplateLoader:
         if name not in self._templates:
             self._templates[name] = {}
         self._templates[name][ver] = manifest
+
+    def sync_to_db(
+        self,
+        conn: Any,
+        tenant_id: Optional[str] = None,
+        created_by: str = "00000000-0000-0000-0000-000000000001",
+    ) -> int:
+        import hashlib
+        import json
+        import time
+        import uuid
+
+        is_sqlite = "sqlite" in type(conn).__module__.lower()
+        now_val: Any = time.time() if is_sqlite else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        ph = "?" if is_sqlite else "%s"
+        count = 0
+        for item in self.list_templates():
+            manifest = self.resolve(f"{item['name']}@{item['latest_version']}")
+            if not manifest:
+                continue
+            tid = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"zonata.template.{item['name']}"))
+            vid = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"zonata.template.{item['name']}@{item['latest_version']}"))
+            manifest_json = json.dumps(manifest.to_dict(), sort_keys=True)
+            manifest_sha = hashlib.sha256(manifest_json.encode("utf-8")).hexdigest()
+            compat_json = json.dumps(manifest.raw.get("compat") or {"spec_api": "^1", "capability_api": "^1"})
+            conn.execute(
+                f"""
+                INSERT INTO af_template (
+                    id, tenant_id, name, category, default_risk_tier, status, created_at
+                ) VALUES ({ph}, {ph}, {ph}, {ph}, {ph}, 'ACTIVE', {ph})
+                ON CONFLICT DO NOTHING
+                """,
+                (tid, tenant_id, item["name"], item["category"], item["risk_tier"], now_val),
+            )
+            conn.execute(
+                f"""
+                INSERT INTO af_template_version (
+                    id, tenant_id, template_id, semver, manifest, manifest_sha256,
+                    compat, review_status, created_by, created_at
+                ) VALUES ({ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph}, 'APPROVED', {ph}, {ph})
+                ON CONFLICT DO NOTHING
+                """,
+                (
+                    vid,
+                    tenant_id,
+                    tid,
+                    item["latest_version"],
+                    manifest_json,
+                    manifest_sha,
+                    compat_json,
+                    created_by,
+                    now_val,
+                ),
+            )
+            count += 1
+        if hasattr(conn, "commit"):
+            conn.commit()
+        return count
+
+
+_AGENCY_TOOL_MAP: Dict[str, str] = {
+    "web_search": "web.search",
+    "web_fetch": "web.fetch_page",
+    "fetch": "web.fetch_page",
+    "browser": "web.fetch_page",
+    "bash": "terminal.execute_safe",
+    "shell": "terminal.execute_safe",
+    "terminal": "terminal.execute_safe",
+    "psql": "db.query_readonly",
+    "sql": "db.query_readonly",
+    "db_query": "db.query_readonly",
+    "email": "email.send",
+    "email_sender": "email.send",
+    "slack": "slack.notify",
+    "doc_generate": "doc.generate",
+    "doc_parse": "doc.parse",
+    "git_read": "git.read",
+    "git_commit": "git.commit",
+    "code_test": "code.test",
+    "memory": "memory.retrieve",
+    "knowledge": "knowledge.search",
+    "calculator": "calculator",
+}
+
+
+def map_agency_agent_markdown(
+    markdown_text: str,
+    template_name: str,
+    category: str = "operations",
+    source_repo: str = "msitarzewski/agency-agents",
+    source_license: str = "MIT",
+    source_commit: str = "curated-2026",
+) -> Dict[str, Any]:
+    """Map an external Markdown role definition into a governed ZONATA TemplateManifest (Rule 5 & G01)."""
+    from core.agent_import.license_gate import LicenseGate
+    from agent_factory.spec.validator import SpecValidator, scan_for_credentials
+
+    LicenseGate.verify_license(source_license)
+    lines = [ln.strip() for ln in (markdown_text or "").splitlines() if ln.strip()]
+    title = template_name.replace("-", " ").title()
+    mission = "Execute governed department workflows under ZONATA policy."
+    raw_tools: List[str] = []
+
+    for ln in lines:
+        if ln.startswith("# "):
+            title = ln[2:].strip()[:120]
+        elif ln.lower().startswith("role:") or ln.lower().startswith("mission:"):
+            mission = ln.split(":", 1)[1].strip()[:1000]
+        elif ln.lower().startswith("tools:"):
+            raw_tools.extend([t.strip().lower() for t in ln.split(":", 1)[1].split(",") if t.strip()])
+
+    mapped_tools: List[str] = []
+    validator = SpecValidator()
+    for t in raw_tools:
+        cand = _AGENCY_TOOL_MAP.get(t, t)
+        if cand in validator.known_tools and cand not in mapped_tools:
+            mapped_tools.append(cand)
+    if not mapped_tools:
+        mapped_tools = ["knowledge.search"]
+
+    safe_instructions = (markdown_text or "").strip()[:18000]
+    if scan_for_credentials(safe_instructions, "role.instructions"):
+        raise ValueError("Rejected external role Markdown: detected embedded credential-like string.")
+
+    clean_name = re.sub(r"[^a-z0-9-]+", "-", template_name.lower()).strip("-") or "curated-agent"
+    data = {
+        "apiVersion": "zonata.template/v1",
+        "kind": "AgentTemplate",
+        "metadata": {
+            "name": clean_name,
+            "version": "1.0.0",
+            "category": category,
+            "default_risk_tier": "R1",
+            "owner": "platform",
+            "source_repo": source_repo,
+            "source_license": source_license,
+            "source_commit": source_commit,
+            "description": f"Curated {title} ({source_license} mapped from {source_repo})",
+        },
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "role_title": {"type": "string"},
+                "mission": {"type": "string"},
+            },
+        },
+        "base_spec": {
+            "role": {
+                "title": title,
+                "mission": mission,
+                "responsibilities": [mission],
+                "out_of_scope": [
+                    "Direct production mutations without human approval",
+                    "Employee management or authority escalation",
+                ],
+                "success_criteria": ["Deliverables verified by ZONATA Evidence Ledger"],
+                "instructions": (
+                    "Governed ZONATA role constraints override external prompt prose. "
+                    "Agents cannot invoke employees, bypass approvals, or grant permissions.\n\n"
+                    + safe_instructions
+                )[:20000],
+            },
+            "capabilities": {"requested": [{"key": "tool.use", "risk": "R1"}]},
+            "permissions": {
+                "requested": {
+                    "tools": [{"name": tn, "scopes": ["read"], "max_calls": 50} for tn in mapped_tools],
+                    "network": {"external": False, "allowed_hosts": []},
+                    "writes": False,
+                }
+            },
+        },
+    }
+    manifest = TemplateManifest(data)
+    candidate_spec = manifest.instantiate({"name": f"{clean_name}-smoke"})
+    val = validator.validate(candidate_spec)
+    return {
+        "manifest": manifest,
+        "mapped_tools": mapped_tools,
+        "validation": val.to_dict(),
+    }

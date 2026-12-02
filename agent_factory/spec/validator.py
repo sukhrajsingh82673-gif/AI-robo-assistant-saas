@@ -231,6 +231,25 @@ class SpecValidator:
         else:
             errors.append("workflow must be an object")
 
+        # Permissions & registered tool allow-list check
+        permissions = spec.get("permissions", {})
+        if isinstance(permissions, dict):
+            requested_perms = permissions.get("requested", {})
+            if isinstance(requested_perms, dict):
+                tools_list = requested_perms.get("tools", [])
+                if not isinstance(tools_list, list):
+                    errors.append("permissions.requested.tools must be a list")
+                else:
+                    for idx, t_item in enumerate(tools_list):
+                        if not isinstance(t_item, dict) or not t_item.get("name"):
+                            errors.append(f"permissions.requested.tools[{idx}] must be an object with 'name'")
+                        elif t_item["name"] not in self.known_tools:
+                            errors.append(f"Unknown or unapproved tool '{t_item['name']}' in permissions.requested.tools[{idx}]")
+            else:
+                errors.append("permissions.requested must be an object")
+        else:
+            errors.append("permissions must be an object")
+
         # IO checks
         io = spec.get("io", {})
         if isinstance(io, dict):

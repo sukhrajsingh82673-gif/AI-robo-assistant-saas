@@ -17,6 +17,26 @@
       this.loading = false;
     }
 
+    _esc(val) {
+      return String(val == null ? '' : val)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    _safeUrl(url) {
+      const raw = String(url || '').trim();
+      try {
+        const parsed = new URL(raw, window.location ? window.location.origin : 'https://localhost');
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          return this._esc(parsed.href);
+        }
+      } catch (_) {}
+      return '#';
+    }
+
     async render(containerId = 'view-integrations') {
       const container = document.getElementById(containerId);
       if (!container) return;
@@ -85,7 +105,7 @@
 
             <!-- Header Action -->
             <div style="display:flex; gap:10px; align-items:center;">
-              <button class="btn-primary" onclick="window.IntegrationsWorkspace.switchTab('marketplace')">
+              <button class="btn-primary" data-action="switch-tab" data-tab="marketplace">
                 + Browse Marketplace
               </button>
             </div>
@@ -96,13 +116,13 @@
             <button 
               class="subnav-tab ${this.activeTab==='connected'?'active':''}"
               style="padding:10px 18px; font-size:13.5px; font-weight:600; border:none; background:none; color:${this.activeTab==='connected'?'var(--accent-blue)':'var(--text-secondary)'}; border-bottom:2px solid ${this.activeTab==='connected'?'var(--accent-blue)':'transparent'}; cursor:pointer;"
-              onclick="window.IntegrationsWorkspace.switchTab('connected')">
+              data-action="switch-tab" data-tab="connected">
               🔗 Connected Systems (${this.connections.length})
             </button>
             <button 
               class="subnav-tab ${this.activeTab==='marketplace'?'active':''}"
               style="padding:10px 18px; font-size:13.5px; font-weight:600; border:none; background:none; color:${this.activeTab==='marketplace'?'var(--accent-blue)':'var(--text-secondary)'}; border-bottom:2px solid ${this.activeTab==='marketplace'?'var(--accent-blue)':'transparent'}; cursor:pointer;"
-              onclick="window.IntegrationsWorkspace.switchTab('marketplace')">
+              data-action="switch-tab" data-tab="marketplace">
               🛍️ Integration Marketplace (${this.marketplace.length})
             </button>
           </div>
@@ -111,6 +131,23 @@
           ${this.activeTab === 'connected' ? this.renderConnected() : this.renderMarketplace()}
         </div>
       `;
+      if (!container._integrationsDelegated) {
+        container.addEventListener('click', (ev) => {
+          const btn = ev.target && ev.target.closest ? ev.target.closest('[data-action]') : null;
+          if (!btn) return;
+          const action = btn.getAttribute('data-action');
+          if (action === 'switch-tab') {
+            this.switchTab(btn.getAttribute('data-tab') || 'connected');
+          } else if (action === 'test-conn') {
+            this.testConnection(btn.getAttribute('data-conn-id') || '');
+          } else if (action === 'sync-conn') {
+            this.syncConnection(btn.getAttribute('data-conn-id') || '');
+          } else if (action === 'connect-provider') {
+            this.connectProvider(btn.getAttribute('data-provider-id') || '', btn.getAttribute('data-provider-name') || '');
+          }
+        });
+        container._integrationsDelegated = true;
+      }
     }
 
     renderConnected() {
@@ -122,7 +159,7 @@
             <p style="font-size:13px; color:var(--text-secondary); max-width:440px; margin:0 auto 16px auto;">
               Connect your accounting, PMS, or payment gateway to allow AI agents to reconcile records autonomously.
             </p>
-            <button class="btn-primary" onclick="window.IntegrationsWorkspace.switchTab('marketplace')">
+            <button class="btn-primary" data-action="switch-tab" data-tab="marketplace">
               Browse Marketplace
             </button>
           </div>
@@ -135,52 +172,52 @@
             <div class="metric-stat-card" style="padding:20px; border:1px solid var(--border-color); display:flex; flex-direction:column; gap:12px;">
               <div style="display:flex; justify-content:space-between; align-items:flex-start;">
                 <div style="display:flex; align-items:center; gap:12px;">
-                  <span style="font-size:28px;">${c.icon || '🔌'}</span>
+                  <span style="font-size:28px;">${this._esc(c.icon || '🔌')}</span>
                   <div>
-                    <span class="badge badge-blue" style="font-size:10px;">${c.category}</span>
-                    <h4 style="font-size:15px; font-weight:700; color:var(--text-primary); margin:4px 0 2px 0;">${c.name}</h4>
-                    <div style="font-size:11px; color:var(--text-muted); font-family:var(--font-mono);">${c.service_type}</div>
+                    <span class="badge badge-blue" style="font-size:10px;">${this._esc(c.category)}</span>
+                    <h4 style="font-size:15px; font-weight:700; color:var(--text-primary); margin:4px 0 2px 0;">${this._esc(c.name)}</h4>
+                    <div style="font-size:11px; color:var(--text-muted); font-family:var(--font-mono);">${this._esc(c.service_type)}</div>
                   </div>
                 </div>
                 <span class="badge ${c.auth_status==='CONNECTED'||c.auth_status==='AUTHENTICATED'?'badge-emerald':'badge-amber'}" style="font-size:10px;">
-                  ${c.auth_status}
+                  ${this._esc(c.auth_status || 'NOT_CONFIGURED')}
                 </span>
               </div>
 
-              <!-- Health & Latency Row -->
+              <!-- Health & Latency Row (strictly measured; never fabricated) -->
               <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(0,0,0,0.25); padding:8px 12px; border-radius:6px; font-size:11.5px;">
                 <div>
                   <span style="color:var(--text-muted);">Health: </span>
-                  <span style="font-weight:700; color:var(--accent-emerald);">${c.health_score || 99}%</span>
+                  <span style="font-weight:700; color:var(--accent-emerald);">${c.health_score != null ? `${this._esc(c.health_score)}%` : 'UNMEASURED'}</span>
                 </div>
                 <div>
                   <span style="color:var(--text-muted);">Latency: </span>
-                  <span style="font-weight:700; color:var(--text-primary);">${c.latency_ms || 38}ms</span>
+                  <span style="font-weight:700; color:var(--text-primary);">${c.latency_ms != null ? `${this._esc(c.latency_ms)}ms` : 'N/A'}</span>
                 </div>
               </div>
 
               <!-- Official External Links (Section 32 Requirement) -->
               <div style="display:flex; flex-wrap:wrap; gap:8px; padding-top:4px; border-top:1px solid rgba(255,255,255,0.04);">
-                <a href="${c.website_url}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px; color:var(--accent-blue); text-decoration:none; display:inline-flex; align-items:center; gap:4px;">
+                <a href="${this._safeUrl(c.website_url)}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px; color:var(--accent-blue); text-decoration:none; display:inline-flex; align-items:center; gap:4px;">
                   🌐 Website ↗
                 </a>
-                <a href="${c.docs_url}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px; color:var(--accent-blue); text-decoration:none; display:inline-flex; align-items:center; gap:4px;">
+                <a href="${this._safeUrl(c.docs_url)}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px; color:var(--accent-blue); text-decoration:none; display:inline-flex; align-items:center; gap:4px;">
                   📚 API Docs ↗
                 </a>
-                <a href="${c.portal_url}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px; color:var(--accent-blue); text-decoration:none; display:inline-flex; align-items:center; gap:4px;">
+                <a href="${this._safeUrl(c.portal_url)}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px; color:var(--accent-blue); text-decoration:none; display:inline-flex; align-items:center; gap:4px;">
                   🎛️ Portal ↗
                 </a>
-                <a href="${c.support_url}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px; color:var(--text-muted); text-decoration:none; display:inline-flex; align-items:center; gap:4px;">
+                <a href="${this._safeUrl(c.support_url)}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px; color:var(--text-muted); text-decoration:none; display:inline-flex; align-items:center; gap:4px;">
                   💬 Support ↗
                 </a>
               </div>
 
               <!-- Action Buttons -->
               <div style="display:flex; gap:8px; margin-top:auto; padding-top:8px;">
-                <button class="btn-secondary" style="flex:1; padding:6px; font-size:11.5px;" onclick="window.IntegrationsWorkspace.testConnection('${c.connection_id}')">
+                <button class="btn-secondary" style="flex:1; padding:6px; font-size:11.5px;" data-action="test-conn" data-conn-id="${this._esc(c.connection_id)}">
                   ⚡ Test Ping
                 </button>
-                <button class="btn-primary" style="flex:1; padding:6px; font-size:11.5px;" onclick="window.IntegrationsWorkspace.syncConnection('${c.connection_id}')">
+                <button class="btn-primary" style="flex:1; padding:6px; font-size:11.5px;" data-action="sync-conn" data-conn-id="${this._esc(c.connection_id)}">
                   🔄 Sync Data
                 </button>
               </div>
@@ -196,27 +233,27 @@
           ${this.marketplace.map(m => `
             <div class="metric-stat-card" style="padding:20px; border:1px solid var(--border-color); display:flex; flex-direction:column; gap:12px;">
               <div style="display:flex; align-items:center; gap:12px;">
-                <span style="font-size:32px;">${m.icon}</span>
+                <span style="font-size:32px;">${this._esc(m.icon || '🧩')}</span>
                 <div>
-                  <span class="badge badge-blue" style="font-size:10px;">${m.category}</span>
-                  <h4 style="font-size:16px; font-weight:700; color:var(--text-primary); margin:4px 0 2px 0;">${m.name}</h4>
+                  <span class="badge badge-blue" style="font-size:10px;">${this._esc(m.category)}</span>
+                  <h4 style="font-size:16px; font-weight:700; color:var(--text-primary); margin:4px 0 2px 0;">${this._esc(m.name)}</h4>
                 </div>
               </div>
 
               <p style="font-size:13px; color:var(--text-secondary); margin:0; line-height:1.4; min-height:48px;">
-                ${m.description}
+                ${this._esc(m.description)}
               </p>
 
               <!-- Official Links -->
               <div style="display:flex; gap:10px; font-size:11.5px;">
-                <a href="${m.website_url}" target="_blank" rel="noopener noreferrer" style="color:var(--accent-blue); text-decoration:none;">Website ↗</a>
-                <a href="${m.docs_url}" target="_blank" rel="noopener noreferrer" style="color:var(--accent-blue); text-decoration:none;">Documentation ↗</a>
-                <a href="${m.portal_url}" target="_blank" rel="noopener noreferrer" style="color:var(--text-muted); text-decoration:none;">Console ↗</a>
+                <a href="${this._safeUrl(m.website_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent-blue); text-decoration:none;">Website ↗</a>
+                <a href="${this._safeUrl(m.docs_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent-blue); text-decoration:none;">Documentation ↗</a>
+                <a href="${this._safeUrl(m.portal_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--text-muted); text-decoration:none;">Console ↗</a>
               </div>
 
               <div style="margin-top:auto; padding-top:8px;">
-                <button class="btn-primary" style="width:100%;" onclick="window.IntegrationsWorkspace.connectProvider('${m.provider_id}', '${m.name}')">
-                  Connect ${m.name}
+                <button class="btn-primary" style="width:100%;" data-action="connect-provider" data-provider-id="${this._esc(m.provider_id)}" data-provider-name="${this._esc(m.name)}">
+                  Connect ${this._esc(m.name)}
                 </button>
               </div>
             </div>
@@ -232,20 +269,52 @@
     }
 
     async testConnection(connId) {
-      if (window.showToast) {
-        window.showToast(`Testing live TLS handshake for ${connId}... Latency: 38ms (Healthy)`, 'success');
+      const apiFetch = window.apiFetch || fetch;
+      try {
+        const res = await apiFetch('/api/connectors');
+        const data = await res.json();
+        const found = (data.connectors || []).find(c => c.id === connId);
+        const msg = found
+          ? `${found.name}: status=${found.qualification_status}, connected=${Boolean(found.connected)}`
+          : `Connector '${connId}' returned NOT_CONFIGURED`;
+        if (window.showToast) window.showToast(msg, found && found.connected ? 'success' : 'info');
+      } catch (err) {
+        if (window.showToast) window.showToast(`Connection probe failed: ${err.message}`, 'error');
       }
     }
 
     async syncConnection(connId) {
-      if (window.showToast) {
-        window.showToast(`Executed incremental sync cycle. 42 external records updated.`, 'success');
+      const apiFetch = window.apiFetch || fetch;
+      try {
+        const res = await apiFetch('/api/connectors/self-service/read', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ connector_id: connId, path: '/health' }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          if (window.showToast) window.showToast(`Verified read sync for ${connId}: ${data.status}`, 'success');
+        } else {
+          if (window.showToast) window.showToast(data.error || `Connector ${connId} NOT_CONFIGURED`, 'info');
+        }
+      } catch (err) {
+        if (window.showToast) window.showToast(`Sync failed: ${err.message}`, 'error');
       }
     }
 
-    connectProvider(providerId, name) {
-      if (window.showToast) {
-        window.showToast(`Initiating OAuth2 authorization handshake for ${name}...`, 'info');
+    async connectProvider(providerId, name) {
+      const apiFetch = window.apiFetch || fetch;
+      try {
+        const res = await apiFetch('/api/connectors');
+        const data = await res.json();
+        const found = (data.connectors || []).find(c => c.id === providerId);
+        if (found && found.connected) {
+          if (window.showToast) window.showToast(`${name} is connected (${found.permission}).`, 'success');
+        } else {
+          if (window.showToast) window.showToast(`${name} is NOT_CONFIGURED. Supply owner credentials in Settings or OpenAPI self-service onboarding.`, 'info');
+        }
+      } catch (err) {
+        if (window.showToast) window.showToast(`Provider probe failed: ${err.message}`, 'error');
       }
     }
   }

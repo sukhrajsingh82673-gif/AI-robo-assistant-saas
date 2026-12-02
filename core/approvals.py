@@ -59,6 +59,13 @@ class ApprovalPipeline:
         rejection_reason: Optional[str] = None,
         company_id: Optional[str] = None
     ) -> Dict[str, Any]:
+        approver_role = str(approver_user.get("role", "")).upper()
+        approver_uid = str(approver_user.get("user_id", ""))
+        if approver_role in ("EXTERNAL_AGENT", "AGENT", "AI_EMPLOYEE", "WORKER") or approver_uid.startswith(("ext_agt_", "agt_", "ai_emp_", "a2a_")):
+            return {
+                "success": False,
+                "error": f"RULE_15_VIOLATION: Principal '{approver_uid}' with role '{approver_role}' cannot approve or decide requests."
+            }
         if not AuthorizationEnforcer.can_approve(approver_user.get("role", "")):
             return {
                 "success": False,

@@ -165,3 +165,17 @@ remediated_step10_paths:
 - core/vault/cookies.py
 - web/ura_assistant.js
 - web/ura_screens.js
+- agent_factory/roles/requirement_analyst.py
+- agent_factory/spec/validator.py
+- agent_factory/templates/loader.py
+- core/a2a_interoperability_runtime.py
+- core/agent_import/license_gate.py
+- core/agent_import/sandbox_runner.py
+- core/agent_import/scanner.py
+- core/approvals.py
+- core/automation_fabric/connector_registry.py
+- core/connectors.py
+- core/mcp_interoperability_runtime.py
+- core/operating_skills.py
+- core/webhooks/standard_webhooks.py
+- web/integrations_workspace.js

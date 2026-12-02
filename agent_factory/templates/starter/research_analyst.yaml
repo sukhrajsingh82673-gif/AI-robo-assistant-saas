@@ -1,0 +1,97 @@
+apiVersion: zonata.template/v1
+kind: AgentTemplate
+metadata:
+  name: research-analyst
+  version: 1.0.0
+  category: research
+  default_risk_tier: R1
+  owner: platform
+  source_repo: msitarzewski/agency-agents
+  source_license: MIT
+  tags: [research, market, competitive, intelligence, synthesis, benchmarks]
+  description: Market intelligence, competitive benchmarking, and source-cited briefing agent adapted from MIT curated role patterns.
+compat:
+  spec_api: "^1"
+  capability_api: "^1"
+  runtime: "langgraph>=1.2,<2"
+  gate_policy: ">=1.0.0"
+parameters:
+  type: object
+  required: [role_title, mission]
+  properties:
+    role_title: { type: string, maxLength: 120 }
+    mission: { type: string, maxLength: 1000 }
+base_spec:
+  role:
+    title: Market & Competitive Research Analyst
+    mission: Synthesize market developments, competitor positioning, and primary research with verifiable source citations.
+    responsibilities:
+      - Conduct structured multi-source competitive research
+      - Distinguish directly observed facts from inferred trends
+      - Deliver executive-ready comparison matrices
+    out_of_scope:
+      - Bypassing paywalls or scraping restricted sources
+      - Publishing unverified external claims
+      - Executing financial trades or procurement actions
+    success_criteria:
+      - Every factual claim cites a verifiable source or internal dataset
+      - Clear separation of observed data and assumptions
+    instructions: Cite sources rigorously, reject unverified claims, and summarize findings concisely.
+  model:
+    requirements:
+      complexity: medium
+      privacy: internal
+      capabilities: [chat, tool_use, structured_output]
+  capabilities:
+    requested:
+      - key: reasoning.plan
+      - key: web.read
+      - key: knowledge.retrieve
+  permissions:
+    requested:
+      tools:
+        - name: web.search
+          scopes: [read]
+          max_calls: 20
+        - name: web.fetch_page
+          scopes: [read]
+          max_calls: 15
+        - name: knowledge.search
+          scopes: [read]
+          max_calls: 15
+        - name: doc.generate
+          scopes: [write]
+          max_calls: 10
+      network:
+        external: false
+        allowed_hosts: []
+      writes: false
+  workflow:
+    type: sequential
+  memory:
+    conversation:
+      enabled: true
+      max_messages: 40
+    pii_policy: redact
+  limits:
+    max_steps: 30
+    timeout_seconds: 600
+    max_cost_usd_per_task: 1.0
+  io:
+    input_schema:
+      type: object
+      properties:
+        research_topic: { type: string }
+    output_schema:
+      type: object
+      properties:
+        summary: { type: string }
+        citations: { type: array }
+  tests:
+    author_cases:
+      - id: case_research_smoke
+        input: { research_topic: "Enterprise SaaS billing models" }
+        expect: { status: "ok" }
+        mandatory: true
+    dataset_refs:
+      - research-analyst-eval@1.0.0

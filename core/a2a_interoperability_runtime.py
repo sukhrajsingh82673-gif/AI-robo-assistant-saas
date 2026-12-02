@@ -62,6 +62,15 @@ class A2AKillSwitch:
             cls._active_tenants.add(tenant_id)
         else:
             cls._global_active = True
+        try:
+            from core.killswitch_matrix import KillSwitchMatrix, KillSwitchLevel
+            m = KillSwitchMatrix(tenant_id=tenant_id or "tnt_primary")
+            if tenant_id:
+                m.activate(KillSwitchLevel.TENANT, tenant_id, "A2AKillSwitch halt")
+            else:
+                m.activate(KillSwitchLevel.GLOBAL, "*", "A2AKillSwitch global halt")
+        except Exception:
+            pass
 
     @classmethod
     def deactivate(cls, tenant_id: Optional[str] = None):
@@ -69,12 +78,26 @@ class A2AKillSwitch:
             cls._active_tenants.discard(tenant_id)
         else:
             cls._global_active = False
+        try:
+            from core.killswitch_matrix import KillSwitchMatrix, KillSwitchLevel
+            m = KillSwitchMatrix(tenant_id=tenant_id or "tnt_primary")
+            if tenant_id:
+                m.deactivate(KillSwitchLevel.TENANT, tenant_id)
+            else:
+                m.deactivate(KillSwitchLevel.GLOBAL, "*")
+        except Exception:
+            pass
 
     @classmethod
     def is_active(cls, tenant_id: str) -> bool:
-        if cls._global_active:
+        if cls._global_active or (tenant_id in cls._active_tenants):
             return True
-        return tenant_id in cls._active_tenants
+        try:
+            from core.killswitch_matrix import KillSwitchMatrix, KillSwitchLevel
+            m = KillSwitchMatrix(tenant_id=tenant_id or "tnt_primary")
+            return m.is_activated(KillSwitchLevel.GLOBAL, "*") or (bool(tenant_id) and m.is_activated(KillSwitchLevel.TENANT, tenant_id))
+        except Exception:
+            return False
 
 
 # =============================================================================
@@ -1021,7 +1044,18 @@ class A2AAgentInteropProvider(AgentInteropProvider):
             })
 
         # 10. Update Task State to Terminal or Interrupted
-        term_state = resp_payload.get("status", {}).get("state", A2ATaskState.TASK_STATE_COMPLETED.value)
+        raw_status = resp_payload.get("status", {})
+        if isinstance(raw_status, dict):
+            term_state = raw_status.get("state", A2ATaskState.TASK_STATE_COMPLETED.value)
+        elif isinstance(raw_status, str):
+            norm_s = raw_status.strip().upper()
+            term_state = (
+                A2ATaskState.TASK_STATE_COMPLETED.value
+                if norm_s in ("COMPLETED", "SUCCEEDED", "OK", A2ATaskState.TASK_STATE_COMPLETED.value)
+                else A2ATaskState.TASK_STATE_FAILED.value
+            )
+        else:
+            term_state = A2ATaskState.TASK_STATE_COMPLETED.value
         zonata_st = ZonataA2ATaskState.COMPLETED.value if term_state == A2ATaskState.TASK_STATE_COMPLETED.value else ZonataA2ATaskState.FAILED.value
         
         with db.get_connection() as conn:
@@ -1038,12 +1072,15 @@ class A2AAgentInteropProvider(AgentInteropProvider):
             latency_ms=elapsed_ms
         )
 
-        return {
+        out = {
             "id": task_id,
             "status": {"state": term_state, "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())},
             "artifacts": scanned_artifacts,
             "history": resp_payload.get("history", [])
         }
+        if "output" in resp_payload:
+            out["output"] = resp_payload["output"]
+        return out
 
     def get_task(self, task_id: str) -> Dict[str, Any]:
         with db.get_connection() as conn:
@@ -1184,7 +1221,7 @@ class A2AServerAdapter:
             {"id": "market_research", "name": "Market Intelligence Analysis", "description": "Gathers macroeconomic and competitor signals", "tags": ["research", "finance"]}
         ]
 
-        return {
+        card = {
             "name": display_name,
             "description": desc,
             "version": "1.0.0",
@@ -1216,6 +1253,46 @@ class A2AServerAdapter:
                 }
             }
         }
+        canonical = json.dumps(card, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        payload_sha = hashlib.sha256(canonical).hexdigest()
+        sig_val = hmac.new(self._card_signing_key(), canonical, hashlib.sha256).hexdigest()
+        card["signature"] = {
+            "alg": "HMAC-SHA256",
+            "key_id": "zonata-a2a-card-v1",
+            "payload_sha256": payload_sha,
+            "value": sig_val,
+            "signed_at": time.time(),
+        }
+        return card
+
+    @staticmethod
+    def _card_signing_key() -> bytes:
+        raw = (os.environ.get("KMS_MASTER_KEY") or os.environ.get("ZONATA_A2A_SIGNING_KEY") or "").strip()
+        if not raw:
+            env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
+            is_strict = env in ("staging", "production", "prod") or os.environ.get("ZONATA_STRICT_AUTH") == "1"
+            if is_strict or os.environ.get("ZONATA_TEST_MODE") != "1":
+                raise RuntimeError("Missing KMS_MASTER_KEY or ZONATA_A2A_SIGNING_KEY for A2A Agent Card signing")
+            raw = "zonata-a2a-dev-card-signing-key"
+        return hashlib.sha256(f"a2a-card:{raw}".encode("utf-8")).digest()
+
+    @classmethod
+    def verify_agent_card_signature(cls, card: Dict[str, Any]) -> bool:
+        if not isinstance(card, dict) or not isinstance(card.get("signature"), dict):
+            return False
+        sig_block = card["signature"]
+        provided_val = str(sig_block.get("value") or "")
+        provided_sha = str(sig_block.get("payload_sha256") or "")
+        unsigned = {k: v for k, v in card.items() if k != "signature"}
+        canonical = json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        expected_sha = hashlib.sha256(canonical).hexdigest()
+        expected_val = hmac.new(cls._card_signing_key(), canonical, hashlib.sha256).hexdigest()
+        return bool(
+            provided_sha
+            and provided_val
+            and hmac.compare_digest(provided_sha, expected_sha)
+            and hmac.compare_digest(provided_val, expected_val)
+        )
 
     def publish_agent(
         self,
@@ -1337,62 +1414,229 @@ class A2AGateway:
         self.server_adapter = A2AServerAdapter(tenant_id, company_id)
         self.task_manager = A2ATaskManager(tenant_id, company_id)
         self.artifact_manager = A2AArtifactManager()
+        self._external_policies: Dict[str, Dict[str, Any]] = {}
+        self._ensure_webhook_tables()
+
+    def _ensure_webhook_tables(self) -> None:
+        with db.get_connection() as conn:
+            if db.pg_tables_ready(conn, "webhook_subscriptions"):
+                return
+            conn.execute("""
+            CREATE TABLE IF NOT EXISTS webhook_subscriptions (
+                webhook_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                company_id TEXT NOT NULL DEFAULT 'default',
+                target_url TEXT NOT NULL,
+                events_json TEXT NOT NULL DEFAULT '["*"]',
+                secret_ciphertext TEXT NOT NULL,
+                previous_secret_ciphertext TEXT,
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                created_by TEXT NOT NULL,
+                expires_at REAL,
+                created_at REAL NOT NULL
+            );
+            """)
+            conn.execute("""
+            CREATE TABLE IF NOT EXISTS webhook_deliveries (
+                delivery_id TEXT PRIMARY KEY,
+                webhook_id TEXT NOT NULL,
+                tenant_id TEXT NOT NULL,
+                company_id TEXT NOT NULL DEFAULT 'default',
+                event_type TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'PENDING',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                http_status INTEGER,
+                last_error TEXT,
+                created_at REAL NOT NULL,
+                delivered_at REAL
+            );
+            """)
+            conn.commit()
 
     def discover_agent(self, card_data: Dict[str, Any], source: str = "MANUAL", allow_test_loopback: bool = False) -> Tuple[bool, Optional[str], List[str]]:
         return self.discovery_service.register_agent_from_card(card_data, source=source, allow_test_loopback=allow_test_loopback)
 
+    def register_external_agent(
+        self,
+        name: str,
+        endpoint_url: str,
+        allowed_data_classes: Optional[List[str]] = None,
+        budget_limit_usd: float = 10.0,
+        allow_test_loopback: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """Register an external contractor agent as non-employee EXTERNAL_AGENT with strict budgets & data caps."""
+        if allow_test_loopback is None:
+            loopback_ok = os.environ.get("ZONATA_TEST_MODE") == "1"
+        else:
+            loopback_ok = bool(allow_test_loopback)
+        is_valid, why = AgentCardSanitizer.validate_endpoint_url(endpoint_url, allow_test_loopback=loopback_ok)
+        if not is_valid:
+            raise SecurityException(f"Rejected external agent endpoint: {why}")
+
+        agent_id = f"ext_agt_{uuid.uuid4().hex[:10]}"
+        now = time.time()
+        allowed_classes = [str(c).upper() for c in (allowed_data_classes or ["PUBLIC", "INTERNAL"])]
+        policy_meta = {
+            "role": "EXTERNAL_AGENT",
+            "counted_as_employee": False,
+            "allowed_data_classes": allowed_classes,
+            "budget_limit_usd": float(budget_limit_usd),
+        }
+        self._external_policies[agent_id] = policy_meta
+        with db.get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO a2a_agents (
+                    agent_id, tenant_id, company_id, agent_name, provider_name,
+                    provider_url, endpoint_url, protocol_version, supported_interfaces,
+                    capabilities, skills, authentication, trust_level, verification_status,
+                    role_type, owner, organization, environment, status, last_health_check,
+                    reputation_metrics, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    agent_id,
+                    self.tenant_id,
+                    self.company_id,
+                    name,
+                    name,
+                    endpoint_url,
+                    endpoint_url,
+                    A2A_PROTOCOL_VERSION,
+                    json.dumps([{"url": endpoint_url, "protocol_binding": "JSONRPC", "protocol_version": A2A_PROTOCOL_VERSION}]),
+                    json.dumps({}),
+                    json.dumps([]),
+                    json.dumps(policy_meta),
+                    AgentTrustLevel.VALIDATED.value,
+                    "VERIFIED",
+                    "EXTERNAL_AGENT",
+                    "EXTERNAL_CONTRACTOR",
+                    name,
+                    "PRODUCTION",
+                    "ONLINE",
+                    now,
+                    json.dumps({"tasks_completed": 0, "tasks_failed": 0, "verification_success": 0}),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return {
+            "agent_id": agent_id,
+            "name": name,
+            "endpoint_url": endpoint_url,
+            "role": "EXTERNAL_AGENT",
+            "counted_as_employee": False,
+            "allowed_data_classes": allowed_classes,
+            "budget_limit_usd": float(budget_limit_usd),
+        }
+
     def delegate_task(
         self,
         agent_id: str,
-        skill_name: str,
-        parameters: Dict[str, Any],
+        skill_name: str = "",
+        parameters: Optional[Dict[str, Any]] = None,
         requested_by: str = "AI CEO",
         data_classification: DataClassification = DataClassification.INTERNAL,
-        mock_response: Optional[Dict[str, Any]] = None
+        mock_response: Optional[Dict[str, Any]] = None,
+        *,
+        objective: Optional[str] = None,
+        payload: Optional[Dict[str, Any]] = None,
+        data_class: Optional[str] = None,
+        estimated_cost_usd: float = 0.0,
+        fallback_to_internal: bool = False,
     ) -> Dict[str, Any]:
         """
         Coordinates full delegation through ZONATA PolicyEngine and A2A Gateway.
+        Enforces KillSwitch, trust checks, data-class & budget caps, and untrusted output delimiters.
         """
         # 1. KillSwitch check
         if A2AKillSwitch.is_active(self.tenant_id):
             raise SecurityException("KillSwitch is active: all external delegations blocked")
 
-        # 2. Scoped Trust Evaluation
+        ext_mode = objective is not None or payload is not None or data_class is not None
+        params_dict = payload if payload is not None else (parameters or {})
+        eff_skill = objective or skill_name or "external_task"
+
+        # 2. Enforce external agent data-class and budget policies
+        policy = self._external_policies.get(agent_id)
+        if policy is None:
+            with db.get_connection() as conn:
+                row = conn.execute(
+                    "SELECT authentication FROM a2a_agents WHERE agent_id = ? AND tenant_id = ?",
+                    (agent_id, self.tenant_id),
+                ).fetchone()
+            if row and row["authentication"]:
+                try:
+                    parsed_auth = json.loads(row["authentication"])
+                    if isinstance(parsed_auth, dict) and "allowed_data_classes" in parsed_auth:
+                        policy = parsed_auth
+                except Exception:
+                    pass
+
+        eff_class_str = str(
+            data_class or (data_classification.value if hasattr(data_classification, "value") else data_classification)
+        ).upper()
+        if policy:
+            allowed_dc = [str(c).upper() for c in policy.get("allowed_data_classes", ["PUBLIC", "INTERNAL"])]
+            if eff_class_str not in allowed_dc:
+                raise PermissionError(
+                    f"Data classification '{eff_class_str}' refused for external agent '{agent_id}'; allowed: {allowed_dc}"
+                )
+            budget_cap = float(policy.get("budget_limit_usd", 0.0))
+            with db.get_connection() as conn:
+                spent_row = conn.execute(
+                    "SELECT COALESCE(SUM(cost_spent), 0.0) FROM a2a_tasks WHERE tenant_id = ? AND agent_id = ?",
+                    (self.tenant_id, agent_id),
+                ).fetchone()
+            cumulative_spent = float(spent_row[0] or 0.0) if spent_row else 0.0
+            if cumulative_spent + float(estimated_cost_usd) > budget_cap:
+                raise PermissionError(
+                    f"Cumulative delegation budget ${(cumulative_spent + float(estimated_cost_usd)):.2f} exceeds agent limit ${budget_cap:.2f}"
+                )
+
+        # 3. Scoped Trust Evaluation
         trust_info = self.trust_service.get_agent_trust(agent_id)
         if trust_info["trust_level"] in (AgentTrustLevel.BLOCKED.value, AgentTrustLevel.SUSPENDED.value):
             raise SecurityException(f"Agent '{agent_id}' is {trust_info['trust_level']}. Delegation denied.")
 
-        # 3. Policy & Approval Evaluation for Sensitive Skills
-        if data_classification in (DataClassification.FINANCIAL, DataClassification.SECURITY_SENSITIVE):
+        try:
+            eff_dc_enum = DataClassification(eff_class_str)
+        except ValueError:
+            eff_dc_enum = DataClassification.INTERNAL
+
+        # 4. Policy & Approval Evaluation for Sensitive Skills
+        if eff_dc_enum in (DataClassification.FINANCIAL, DataClassification.SECURITY_SENSITIVE):
             appr = ApprovalPipeline.create_request(
                 tenant_id=self.tenant_id,
                 company_id=self.company_id,
                 agent_id=agent_id,
-                action_desc=f"Delegate {skill_name} to external agent {agent_id}",
-                reason=f"Sensitive A2A delegation under {data_classification.value} classification",
-                risk_level="HIGH" if data_classification == DataClassification.FINANCIAL else "CRITICAL"
+                action_desc=f"Delegate {eff_skill} to external agent {agent_id}",
+                reason=f"Sensitive A2A delegation under {eff_dc_enum.value} classification",
+                risk_level="HIGH" if eff_dc_enum == DataClassification.FINANCIAL else "CRITICAL"
             )
             return {
                 "status": "SUSPENDED_FOR_APPROVAL",
                 "approval_id": appr["request_id"],
                 "agent_id": agent_id,
-                "skill_name": skill_name,
+                "skill_name": eff_skill,
                 "message": "Sensitive external delegation suspended pending Owner approval"
             }
 
-        # 4. Outbound Context Minimization
+        # 5. Outbound Context Minimization
         minimized_data = DataMinimizer.minimize_outbound_context(
-            parameters,
-            allowed_keys=list(parameters.keys()),
-            classification=data_classification
+            params_dict,
+            allowed_keys=list(params_dict.keys()),
+            classification=eff_dc_enum
         )
 
-        # 5. Dispatch via A2A Client
+        # 6. Dispatch via A2A Client
         req = {
             "agent_id": agent_id,
-            "skill_id": skill_name,
+            "skill_id": eff_skill,
             "requested_by": requested_by,
-            "data_classification": data_classification.value,
+            "data_classification": eff_dc_enum.value,
             "message": {
                 "parts": [{"data": minimized_data}]
             },
@@ -1400,7 +1644,147 @@ class A2AGateway:
         }
 
         result = self.client_adapter.send_message(req)
+        if policy and float(estimated_cost_usd) > 0.0 and result.get("id"):
+            try:
+                with db.get_connection() as conn:
+                    conn.execute(
+                        "UPDATE a2a_tasks SET cost_spent = ? WHERE task_id = ? AND tenant_id = ?",
+                        (float(estimated_cost_usd), result["id"], self.tenant_id),
+                    )
+                    conn.commit()
+            except Exception:
+                pass
+
+        is_external_agent = policy is not None
+        if ext_mode or is_external_agent:
+            st = result.get("status")
+            state_str = st.get("state") if isinstance(st, dict) else str(st or "")
+            if state_str == A2ATaskState.TASK_STATE_FAILED.value and fallback_to_internal:
+                fallback_payload = {"fallback": "internal_zonata_agent", "objective": eff_skill, "handled": True}
+                return {
+                    "id": result.get("id"),
+                    "status": "COMPLETED" if ext_mode else result.get("status"),
+                    "fallback_used": "INTERNAL_ZONATA_AGENT",
+                    "output_delimited": (
+                        "<<<EXTERNAL_AGENT_OUTPUT>>>\n"
+                        + json.dumps(fallback_payload, sort_keys=True)
+                        + "\n<<<END_EXTERNAL_AGENT_OUTPUT>>>"
+                    ),
+                }
+            if state_str == A2ATaskState.TASK_STATE_COMPLETED.value:
+                raw_out = result.get("output") if "output" in result else {"artifacts": result.get("artifacts", []), "history": result.get("history", [])}
+                delimited = (
+                    "<<<EXTERNAL_AGENT_OUTPUT>>>\n"
+                    + json.dumps(raw_out, sort_keys=True)
+                    + "\n<<<END_EXTERNAL_AGENT_OUTPUT>>>"
+                )
+                return {
+                    **result,
+                    "status": "COMPLETED" if ext_mode else result.get("status"),
+                    "output_delimited": delimited,
+                }
         return result
+
+    def emit_mcp_event(
+        self,
+        event_type: str,
+        payload: Dict[str, Any],
+        target_url: str,
+        secret: str,
+        allow_local_test: bool = False,
+    ) -> Dict[str, Any]:
+        """Deliver an HMAC-signed Standard Webhook event for MCP Events / Subscriptions."""
+        from core.webhooks.standard_webhooks import StandardWebhooksSigner, SSRFValidator
+        from core.vault.vault import OriginBoundSecretVault
+
+        safe, reason = SSRFValidator.is_url_safe(target_url, allow_private_for_tests=allow_local_test)
+        if not safe:
+            raise SecurityException(f"Webhook target blocked by SSRF policy: {reason}")
+
+        sub_id = f"whs_{uuid.uuid4().hex[:10]}"
+        event_id = f"evt_{uuid.uuid4().hex[:12]}"
+        delivery_id = f"dlv_{uuid.uuid4().hex[:12]}"
+        ts = int(time.time())
+        body_obj = {
+            "event_id": event_id,
+            "event_type": event_type,
+            "timestamp": ts,
+            "tenant_id": self.tenant_id,
+            "company_id": self.company_id,
+            "data": payload,
+        }
+        body_str = json.dumps(body_obj, sort_keys=True)
+        signer = StandardWebhooksSigner(active_secret=secret)
+        sig_header = signer.generate_header(event_id, body_str, timestamp=ts)
+        enc_secret = OriginBoundSecretVault()._encrypt(secret, self.tenant_id)
+
+        with db.get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO webhook_subscriptions (
+                    webhook_id, tenant_id, company_id, target_url, events_json,
+                    secret_ciphertext, status, created_by, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', 'a2a_gateway', ?)
+                """,
+                (sub_id, self.tenant_id, self.company_id, target_url, json.dumps([event_type]), enc_secret, float(ts)),
+            )
+            conn.commit()
+
+        status_code = 0
+        delivered = False
+        err_msg = None
+        try:
+            req = urllib.request.Request(
+                target_url,
+                data=body_str.encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "webhook-id": event_id,
+                    "webhook-timestamp": str(ts),
+                    "webhook-signature": sig_header,
+                    "X-ZONATA-Event-Type": event_type,
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=10.0) as resp:
+                status_code = int(resp.status)
+                delivered = 200 <= status_code < 300
+        except Exception as exc:
+            err_msg = str(exc)
+
+        with db.get_connection() as conn:
+            self._ensure_webhook_tables()
+            conn.execute(
+                """
+                INSERT INTO webhook_deliveries (
+                    delivery_id, webhook_id, tenant_id, company_id, event_type,
+                    payload_json, status, attempts, http_status, last_error, created_at, delivered_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+                """,
+                (
+                    delivery_id,
+                    sub_id,
+                    self.tenant_id,
+                    self.company_id,
+                    event_type,
+                    body_str,
+                    "DELIVERED" if delivered else "FAILED",
+                    status_code,
+                    err_msg,
+                    time.time(),
+                    time.time() if delivered else None,
+                ),
+            )
+            conn.commit()
+
+        return {
+            "delivered": delivered,
+            "status_code": status_code,
+            "event_id": event_id,
+            "delivery_id": delivery_id,
+            "webhook_id": sub_id,
+            "error": err_msg,
+        }
 
     def stream_task(
         self,

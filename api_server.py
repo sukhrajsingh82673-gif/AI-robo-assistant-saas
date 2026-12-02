@@ -1525,6 +1525,16 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             self._send_json(build_openapi())
             return
 
+        # Signed A2A 1.0 Agent Card discovery endpoints (must execute before SPA fallback)
+        if path in ("/.well-known/agent-card.json", "/.well-known/agent.json"):
+            host_hdr = self.headers.get("Host", "localhost:8080")
+            proto = (self.headers.get("X-Forwarded-Proto") or "http").split(",")[0].strip().lower()
+            if proto not in ("http", "https"):
+                proto = "http"
+            card = _a2a("tnt_primary", "comp_primary").server_adapter.generate_agent_card(host_url=f"{proto}://{host_hdr}")
+            self._send_json(card)
+            return
+
         # Public Static Web Content (HTML, JS, CSS, images)
         if not path.startswith("/api/") and path != "/metrics":
             clean_path = path.lstrip('/')
@@ -1985,8 +1995,17 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         elif path == "/api/skills":
+            from core.operating_skills import AgentSkillRegistry
             arena = SkillArena(tenant_id, company_id)
             skills = arena.list_skills(role=(auth_context or {}).get("role"))
+            agent_skills = AgentSkillRegistry(tenant_id, company_id).list_skills()
+            self._send_json({"skills": skills, "count": len(skills), "agent_skills": agent_skills})
+            return
+
+        elif path == "/api/skills/workspace":
+            from core.operating_skills import AgentSkillRegistry
+            reg = AgentSkillRegistry(tenant_id, company_id)
+            skills = reg.list_skills()
             self._send_json({"skills": skills, "count": len(skills)})
             return
 
@@ -3895,11 +3914,6 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         # =====================================================================
         # A2A (AGENT2AGENT PROTOCOL) GET ENDPOINTS
         # =====================================================================
-        elif path == "/.well-known/agent-card.json":
-            card = _a2a(tenant_id, company_id).server_adapter.generate_agent_card(host_url=f"http://{self.headers.get('Host', 'localhost:8080')}")
-            self._send_json(card)
-            return
-
         elif path == "/api/a2a/agents":
             trust = query_params.get("trust_level", [None])[0]
             role = query_params.get("role_type", [None])[0]
@@ -9754,7 +9768,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         elif path in ("/mcp", "/api/mcp/endpoint", "/api/mcp/server/endpoint"):
             try:
                 res = _mcp_server(tenant_id, company_id).handle_jsonrpc(req_data, caller_identity=self.headers.get("X-Client-ID", "external_ai"))
-                self._send_json(res)
+                self._send_json(res, headers={"MCP-Protocol-Version": "2026-07-28"})
             except Exception as e:
                 self._send_json({"jsonrpc": "2.0", "id": req_data.get("id"), "error": {"code": -32603, "message": str(e)}}, status=500)
             return
@@ -11068,6 +11082,110 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             self._send_json({"success": True, "artifact": ref.to_dict()})
             return
 
+        # Step 11 Phase 4: Skills selection/promotion, Self-Service Connectors & MCP Events Callback
+        if path == "/api/skills/select":
+            from core.operating_skills import AgentSkillRegistry
+            task_desc = str(req_data.get("task") or req_data.get("description") or "")
+            limit = int(req_data.get("limit", 3))
+            matched = AgentSkillRegistry(tenant_id, company_id).select_skills_for_task(task_desc, limit=limit)
+            self._send_json({"skills": matched, "count": len(matched)})
+            return
+
+        if path == "/api/connectors/self-service/onboard":
+            caller_role = str((auth_context or {}).get("role") or "").upper()
+            caller_uid = str((auth_context or {}).get("user_id") or "").strip()
+            if not caller_uid or caller_role not in ("OWNER", "ADMIN", "GLOBAL_ADMIN"):
+                self._send_json({"error": "INSUFFICIENT_PERMISSIONS: Only human OWNER/ADMIN may initiate connector onboarding."}, status=403)
+                return
+            try:
+                flow = automation_connector_registry.run_self_service_onboarding(
+                    capability_gap=str(req_data.get("capability_gap") or ""),
+                    openapi_url=str(req_data.get("openapi_url") or ""),
+                    owner_user_id=caller_uid,
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                )
+                self._send_json(flow)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=400)
+            return
+
+        if path == "/api/connectors/self-service/handoff":
+            caller_role = str((auth_context or {}).get("role") or "").upper()
+            caller_uid = str((auth_context or {}).get("user_id") or "").strip()
+            if not caller_uid or caller_role not in ("OWNER", "ADMIN", "GLOBAL_ADMIN"):
+                self._send_json({"error": "INSUFFICIENT_PERMISSIONS: Only human OWNER/ADMIN may submit connector credentials."}, status=403)
+                return
+            try:
+                res = automation_connector_registry.complete_owner_credential_handoff(
+                    handoff_token=str(req_data.get("handoff_token") or ""),
+                    owner_user_id=caller_uid,
+                    secret_value=str(req_data.get("secret_value") or ""),
+                    origin=str(req_data.get("origin") or ""),
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                )
+                self._send_json(res)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=400)
+            return
+
+        if path == "/api/connectors/self-service/read":
+            try:
+                res = automation_connector_registry.execute_read_only(
+                    connector_id=str(req_data.get("connector_id") or ""),
+                    path=str(req_data.get("path") or "/"),
+                    actor_id=str(auth_context.get("user_id") or "agent_system"),
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                )
+                self._send_json(res)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=400)
+            return
+
+        if path == "/api/mcp/events/callback":
+            from core.webhooks.standard_webhooks import StandardWebhooksSigner
+            from core.vault.vault import OriginBoundSecretVault
+            sig_header = (self.headers.get("webhook-signature") or "").strip()
+            if not sig_header:
+                self._send_json({"error": "Unauthorized: missing webhook-signature header"}, status=401)
+                return
+            candidate_secrets = []
+            env_sec = (os.environ.get("ZONATA_MCP_WEBHOOK_SECRET") or "").strip()
+            if env_sec:
+                candidate_secrets.append(env_sec)
+            try:
+                vault = OriginBoundSecretVault()
+                with db.get_connection() as conn:
+                    rows = conn.execute(
+                        "SELECT secret_ciphertext FROM webhook_subscriptions WHERE tenant_id = ? AND status = 'ACTIVE'",
+                        (tenant_id,),
+                    ).fetchall()
+                for row in rows:
+                    try:
+                        candidate_secrets.append(vault._decrypt(row["secret_ciphertext"], tenant_id))
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            verified = False
+            signer = StandardWebhooksSigner()
+            msg_id = self.headers.get("webhook-id")
+            for sec in candidate_secrets:
+                try:
+                    if signer.verify_signature(secret=sec, payload=req_data, header_value=sig_header, msg_id=msg_id):
+                        verified = True
+                        break
+                except Exception:
+                    continue
+            if not verified:
+                self._send_json({"error": "Unauthorized: invalid Standard Webhooks signature"}, status=401)
+                return
+            event_type = str(req_data.get("event_type") or "mcp.event")
+            self._send_json({"accepted": True, "event_type": event_type, "tenant_id": tenant_id, "received_at": time.time()}, status=202)
+            return
+
         # URA / ZONATA: Enterprise AI Corporate Workforce Architecture
         if path.startswith("/api/workforce"):
             if self._blocked_by_global_killswitch("workforce mutation"):
@@ -11241,6 +11359,11 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         if not self._enforce_tenant_fairness(path, "DELETE", auth_context=auth_ctx):
+            return
+
+        if path in ("/mcp", "/api/mcp/endpoint", "/api/mcp/server/endpoint"):
+            session_id = self.headers.get("Mcp-Session-Id", "")
+            self._send_json({"terminated": True, "session_id": session_id, "protocol_version": "2026-07-28"})
             return
 
         # Company Setup API (connection and admin removal).

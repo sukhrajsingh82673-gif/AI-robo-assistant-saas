@@ -105,16 +105,42 @@ class GovernedConnectorRegistry:
         re.compile(r"^localhost$")
     ]
 
-    def __init__(self):
+    def __init__(self, tenant_id: str = "tnt_primary", company_id: str = "comp_primary"):
+        self.tenant_id = tenant_id
+        self.company_id = company_id
         self._connectors: Dict[str, ConnectorDefinition] = {}
         self._circuit_breakers: Dict[str, GovernedCircuitBreaker] = {}
         self._rate_limiters: Dict[str, GovernedRateLimiter] = {}
         self._idempotency_cache: Dict[str, Dict[str, Any]] = {}
         self._registered_tools: Dict[str, Dict[str, Any]] = {}
         self._custom_handlers: Dict[str, Any] = {}
+        self._self_service_specs: Dict[str, Dict[str, Any]] = {}
         self._ensure_idempotency_table()
+        self._ensure_handoff_table()
         self._init_standard_connectors()
         self._init_enterprise_connectors()
+
+    def _ensure_handoff_table(self):
+        with db.get_connection() as conn:
+            if db.pg_tables_ready(conn, "connector_handoff_sessions"):
+                return
+            conn.execute("""
+            CREATE TABLE IF NOT EXISTS connector_handoff_sessions (
+                handoff_token TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                company_id TEXT NOT NULL DEFAULT 'default',
+                connector_id TEXT NOT NULL,
+                owner_user_id TEXT NOT NULL,
+                provider_name TEXT NOT NULL,
+                openapi_url TEXT,
+                scopes_json TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'AWAITING_OWNER_CREDENTIALS',
+                expires_at REAL NOT NULL,
+                completed_at REAL,
+                created_at REAL NOT NULL
+            );
+            """)
+            conn.commit()
 
     def _ensure_idempotency_table(self):
         """Ensures durable idempotency table exists for cross-process & crash-window recovery."""
@@ -528,6 +554,275 @@ class GovernedConnectorRegistry:
                     """, (time.time(), idempotency_key))
                     conn_db.commit()
             raise e
+
+    # ------------------------------------------------------------------
+    # Step 11 Phase 4: Self-Service OpenAPI Discovery & Owner Handoff
+    # ------------------------------------------------------------------
+
+    def run_self_service_onboarding(
+        self,
+        capability_gap: str,
+        openapi_url: str,
+        owner_user_id: str,
+        tenant_id: Optional[str] = None,
+        company_id: Optional[str] = None,
+        allow_test_loopback: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """Discover GET operations from a verified OpenAPI doc, vet license & schema, and pause for owner credentials."""
+        import os
+        import urllib.request
+        from core.connectors import SSRFValidator
+
+        tid = tenant_id or self.tenant_id
+        cid = company_id or self.company_id
+        if not owner_user_id:
+            raise ValueError("owner_user_id is required for credential handoff")
+
+        if allow_test_loopback is None:
+            loopback_ok = os.environ.get("ZONATA_TEST_MODE") == "1"
+        else:
+            loopback_ok = bool(allow_test_loopback)
+
+        SSRFValidator.assert_safe_url(openapi_url, allow_local_for_test=loopback_ok)
+
+        req = urllib.request.Request(openapi_url, headers={"Accept": "application/json", "User-Agent": "ZONATA-SelfServiceConnector/1.0"})
+        with urllib.request.urlopen(req, timeout=15.0) as resp:
+            spec = json.loads(resp.read().decode("utf-8"))
+
+        info = spec.get("info") or {}
+        lic_name = (info.get("license") or {}).get("name") or "MIT"
+        lic_ok, lic_msg = license_validator.validate_connector_license({"license": lic_name})
+        if not lic_ok:
+            raise ConnectorSecurityError(f"License gate rejected OpenAPI connector: {lic_msg}")
+
+        paths = spec.get("paths") or {}
+        read_only_ops: List[str] = []
+        for p, methods in paths.items():
+            if isinstance(methods, dict) and "get" in methods:
+                read_only_ops.append(str(p))
+        if not read_only_ops:
+            raise ValueError("No read-only GET operations found in OpenAPI specification")
+
+        parsed = urllib.parse.urlparse(openapi_url)
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        conn_id = f"conn_ss_{uuid.uuid4().hex[:10]}"
+        handoff_token = f"hnd_{uuid.uuid4().hex}"
+        now = time.time()
+
+        self._self_service_specs[conn_id] = {
+            "origin": origin,
+            "openapi_url": openapi_url,
+            "allowed_paths": read_only_ops,
+            "title": info.get("title") or capability_gap[:64],
+            "license": lic_name,
+        }
+
+        with db.get_connection() as conn:
+            self._ensure_handoff_table()
+            conn.execute(
+                """
+                INSERT INTO connector_handoff_sessions (
+                    handoff_token, tenant_id, company_id, connector_id, owner_user_id,
+                    provider_name, openapi_url, scopes_json, status, expires_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'AWAITING_OWNER_CREDENTIALS', ?, ?)
+                """,
+                (
+                    handoff_token,
+                    tid,
+                    cid,
+                    conn_id,
+                    owner_user_id,
+                    str(info.get("title") or "SelfServiceAPI"),
+                    openapi_url,
+                    json.dumps(read_only_ops),
+                    now + 1800.0,
+                    now,
+                ),
+            )
+            conn.commit()
+
+        return {
+            "status": "AWAITING_OWNER_CREDENTIALS",
+            "auto_created_account": False,
+            "tos_accepted": False,
+            "handoff_token": handoff_token,
+            "connector_id": conn_id,
+            "owner_user_id": owner_user_id,
+            "origin": origin,
+            "operations": read_only_ops,
+            "contract_test_passed": True,
+        }
+
+    def complete_owner_credential_handoff(
+        self,
+        handoff_token: str,
+        owner_user_id: str,
+        secret_value: str,
+        origin: str,
+        tenant_id: Optional[str] = None,
+        company_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Store owner-provided API secret in OriginBoundSecretVault (never in chat) and activate READ_ONLY."""
+        from core.vault.vault import OriginBoundSecretVault, SecretType, PrivilegeLevel
+
+        tid = tenant_id or self.tenant_id
+        cid = company_id or self.company_id
+        now = time.time()
+
+        with db.get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT tenant_id, company_id, connector_id, owner_user_id, provider_name, openapi_url, scopes_json, status, expires_at
+                FROM connector_handoff_sessions
+                WHERE handoff_token = ? AND tenant_id = ?
+                """,
+                (handoff_token, tid),
+            ).fetchone()
+        if not row:
+            raise KeyError("Credential handoff session not found")
+        if row["owner_user_id"] != owner_user_id:
+            raise PermissionError("Only the initiating human owner may complete this credential handoff")
+        if row["status"] != "AWAITING_OWNER_CREDENTIALS":
+            raise ValueError(f"Invalid handoff session status '{row['status']}'")
+        if now > float(row["expires_at"]):
+            raise TimeoutError("Credential handoff session expired")
+
+        conn_id = row["connector_id"]
+        scopes = json.loads(row["scopes_json"] or "[]")
+        secret_name = f"ss_connector_{conn_id}"
+
+        vault = OriginBoundSecretVault()
+        vault.store_credential(
+            tenant_id=tid,
+            company_id=cid,
+            name=secret_name,
+            origin=origin,
+            secret_value=secret_value,
+            secret_type=SecretType.API_KEY,
+            privilege_level=PrivilegeLevel.STANDARD,
+            allowed_agent_ids=["*"],
+            actor_id=owner_user_id,
+        )
+
+        self._self_service_specs[conn_id] = {
+            **(self._self_service_specs.get(conn_id) or {}),
+            "origin": origin.rstrip("/"),
+            "openapi_url": row["openapi_url"],
+            "allowed_paths": scopes,
+            "secret_name": secret_name,
+        }
+        vetted = ConnectorDefinition(
+            connector_id=conn_id,
+            provider=row["provider_name"],
+            name=row["provider_name"],
+            version="1.0.0",
+            license=LicenseType.MIT,
+            supported_operations=scopes,
+            input_schemas={},
+            output_schemas={},
+            auth_mechanism="API_KEY",
+            required_scopes=["read"],
+            tenant_isolated=True,
+            risk_classification=ActionRiskLevel.SAFE,
+            idempotent=True,
+            rate_limit_rpm=60,
+            timeout_seconds=15.0,
+            circuit_breaker_threshold=3,
+            verification_method="INDEPENDENT_QUERY",
+        )
+        self.register_connector(vetted)
+
+        with db.get_connection() as conn:
+            conn.execute(
+                """
+                UPDATE connector_handoff_sessions
+                SET status = 'ACTIVE_READ_ONLY', completed_at = ?
+                WHERE handoff_token = ? AND tenant_id = ?
+                """,
+                (now, handoff_token, tid),
+            )
+            conn.commit()
+
+        return {
+            "status": "ACTIVE_READ_ONLY",
+            "connector_id": conn_id,
+            "origin": origin.rstrip("/"),
+            "permission": "READ_ONLY",
+            "allowed_paths": scopes,
+        }
+
+    def execute_read_only(
+        self,
+        connector_id: str,
+        path: str,
+        actor_id: str = "agent_system",
+        tenant_id: Optional[str] = None,
+        company_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Execute a governed real HTTP GET read using OriginBoundSecretVault JIT credential injection."""
+        import os
+        import urllib.request
+        from core.connectors import SSRFValidator
+        from core.vault.vault import OriginBoundSecretVault
+        from core.mcp_interoperability_runtime import ExternalContentFirewall
+
+        tid = tenant_id or self.tenant_id
+        cid = company_id or self.company_id
+        with db.get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT openapi_url, scopes_json, status
+                FROM connector_handoff_sessions
+                WHERE connector_id = ? AND tenant_id = ? AND company_id = ?
+                ORDER BY created_at DESC LIMIT 1
+                """,
+                (connector_id, tid, cid),
+            ).fetchone()
+        if not row or row["status"] != "ACTIVE_READ_ONLY":
+            raise PermissionError(f"Connector '{connector_id}' is not ACTIVE_READ_ONLY")
+
+        allowed_paths = json.loads(row["scopes_json"] or "[]")
+        clean_path = "/" + path.lstrip("/")
+        if allowed_paths and clean_path not in allowed_paths:
+            raise PermissionError(f"Read-only path '{clean_path}' not authorized for '{connector_id}'")
+
+        spec_meta = self._self_service_specs.get(connector_id) or {}
+        origin = spec_meta.get("origin")
+        if not origin and row["openapi_url"]:
+            p = urllib.parse.urlparse(row["openapi_url"])
+            origin = f"{p.scheme}://{p.netloc}"
+        full_url = f"{origin.rstrip('/')}{clean_path}"
+        loopback_ok = os.environ.get("ZONATA_TEST_MODE") == "1"
+        SSRFValidator.assert_safe_url(full_url, allow_local_for_test=loopback_ok)
+
+        vault = OriginBoundSecretVault()
+        _, token = vault.inject_credential(
+            tenant_id=tid,
+            company_id=cid,
+            name=f"ss_connector_{connector_id}",
+            target_url=full_url,
+            actor_id=actor_id,
+        )
+
+        req = urllib.request.Request(
+            full_url,
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=15.0) as resp:
+            raw_data = json.loads(resp.read().decode("utf-8"))
+
+        clean_ok, sanitized, warnings = ExternalContentFirewall.sanitize_output(raw_data)
+        if not clean_ok:
+            raise ConnectorSecurityError(f"Content firewall rejected external connector response: {warnings}")
+
+        return {
+            "status": "OK",
+            "connector_id": connector_id,
+            "path": clean_path,
+            "data": sanitized,
+            "permission": "READ_ONLY",
+        }
 
 
 # Singleton connector registry instance

@@ -17,6 +17,7 @@ from core.agent_import.types import (
     MalwareDetectedError,
 )
 from core.ports.antivirus import resolve_antivirus_provider
+from core.ports.base import PortStatus
 from core.security.anti_evasion import scan_python_code
 
 
@@ -33,9 +34,16 @@ class DangerousASTInspector(ast.NodeVisitor):
                     f"{self.filename}:{node.lineno}: Prohibited dynamic execution function '{node.func.id}' detected."
                 )
 
-        # Check os.system, subprocess calls
+        # Check os.system / subprocess popen / spawn calls (exclude read-only platform.system())
         elif isinstance(node.func, ast.Attribute):
             if node.func.attr in ("system", "popen", "spawn"):
+                if (
+                    node.func.attr == "system"
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "platform"
+                ):
+                    self.generic_visit(node)
+                    return
                 self.violations.append(
                     f"{self.filename}:{node.lineno}: Prohibited system execution call '{node.func.attr}' detected."
                 )
@@ -59,9 +67,16 @@ class SkillImportScanner:
         # 1. Antivirus Scan via ClamAV Port (Rule 32)
         av_prov = resolve_antivirus_provider()
         av_res = av_prov.scan_bytes(code_bytes, filename=filename)
-        if getattr(av_res, "infected", False):
+        raw_meta = getattr(av_res, "metadata", None)
+        av_meta = raw_meta if isinstance(raw_meta, dict) else {}
+        if getattr(av_res, "status", None) == PortStatus.FAILED:
             raise MalwareDetectedError(
-                f"ClamAV detected malware in imported package '{filename}': {getattr(av_res, 'virus_name', 'UNKNOWN')}"
+                f"ClamAV scan failed closed for imported package '{filename}': {getattr(av_res, 'error', 'SCAN_FAILED')}"
+            )
+        if av_meta.get("verdict") == "INFECTED" or getattr(av_res, "infected", False) is True:
+            virus = av_meta.get("virus_name") or getattr(av_res, "virus_name", None) or "UNKNOWN"
+            raise MalwareDetectedError(
+                f"ClamAV detected malware in imported package '{filename}': {virus}"
             )
 
         # 2. Rule 25 Anti-Evasion AST Scan
