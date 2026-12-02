@@ -1,0 +1,98 @@
+{
+  "review": "step11-p1-p2-supervision",
+  "reviewer": "opencode-supervisor",
+  "reviewed_shas": {
+    "phase1": "252e239",
+    "phase2": "872b8e2",
+    "review_base": "872b8e2"
+  },
+  "verdict": "NOT_READY_TO_MERGE",
+  "gates": {
+    "preservation_step10": "5 passed",
+    "fix_lane_structural": "PASS (13 fixes, 13 structurally valid, 0 signed)",
+    "p0_p1_p2_targeted": "1 failed, 22 passed (failure = jsdom browser E2E)",
+    "baseline_determinism": "DIFFERS (35 lines; DEF11-003 open)"
+  },
+  "verified_fixed": [
+    { "req": "F10", "status": "VERIFIED", "note": "web logout -> /api/auth/logout revokes token+session; legacy localStorage token removed" },
+    { "req": "F11", "status": "VERIFIED", "note": "/api/auth/revoke uses revoke_with_ownership; cross-tenant 403; own-token/OWNER/GLOBAL_ADMIN gate" },
+    { "req": "F12", "status": "VERIFIED", "note": "verify-email/resend/forgot/reset routes present; WebAuthn ES256 rpIdHash/UP/sign_count; OAuth single-use state" },
+    { "req": "F13", "status": "PARTIAL", "note": "registration locale fields request-driven, industry hardcode gone, pilot cap env-configurable; residual str(e) leaks elsewhere" },
+    { "req": "F8", "status": "VERIFIED", "note": "external/Pollinations egress blocked in strict env" },
+    { "req": "F4", "status": "VERIFIED", "note": "fakes only in non-strict env; real Zonata adapters otherwise; startup fake-port gate wired" }
+  ],
+  "defects": [
+    {
+      "id": "DEF11-007",
+      "severity": "major",
+      "title": "P1 and P2 test suites are not executed by ci-step11.yml",
+      "evidence": ".github/workflows/ci-step11.yml:89-102 runs only P0 + preservation + fabric tests",
+      "impact": "No CI gate for the security-critical P1 auth and P2 gateway/Agent-Factory work",
+      "fix": "Add tests/test_step11_p1_auth_people.py and tests/test_step11_p2_brain_factory.py to the CI pytest invocation"
+    },
+    {
+      "id": "DEF11-008",
+      "severity": "major",
+      "title": "Browser E2E is non-hermetic and hard-fails without jsdom/node",
+      "evidence": "tests/test_step11_p1_auth_people.py:560-574 unconditionally runs node tests/step11_p1_browser_auth.js and asserts exit 0; package.json:20 declares jsdom but there is no npm ci step",
+      "impact": "Handoff '156 passed' not reproducible from a clean checkout; test fails locally/CI without npm install",
+      "fix": "Add npm ci to CI and skip (pytest.skip) the E2E when node/jsdom unavailable"
+    },
+    {
+      "id": "DEF11-009",
+      "severity": "minor",
+      "title": "Residual raw exception leaks in HTTP error responses",
+      "evidence": "api_server.py:1237,1754,1756,1904,3921 return str(e)",
+      "impact": "Information disclosure; inconsistent with F13 sanitization intent",
+      "fix": "Return generic messages + correlation id; log details server-side"
+    },
+    {
+      "id": "DEF11-001",
+      "severity": "blocker",
+      "title": "Branch divergence from Step 10 fix round; DEF-016 FK flake persists",
+      "evidence": "step11 branch forked from main@1e07817 before fixes/review-round-1@683435e; core/executive_missions.py unchanged; ONCALL_ROTA.md absent",
+      "impact": "chunk_24 ordering repro and missing on-call rota persist on Step 11",
+      "fix": "Rebase/merge the Step 10 fix round before merge"
+    },
+    {
+      "id": "DEF11-002",
+      "severity": "blocker",
+      "title": "fix-008/fix-009 id collision with Step 10 fix round",
+      "evidence": "Step 11 fix-008=Pydantic dual-compat, fix-009=THIRD_PARTY_LICENSES; Step 10 fix-008=DEF-016 FK seed, fix-009=DEF-014 OSS",
+      "impact": "Merge-time fix-request ambiguity",
+      "fix": "Renumber Step 11 fix requests or namespace per branch"
+    },
+    {
+      "id": "DEF11-003",
+      "severity": "major",
+      "title": "Baseline regeneration non-deterministic (missing repo_root)",
+      "evidence": "core/readiness/preservation.py:150 calls is_step10_allowed_path(norm, policy) without repo_root; regen differs by 35 lines",
+      "impact": "Baseline drift grows each phase; DEF-013 fix absent on Step 11",
+      "fix": "Pass repo_root; carry DEF-013 sort_keys=True fix"
+    },
+    {
+      "id": "DEF11-004",
+      "severity": "minor",
+      "title": "CI actions unpinned; deploy drift gate exits 1",
+      "evidence": "ci-step11.yml uses actions/checkout@v4 / setup-python@v5; render.yaml targets ui-redesign",
+      "impact": "Supply-chain pinning gap; CI cannot go green until owner switches render.yaml",
+      "fix": "Pin actions by SHA; owner switches render.yaml target"
+    },
+    {
+      "id": "DEF11-005",
+      "severity": "observation",
+      "title": "Pydantic-2 runtime path not executed end-to-end",
+      "evidence": "local Pydantic-2 runtime unavailable",
+      "impact": "Dual-compat unproven at runtime",
+      "fix": "Run Pydantic-2 matrix in CI"
+    },
+    {
+      "id": "DEF11-006",
+      "severity": "observation",
+      "title": "Uncommitted P3 WIP in shared tree without fix requests",
+      "evidence": "shared main worktree dirty (browser/terminal/vault/ura files)",
+      "impact": "Review blind spot until committed",
+      "fix": "Commit P3 with fix requests before review"
+    }
+  ]
+}
