@@ -59,7 +59,7 @@ jobs:
   pydantic2_compat_and_step11_tests:
     name: "Python 3.12 Pydantic 2 Compatibility & Step 11 Phase 0 Gate"
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Checkout Source Repository
         uses: actions/checkout@v4
@@ -71,6 +71,15 @@ jobs:
         with:
           python-version: '3.12'
           cache: 'pip'
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install JS Test Dependencies (jsdom for browser E2E)
+        run: npm ci
 
       - name: Install Core-Pydantic2 + Agent + Durable + Connector Groups
         run: |
@@ -90,6 +99,8 @@ jobs:
           python3 -m pytest \
             tests/test_step11_p0_pydantic2.py \
             tests/test_step11_p0_phase0.py \
+            tests/test_step11_p1_auth_people.py \
+            tests/test_step11_p2_brain_factory.py \
             tests/test_step7b_platform.py \
             tests/test_coworker_reality_audit.py \
             tests/test_universal_execution_fabric.py \
