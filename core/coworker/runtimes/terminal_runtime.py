@@ -253,17 +253,16 @@ class TerminalWorkerRuntime(WorkerRuntime):
 
     def _resolve_safe_path(self, target_path: str) -> Tuple[bool, str]:
         """
-        Enforces path boundary confinement.
-        Prevents path traversal attacks out of permissible directories.
+        Enforces strict path boundary confinement via realpath + commonpath.
+        Rejects symlink escapes and global /tmp escapes outside workspace_root.
         """
-        if os.path.isabs(target_path):
-            norm = os.path.normpath(target_path)
-        else:
-            norm = os.path.normpath(os.path.join(self._workspace_root, target_path))
-
-        # Check if inside workspace root or scratch
-        allowed_roots = [self._workspace_root, "/tmp"]
-        is_safe = any(norm.startswith(root) for root in allowed_roots)
+        ws_real = os.path.realpath(self._workspace_root)
+        raw = target_path if os.path.isabs(target_path) else os.path.join(ws_real, target_path)
+        norm = os.path.realpath(raw)
+        try:
+            is_safe = os.path.commonpath([norm, ws_real]) == ws_real
+        except ValueError:
+            is_safe = False
         return is_safe, norm
 
     def run_foreground(self, session_id: str, task: Dict[str, Any]) -> Dict[str, Any]:

@@ -167,18 +167,15 @@ class TerminalSecurityGateway:
 
     @classmethod
     def verify_workspace_boundary(cls, target_path: str, allowed_workspace: str) -> Tuple[bool, str]:
-        """Prevents path traversal attacks outside the permitted workspace root."""
-        norm_target = os.path.abspath(target_path)
-        norm_ws = os.path.abspath(allowed_workspace)
-        norm_tmp = os.path.abspath("/tmp")
+        """Prevents path traversal, symlink escapes, and cross-tenant /tmp escapes outside the workspace root."""
+        norm_ws = os.path.realpath(allowed_workspace)
+        raw_target = target_path if os.path.isabs(target_path) else os.path.join(norm_ws, target_path)
+        norm_target = os.path.realpath(raw_target)
 
-        def _within(path: str, root: str) -> bool:
-            try:
-                return os.path.commonpath([path, root]) == root
-            except ValueError:
-                return False
-
-        is_allowed = _within(norm_target, norm_ws) or _within(norm_target, norm_tmp)
+        try:
+            is_allowed = os.path.commonpath([norm_target, norm_ws]) == norm_ws
+        except ValueError:
+            is_allowed = False
         return is_allowed, norm_target
 
     @classmethod

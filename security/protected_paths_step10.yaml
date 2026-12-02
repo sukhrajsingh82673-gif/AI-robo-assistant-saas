@@ -154,3 +154,14 @@ remediated_step10_paths:
 - migrations/migration_manager.py
 - migrations/pg/0013_agent_factory_core.sql
 - migrations/sqlite/0013_agent_factory_core.sql
+- core/browser/engine.py
+- core/coworker/runtimes/terminal_runtime.py
+- core/host/agent.py
+- core/host/session.py
+- core/ports/browser.py
+- core/universal_terminal/security_gateway.py
+- core/universal_terminal/universal_terminal.py
+- core/ura_assistant_service.py
+- core/vault/cookies.py
+- web/ura_assistant.js
+- web/ura_screens.js

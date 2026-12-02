@@ -47,7 +47,7 @@ from core.evidence_ledger import EvidenceLedger
 from core.control_kernel import UniversalControlKernel
 from core.tool_fabric import CapabilityRegistry
 from core.workforce import DynamicAgentFactory
-from core.db import db, DatabaseDialect
+from core.db import db, DatabaseDialect, tenant_scope as db_tenant_scope
 from core.auth import TenantManager, UserManager, AuthorizationEnforcer, UserRole, AuthExceptions, TokenRevocationStore
 from core.departments import DepartmentControlUnit
 from core.approvals import ApprovalPipeline
@@ -2122,6 +2122,47 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         elif path == "/api/hosts":
             real_host = get_real_system_host(tenant_id)
             self._send_json({"hosts": [real_host]})
+            return
+
+        elif path in ("/api/host/status", "/api/host/grants"):
+            from core.host.types import ensure_host_permission_tables
+            device_id = str(query_params.get("device_id", [""])[0] or "").strip() if isinstance(query_params, dict) else ""
+            now_ts = time.time()
+            grants_out = []
+            with db_tenant_scope(tenant_id, company_id):
+                with db.get_connection() as conn:
+                    ensure_host_permission_tables(conn)
+                    sql_g = (
+                        "SELECT grant_id, device_id, mode, allowed_apps, allowed_folders, allowed_domains, allowed_actions "
+                        "FROM host_grants WHERE tenant_id = ? AND status = 'ACTIVE' AND valid_from <= ? AND valid_until > ?"
+                    )
+                    params_g: List[Any] = [tenant_id, now_ts, now_ts]
+                    if company_id:
+                        sql_g += " AND company_id = ?"
+                        params_g.append(company_id)
+                    if device_id:
+                        sql_g += " AND device_id = ?"
+                        params_g.append(device_id)
+                    rows_g = conn.execute(sql_g + " ORDER BY created_at DESC", tuple(params_g)).fetchall()
+                    for r in rows_g:
+                        grants_out.append({
+                            "grant_id": r[0],
+                            "device_id": r[1],
+                            "mode": r[2],
+                            "allowed_apps": json.loads(r[3] or "[]"),
+                            "allowed_folders": json.loads(r[4] or "[]"),
+                            "allowed_domains": json.loads(r[5] or "[]"),
+                            "allowed_actions": json.loads(r[6] or "[]"),
+                        })
+            if path == "/api/host/status":
+                self._send_json({
+                    "tenant_id": tenant_id,
+                    "company_id": company_id,
+                    "active_grants": grants_out,
+                    "indicator": "HOST_CONTROL_ACTIVE" if grants_out else "IDLE",
+                })
+            else:
+                self._send_json({"grants": grants_out})
             return
 
         elif path == "/api/missions":
@@ -7691,8 +7732,161 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 scope=scope,
                 company_id=company_id if scope == "COMPANY" else None,
                 source_session_id=req_data.get("session_id"),
+                source_ref=req_data.get("source_ref"),
+                source_url=req_data.get("source_url"),
             )
             self._send_json(res, status=200 if res.get("success") else 400)
+            return
+
+        elif path == "/api/assistant/undo":
+            uid = str(auth_context.get("user_id") or auth_context.get("username") or "")
+            if not uid:
+                self._send_json({"error": "Authenticated user required"}, status=401)
+                return
+            undo_token = str(req_data.get("undo_token") or "").strip()
+            if not undo_token:
+                self._send_json({"error": "undo_token required"}, status=400)
+                return
+            from core.ura_assistant_service import URAAssistantService
+            with db_tenant_scope(tenant_id, company_id):
+                res = URAAssistantService(tenant_id=tenant_id).undo_action(tenant_id, uid, undo_token)
+            if res.get("undone"):
+                undo_status = 200
+            elif "not found" in str(res.get("error") or "").lower():
+                undo_status = 404
+            else:
+                undo_status = 400
+            self._send_json(res, status=undo_status)
+            return
+
+        elif path == "/api/host/grants":
+            from core.host.grants import HostGrantManager, Rule15Violation
+            from core.host.types import GrantMode, GrantScope, ensure_host_permission_tables
+            caller_role = str(auth_context.get("role") or "").upper()
+            if caller_role not in ("OWNER", "ADMIN", "EXECUTIVE"):
+                self._send_json({"error": f"Forbidden: role '{caller_role}' cannot create host grants"}, status=403)
+                return
+            uid = str(auth_context.get("user_id") or "")
+            principal_type = str(auth_context.get("principal_type") or "HUMAN").upper()
+            device_id = str(req_data.get("device_id") or "").strip()
+            if not device_id:
+                self._send_json({"error": "device_id required"}, status=400)
+                return
+            try:
+                with db_tenant_scope(tenant_id, company_id):
+                    with db.get_connection() as conn:
+                        ensure_host_permission_tables(conn)
+                        dev_row = conn.execute(
+                            "SELECT pairing_status, company_id FROM devices WHERE device_id = ? AND tenant_id = ?",
+                            (device_id, tenant_id),
+                        ).fetchone()
+                        if not dev_row:
+                            self._send_json({"error": f"Device '{device_id}' not found for tenant"}, status=404)
+                            return
+                        if company_id and dev_row[1] and dev_row[1] != company_id:
+                            self._send_json({"error": "Device belongs to another company"}, status=403)
+                            return
+                        if str(dev_row[0] or "").upper() != "PAIRED":
+                            self._send_json({"error": f"Device '{device_id}' must be PAIRED before granting permissions"}, status=403)
+                            return
+                    scope_raw = str(req_data.get("scope_type") or "PERSONAL").upper()
+                    grant = HostGrantManager.create_grant(
+                        device_id=device_id,
+                        tenant_id=tenant_id,
+                        company_id=company_id or "default",
+                        scope_type=GrantScope(scope_raw),
+                        mode=GrantMode(str(req_data.get("mode") or "CONFIRM_EACH").upper()),
+                        allowed_apps=list(req_data.get("allowed_apps") or []),
+                        allowed_folders=list(req_data.get("allowed_folders") or []),
+                        allowed_domains=list(req_data.get("allowed_domains") or []),
+                        allowed_actions=list(req_data.get("allowed_actions") or ["READ_ONLY"]),
+                        created_by_principal_id=uid,
+                        created_by_principal_type=principal_type,
+                    )
+                self._send_json({"grant_id": grant.grant_id, "status": "ACTIVE"}, status=201)
+            except Rule15Violation as exc:
+                self._send_json({"error": str(exc)}, status=403)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=400)
+            return
+
+        elif path == "/api/host/execute":
+            from core.host.agent import ZonataHostAgent, OutOfGrantError, DeniedByDefaultError, HostSecurityViolation
+            from core.host.grants import HostGrantManager
+            from core.host.types import ensure_host_permission_tables
+            from core.killswitch_matrix import KillSwitchMatrix
+            from core.approvals import ApprovalPipeline
+            caller_role = str(auth_context.get("role") or "").upper()
+            if caller_role not in ("OWNER", "ADMIN", "EXECUTIVE"):
+                self._send_json({"error": f"Forbidden: role '{caller_role}' cannot execute host commands"}, status=403)
+                return
+            eff_cid = company_id or "default"
+            ks = KillSwitchMatrix(tenant_id=tenant_id)
+            if (
+                ks.is_activated("GLOBAL", "*")
+                or ks.is_activated("TENANT", tenant_id)
+                or ks.is_activated("COMPANY", eff_cid)
+                or settings_service.get_effective_setting(tenant_id, company_id, "host_emergency_stop", False)
+            ):
+                self._send_json({"error": "Host execution halted by active KillSwitchMatrix or emergency stop"}, status=403)
+                return
+            device_id = str(req_data.get("device_id") or "dev_default")
+            # Strip client-supplied confirmation flags; derive ONLY from verified ApprovalPipeline record
+            sanitized_cmd = dict(req_data)
+            sanitized_cmd.pop("human_confirmed", None)
+            sanitized_cmd.pop("human_explicit_confirmation", None)
+            approval_id = str(req_data.get("approval_id") or "").strip()
+            with db_tenant_scope(tenant_id, company_id):
+                if approval_id:
+                    with db.get_connection() as conn:
+                        arow = conn.execute(
+                            """
+                            SELECT a.status, COALESCE(u.principal_type, 'HUMAN'), a.company_id
+                            FROM approvals a
+                            LEFT JOIN users u ON u.user_id = a.approver_user_id AND u.tenant_id = a.tenant_id
+                            WHERE a.request_id = ? AND a.tenant_id = ?
+                            """,
+                            (approval_id, tenant_id),
+                        ).fetchone()
+                        if (
+                            arow
+                            and str(arow[0] or "").upper() == "APPROVED"
+                            and str(arow[1] or "HUMAN").upper() == "HUMAN"
+                            and (not company_id or arow[2] == company_id)
+                        ):
+                            sanitized_cmd["human_confirmed"] = True
+                            sanitized_cmd["human_explicit_confirmation"] = True
+                with db.get_connection() as conn:
+                    ensure_host_permission_tables(conn)
+                host_agent = ZonataHostAgent(
+                    tenant_id=tenant_id,
+                    company_id=eff_cid,
+                    device_id=device_id,
+                )
+                for g in HostGrantManager.get_active_grants(device_id):
+                    if g.tenant_id == tenant_id and (not company_id or g.company_id == company_id):
+                        host_agent.sync_local_grant(g)
+                try:
+                    out = host_agent.execute_command(sanitized_cmd)
+                    self._send_json({"ok": True, "result": out}, status=200)
+                except (OutOfGrantError, DeniedByDefaultError, HostSecurityViolation) as exc:
+                    self._send_json({"error": "Host control refused", "detail": str(exc)}, status=403)
+                return
+
+        elif path == "/api/host/kill":
+            from core.host.session import HostSessionManager
+            caller_role = str(auth_context.get("role") or "").upper()
+            if caller_role not in ("OWNER", "ADMIN", "EXECUTIVE", "SECURITY_OFFICER"):
+                self._send_json({"error": f"Forbidden: role '{caller_role}' cannot trigger host kill switch"}, status=403)
+                return
+            uid = str(auth_context.get("user_id") or "usr_owner")
+            sid = str(req_data.get("session_id") or "").strip()
+            with db_tenant_scope(tenant_id, company_id):
+                if sid:
+                    HostSessionManager.halt_session(sid, reason=str(req_data.get("reason") or "Emergency stop"), actor_id=uid, tenant_id=tenant_id)
+                from core.killswitch_matrix import KillSwitchMatrix
+                KillSwitchMatrix(tenant_id=tenant_id).activate("TENANT", tenant_id, reason="Host emergency stop", activated_by=uid)
+            self._send_json({"killed": True, "tenant_id": tenant_id}, status=200)
             return
 
         elif path == "/api/assistant/interact":
@@ -8082,16 +8276,63 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             params = req_data.get("parameters", {}) if isinstance(req_data.get("parameters"), dict) else {}
             command = req_data.get("command") or params.get("command", "")
             capability = req_data.get("capability") or params.get("capability", "terminal.shell_command")
-            cwd = req_data.get("cwd") or params.get("cwd", BASE_DIR)
-            human_approved = bool(req_data.get("human_approved", False) or params.get("human_approved", False))
+            raw_cwd = req_data.get("cwd") or params.get("cwd")
+            # Derive human approval strictly from verified human-approved ApprovalPipeline record, never raw client flag
+            human_approved = False
+            term_approval_id = str(req_data.get("approval_id") or params.get("approval_id") or "").strip()
+            if term_approval_id:
+                with db_tenant_scope(tenant_id, company_id):
+                    with db.get_connection() as conn:
+                        trow = conn.execute(
+                            """
+                            SELECT a.status, COALESCE(u.principal_type, 'HUMAN'), a.company_id
+                            FROM approvals a
+                            LEFT JOIN users u ON u.user_id = a.approver_user_id AND u.tenant_id = a.tenant_id
+                            WHERE a.request_id = ? AND a.tenant_id = ?
+                            """,
+                            (term_approval_id, tenant_id),
+                        ).fetchone()
+                        if (
+                            trow
+                            and str(trow[0] or "").upper() == "APPROVED"
+                            and str(trow[1] or "HUMAN").upper() == "HUMAN"
+                            and (not company_id or trow[2] == company_id)
+                        ):
+                            human_approved = True
             session_id = req_data.get("session_id") or f"term_api_{uuid.uuid4().hex[:6]}"
             profile_id = req_data.get("profile_id", "profile_linux_dev")
 
             raw_timeout = float(req_data.get("timeout_sec", 30.0))
             effective_timeout = min(raw_timeout, term_max_lease)
 
+            eff_cid = company_id or f"comp_{tenant_id}"
+            safe_t = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(tenant_id))
+            safe_c = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(eff_cid))
+            t_root = os.path.realpath(os.path.join(BASE_DIR, "storage", "tenant_workspaces", safe_t, safe_c))
+            os.makedirs(t_root, exist_ok=True)
+            if raw_cwd:
+                cand = os.path.realpath(raw_cwd if os.path.isabs(raw_cwd) else os.path.join(t_root, raw_cwd))
+                if os.path.commonpath([cand, t_root]) != t_root:
+                    self._send_json({"error": f"Workspace path '{raw_cwd}' escapes tenant workspace boundary.", "blocked": True}, status=403)
+                    return
+                raw_cwd = cand
+
             # Check if executing via UniversalTerminal or raw fallback
             if req_data.get("use_fabric", True):
+                term = get_runtime(tenant_id, eff_cid).terminal
+                sess = term._sessions.get(session_id)
+                if not sess:
+                    try:
+                        sess = term.create_session(
+                            mission_id=req_data.get("mission_id", "msn_api"),
+                            task_id=req_data.get("task_id", "tsk_api"),
+                            environment_id=profile_id,
+                            workspace=raw_cwd,
+                        )
+                    except PermissionError as exc:
+                        self._send_json({"error": str(exc), "blocked": True}, status=403)
+                        return
+                cwd = sess.workspace
                 plan = CommandPlan(
                     plan_id=f"plan_{uuid.uuid4().hex[:6]}",
                     objective=req_data.get("objective", f"Execute shell command: {command}"),
@@ -8100,18 +8341,11 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     command=command,
                     timeout_sec=effective_timeout
                 )
-                sess = get_runtime(tenant_id).terminal._sessions.get(session_id)
-                if not sess:
-                    sess = get_runtime(tenant_id).terminal.create_session(
-                        mission_id=req_data.get("mission_id", "msn_api"),
-                        task_id=req_data.get("task_id", "tsk_api"),
-                        environment_id=profile_id,
-                        workspace=cwd
-                    )
-                res = get_runtime(tenant_id).terminal.execute(sess.session_id, plan)
+                res = term.execute(sess.session_id, plan)
                 self._send_json(res)
                 return
             else:
+                cwd = raw_cwd or t_root
                 exec_payload = {
                     "capability": capability,
                     "command": command,
@@ -8124,7 +8358,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                         exec_payload[k] = params[k]
                     elif k in req_data:
                         exec_payload[k] = req_data[k]
-                res = get_runtime(tenant_id).terminal_runtime.run_foreground(session_id, exec_payload)
+                res = get_runtime(tenant_id, eff_cid).terminal_runtime.run_foreground(session_id, exec_payload)
                 self._send_json(res)
                 return
 

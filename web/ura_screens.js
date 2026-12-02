@@ -442,9 +442,7 @@
 
   // ---------------------------------------------------------------------------
   // Ask CEO
-  // ---------------------------------------------------------------------------
-  var chatState = { messages: [], pending: false, attachment: null };
-
+  // Unified Assistant Bridge: no competing in-page chat; /ask-ceo opens the single floating URAAssistant.
   function renderAskCeo(el) {
     var company = companyLabel();
     var suggestions = [
@@ -453,126 +451,34 @@
       'Where are we losing money?',
       'Summarise the sales pipeline.'
     ];
-    el.innerHTML = pageHead('Workspace', 'Ask CEO', 'Answers use the live company snapshot. Nothing is scripted.',
+    el.innerHTML = pageHead('Workspace', 'Ask CEO', 'All executive and personal conversations live in the unified floating URA Co-worker Assistant.',
+      '<button class="ura-btn primary" type="button" data-open-ura="1">' + icon('sparkles') + 'Open Assistant</button>' +
       '<button class="ura-btn" type="button" data-go="/approvals">' + icon('check-circle') + 'Approvals</button>') +
-      '<div class="ura-card" style="display:flex;flex-direction:column;min-height:420px;">' +
-        '<div id="uraChatLog" style="flex:1;display:flex;flex-direction:column;gap:10px;overflow:auto;max-height:52vh;padding:2px;">' +
-          chatMessagesHtml() + '</div>' +
-        '<div style="display:flex;gap:7px;flex-wrap:wrap;margin:12px 0 8px;">' + suggestions.map(function (q) {
-          return '<button class="ura-pill accent" type="button" data-ask="' + h(q) + '" style="border:0;cursor:pointer;">' + h(q) + '</button>';
-        }).join('') + '</div>' +
-        '<div id="uraChatAttach" style="display:none;margin-bottom:6px;"></div>' +
-        '<div style="display:flex;gap:7px;align-items:center;">' +
-          '<button class="ura-icon-btn" type="button" data-attach="1" aria-label="Attach a document">' + icon('file-text') + '</button>' +
-          '<input id="uraChatInput" class="ura-input" placeholder="Ask about profit, leads, risk or what to do next…" aria-label="Message the CEO" style="flex:1;">' +
-          '<button class="ura-btn primary" type="button" data-send="1" aria-label="Send">' + icon('arrow-right') + '</button>' +
+      '<div class="ura-card">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;">' +
+          '<div><b>Single Unified Co-worker</b><p style="margin:4px 0 0;color:var(--ura-fg-2);font-size:12.5px;">One draggable assistant across Overview, Departments, Personal tasks and Company missions.</p></div>' +
+          '<button class="ura-btn primary" type="button" data-open-ura="1">' + icon('sparkles') + 'Open Floating Assistant</button>' +
         '</div>' +
-        '<input type="file" id="uraChatFile" style="display:none" aria-hidden="true">' +
+        '<div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:8px;">' + suggestions.map(function (q) {
+          return '<button class="ura-pill accent" type="button" data-ask-ura="' + h(q) + '" style="border:0;cursor:pointer;">' + h(q) + '</button>';
+        }).join('') + '</div>' +
       '</div>';
-    bindChat(el);
-  }
-
-  function chatMessagesHtml() {
-    if (!chatState.messages.length) {
-      return '<div class="ura-empty"><b>Start with a question</b><p>The CEO reads the same live snapshot as Overview. If a service is not connected, it says so instead of guessing.</p></div>';
-    }
-    return chatState.messages.map(function (m) {
-      if (m.role === 'user') {
-        return '<div style="align-self:flex-end;max-width:86%;padding:9px 12px;border-radius:16px 16px 4px 16px;background:var(--ura-accent);color:var(--ura-accent-fg);font-size:12.5px;line-height:1.5;">' + h(m.text) + '</div>';
+    el.onclick = function (e) {
+      if (e.target.closest('[data-open-ura]')) {
+        if (window.URAAssistant && typeof window.URAAssistant.open === 'function') window.URAAssistant.open({ focus: 'company' });
+        return;
       }
-      if (m.role === 'pending') {
-        return '<div class="ura-host-loading" style="align-self:flex-start;">' + h(m.text) + '</div>';
+      var ask = e.target.closest('[data-ask-ura]');
+      if (ask) {
+        var prompt = ask.getAttribute('data-ask-ura') || '';
+        if (window.URAAssistant && typeof window.URAAssistant.open === 'function') window.URAAssistant.open({ focus: 'company' });
+        var inp = document.getElementById('uraInput');
+        if (inp) { inp.value = prompt; inp.focus(); }
       }
-      return '<div style="align-self:flex-start;max-width:92%;padding:10px 12px;border-radius:16px 16px 16px 4px;background:var(--ura-surface-2);border:1px solid var(--ura-line-2);font-size:12.5px;line-height:1.6;white-space:pre-wrap;">' +
-        h(m.text) + (m.meta ? '<div style="margin-top:6px;font-size:10.5px;color:var(--ura-fg-3);">' + h(m.meta) + '</div>' : '') + '</div>';
-    }).join('');
-  }
-
-  function bindChat(el) {
-    var input = el.querySelector('#uraChatInput');
-    var file = el.querySelector('#uraChatFile');
-    el.addEventListener('click', function (e) {
-      var ask = e.target.closest('[data-ask]');
-      if (ask) { sendChat(el, ask.getAttribute('data-ask')); return; }
-      if (e.target.closest('[data-send]')) { sendChat(el, input ? input.value : ''); return; }
-      if (e.target.closest('[data-attach]') && file) file.click();
-    });
-    el.addEventListener('keydown', function (e) {
-      if (e.target === input && e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        sendChat(el, input.value);
-      }
-    });
-    if (file) {
-      file.addEventListener('change', function () {
-        var f = file.files && file.files[0];
-        if (!f) return;
-        var reader = new FileReader();
-        reader.onload = async function () {
-          try {
-            var res = await C.api('/api/assistant/documents/upload', {
-              method: 'POST',
-              body: { filename: f.name, content_base64: reader.result, storage_boundary: 'PERSONAL' }
-            });
-            chatState.attachment = { name: f.name, id: (res.document && (res.document.doc_id || res.document.document_id || res.document.id)) || '' };
-            var box = el.querySelector('#uraChatAttach');
-            if (box) {
-              box.style.display = 'block';
-              box.innerHTML = '<span class="ura-pill accent">' + icon('file-text') + ' ' + h(f.name) + '</span>';
-            }
-            C.toast('Document attached', 'success');
-          } catch (err) {
-            C.toast('Upload failed: ' + err.message, 'error');
-          }
-        };
-        reader.readAsDataURL(f);
-      });
+    };
+    if (window.URAAssistant && typeof window.URAAssistant.open === 'function') {
+      window.URAAssistant.open({ focus: 'company' });
     }
-  }
-
-  async function sendChat(el, text) {
-    text = String(text || '').trim();
-    if (!text || chatState.pending) return;
-    var input = el.querySelector('#uraChatInput');
-    if (input) input.value = '';
-    chatState.messages.push({ role: 'user', text: text });
-    chatState.messages.push({ role: 'pending', text: C.t('action.search') ? 'Thinking…' : 'Thinking…' });
-    chatState.pending = true;
-    paintChat(el);
-
-    var tone = C.readSettings().tone;
-    var message = (tone === 'detailed' ? 'Answer in full detail with concrete figures. ' : 'Answer briefly. ') + text;
-    if (chatState.attachment) {
-      message += '\n\nAttached document: ' + chatState.attachment.name + (chatState.attachment.id ? ' (id ' + chatState.attachment.id + ')' : '') + '.';
-    }
-
-    try {
-      var res = await C.api('/api/v8/chat', { method: 'POST', body: { message: message } });
-      var reply = (res && res.reply) || {};
-      var answer = reply.answer || (res && res.answer);
-      if (!answer) throw new Error('The CEO service returned an empty answer.');
-      chatState.messages.pop();
-      var meta = [];
-      if (reply.model_used) meta.push(reply.model_used);
-      if (reply.epistemic_classification) meta.push(reply.epistemic_classification);
-      if (reply.evidence_digest) meta.push('Evidence ' + String(reply.evidence_digest).slice(0, 18));
-      chatState.messages.push({ role: 'assistant', text: answer, meta: meta.join(' · ') });
-      chatState.attachment = null;
-      var attachBox = el.querySelector('#uraChatAttach');
-      if (attachBox) { attachBox.style.display = 'none'; attachBox.innerHTML = ''; }
-    } catch (err) {
-      chatState.messages.pop();
-      chatState.messages.push({ role: 'assistant', text: 'I could not reach the CEO service. ' + (err.message || '') + ' Nothing is being simulated — try again when the service is available.' });
-    }
-    chatState.pending = false;
-    paintChat(el);
-  }
-
-  function paintChat(el) {
-    var log = el.querySelector('#uraChatLog');
-    if (!log) return;
-    log.innerHTML = chatMessagesHtml();
-    log.scrollTop = log.scrollHeight;
   }
 
   // ---------------------------------------------------------------------------
@@ -1099,8 +1005,19 @@
   function installRouter() {
     if (typeof window.handleRoute !== 'function' || window.__uraRouterInstalled) return;
     var legacy = window.handleRoute;
+    // Legacy chat routes open the single floating draggable URA Co-worker assistant (never a competing page)
     window.handleRoute = function (path) {
-      var clean = String(path || '/').split('?')[0];
+      var clean = String(path || '/').split('?')[0].split('#')[0];
+      if (clean === '/ceo' || clean === '/ai-ceo' || clean === '/assistant') {
+        if (window.URAAssistant && typeof window.URAAssistant.open === 'function') {
+          window.URAAssistant.open({ focus: clean === '/assistant' ? 'personal' : 'company' });
+        }
+        var viewCeo = document.getElementById('view-ceo');
+        if (viewCeo) viewCeo.classList.remove('active');
+        var ovRoute = resolve('/overview');
+        if (ovRoute) renderRoute(ovRoute, '/overview');
+        return;
+      }
       // Keep auth screens and unknown routes with the legacy router.
       if (clean === '/login' || clean === '/signin' || clean === '/register' || clean === '/signup') {
         legacy(path);

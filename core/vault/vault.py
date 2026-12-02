@@ -169,7 +169,7 @@ class OriginBoundSecretVault:
         company_id: str,
         name: str,
         origin: str,
-        secret: str,
+        secret: Optional[str] = None,
         username: Optional[str] = None,
         secret_type: SecretType = SecretType.PASSWORD,
         privilege_level: PrivilegeLevel = PrivilegeLevel.STANDARD,
@@ -177,19 +177,25 @@ class OriginBoundSecretVault:
         allowed_roles: Optional[List[str]] = None,
         expires_at: Optional[float] = None,
         actor_id: str = "HUMAN_OWNER",
+        *,
+        secret_value: Optional[str] = None,
+        allowed_agents: Optional[List[str]] = None,
     ) -> str:
         """
         Stores an origin-bound credential.
         Returns the safe placeholder: {{CREDENTIAL:<name>}}
         """
+        raw_secret = secret if secret is not None else secret_value
+        if raw_secret is None:
+            raise ValueError("secret or secret_value is required")
         normalized_origin = OriginValidator.normalize_origin(origin)
         secret_id = f"sec_{uuid.uuid4().hex[:12]}"
         now = time.time()
 
-        enc_secret = self._encrypt(secret, tenant_id)
+        enc_secret = self._encrypt(raw_secret, tenant_id)
         enc_username = self._encrypt(username, tenant_id) if username else None
 
-        agents_json = json.dumps(allowed_agent_ids or [])
+        agents_json = json.dumps((allowed_agent_ids if allowed_agent_ids is not None else allowed_agents) or [])
         roles_json = json.dumps(allowed_roles or [])
 
         with db.get_connection() as conn:
@@ -299,8 +305,32 @@ class OriginBoundSecretVault:
         enc_username = row[2]
         enc_secret = row[3]
         priv_level = PrivilegeLevel(row[5])
+        allowed_agent_raw = row[6]
+        allowed_roles_raw = row[7]
         expires_at = row[8]
         revoked_at = row[9]
+
+        # 0. Principal / Agent & Role Allow-list Enforcement (fail closed on corrupt policy JSON)
+        try:
+            allowed_agents = json.loads(allowed_agent_raw or "[]")
+        except Exception as exc:
+            raise PermissionError(f"Corrupted allowed_agents policy for credential '{name}'.") from exc
+        if not isinstance(allowed_agents, list):
+            raise PermissionError(f"Invalid allowed_agents policy type for credential '{name}'.")
+        if allowed_agents and "*" not in allowed_agents and actor_id not in allowed_agents:
+            raise PermissionError(
+                f"Actor '{actor_id}' is not authorized to inject vault credential '{name}'."
+            )
+        try:
+            allowed_roles = json.loads(allowed_roles_raw or "[]")
+        except Exception as exc:
+            raise PermissionError(f"Corrupted allowed_roles policy for credential '{name}'.") from exc
+        if not isinstance(allowed_roles, list):
+            raise PermissionError(f"Invalid allowed_roles policy type for credential '{name}'.")
+        if allowed_roles and "*" not in allowed_roles and actor_role.upper() not in [str(r).upper() for r in allowed_roles]:
+            raise PermissionError(
+                f"Role '{actor_role}' is not authorized to inject vault credential '{name}'."
+            )
 
         # 1. Revocation & Expiry Check
         if revoked_at:

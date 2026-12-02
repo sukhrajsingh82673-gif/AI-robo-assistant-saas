@@ -74,8 +74,31 @@ class UniversalTerminal:
         workspace: Optional[str] = None,
         network_policy: NetworkMode = NetworkMode.PACKAGE_REPOSITORIES_ONLY
     ) -> TerminalSession:
+        safe_tenant = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(self.tenant_id))
+        safe_company = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(self.company_id))
         session_id = f"term_sess_{uuid.uuid4().hex[:8]}"
-        ws = workspace or self.workspace_root
+        tenant_root = os.path.realpath(os.path.join(self.workspace_root, "storage", "tenant_workspaces", safe_tenant, safe_company))
+        default_ws = os.path.join(tenant_root, session_id)
+        if workspace:
+            candidate_ws = os.path.realpath(workspace if os.path.isabs(workspace) else os.path.join(tenant_root, workspace))
+            in_tenant_root = os.path.commonpath([candidate_ws, tenant_root]) == tenant_root
+            in_test_tmp = False
+            if os.environ.get("ZONATA_TEST_MODE") == "1":
+                import tempfile
+                tmp_root = os.path.realpath(tempfile.gettempdir())
+                in_test_tmp = (
+                    candidate_ws != tmp_root
+                    and os.path.commonpath([candidate_ws, tmp_root]) == tmp_root
+                )
+            if not (in_tenant_root or in_test_tmp):
+                raise PermissionError(f"Workspace path '{workspace}' escapes tenant workspace boundary.")
+            ws = candidate_ws
+        else:
+            ws = default_ws
+        os.makedirs(ws, exist_ok=True)
+        runtime_id = "adapter_linux_sandbox"
+        if environment_id and "desktop" in environment_id.lower():
+            runtime_id = "adapter_desktop_gui"
         sess = TerminalSession(
             session_id=session_id,
             tenant_id=self.tenant_id,
@@ -84,8 +107,8 @@ class UniversalTerminal:
             task_id=task_id,
             agent_id=agent_id,
             environment_id=environment_id,
-            runtime_id="adapter_linux_sandbox",
-            authorization_context={"tenant_id": self.tenant_id},
+            runtime_id=runtime_id,
+            authorization_context={"tenant_id": self.tenant_id, "company_id": self.company_id},
             risk_level=risk_level,
             workspace=ws,
             network_policy=network_policy,
@@ -159,7 +182,14 @@ class UniversalTerminal:
     def interrupt(self, session_id: str) -> bool:
         sess = self._sessions.get(session_id)
         if sess:
+            adapter = self.router.get_adapter(sess.runtime_id)
+            if adapter and hasattr(adapter, "interrupt"):
+                try:
+                    adapter.interrupt(session_id)
+                except Exception:
+                    pass
             sess.status = TerminalStatus.STOPPED
+            sess.active_processes.clear()
             sess.log("Session interrupted by controller signal")
             return True
         return False
@@ -186,7 +216,25 @@ class UniversalTerminal:
     def terminate(self, session_id: str) -> bool:
         sess = self._sessions.get(session_id)
         if sess:
+            adapter = self.router.get_adapter(sess.runtime_id)
+            if adapter:
+                for fn_name in ("destroy", "teardown", "interrupt"):
+                    fn = getattr(adapter, fn_name, None)
+                    if callable(fn):
+                        try:
+                            fn(session_id)
+                        except Exception as exc:
+                            logger.warning("Terminal adapter %s(%s) failed: %s", fn_name, session_id, exc)
+                if hasattr(adapter, "terminate_process"):
+                    for proc in list(sess.active_processes):
+                        pid = proc.get("pid") if isinstance(proc, dict) else getattr(proc, "pid", None)
+                        if pid is not None:
+                            try:
+                                adapter.terminate_process(session_id, pid)
+                            except Exception as exc:
+                                logger.warning("terminate_process(%s, %s) failed: %s", session_id, pid, exc)
             sess.status = TerminalStatus.STOPPED
+            sess.active_processes.clear()
             sess.log("Session terminated and resources freed")
             return True
         return False
@@ -281,9 +329,14 @@ class UniversalTerminal:
     # 17. search_files()
     def search_files(self, session_id: str, pattern: str, root_dir: Optional[str] = None) -> List[str]:
         sess = self._sessions.get(session_id)
-        ws = root_dir or (sess.workspace if sess else self.workspace_root)
+        if not sess:
+            raise ValueError(f"Session {session_id} not found")
+        ws = root_dir or sess.workspace
+        allowed, resolved_ws = TerminalSecurityGateway.verify_workspace_boundary(ws, sess.workspace)
+        if not allowed:
+            raise PermissionError(f"Search directory '{ws}' escapes tenant session workspace.")
         matches = []
-        for root, _, files in os.walk(ws):
+        for root, _, files in os.walk(resolved_ws):
             for file in files:
                 if pattern in file:
                     matches.append(os.path.join(root, file))
@@ -341,7 +394,10 @@ class UniversalTerminal:
         sess = self._sessions.get(session_id)
         if not sess:
             raise ValueError(f"Session {session_id} not found")
-        return self.execution_gateway.create_snapshot(sess, target_path)
+        allowed, resolved_target = TerminalSecurityGateway.verify_workspace_boundary(target_path, sess.workspace)
+        if not allowed:
+            raise PermissionError(f"Snapshot target '{target_path}' escapes tenant session workspace.")
+        return self.execution_gateway.create_snapshot(sess, resolved_target)
 
     create_snapshot = snapshot
 

@@ -205,6 +205,14 @@ remediated_step5_paths:
 - migrations/migration_manager.py
 - migrations/pg/0013_agent_factory_core.sql
 - migrations/sqlite/0013_agent_factory_core.sql
+- core/browser/engine.py
+- core/coworker/runtimes/terminal_runtime.py
+- core/host/session.py
+- core/universal_terminal/universal_terminal.py
+- core/ura_assistant_service.py
+- core/vault/cookies.py
+- web/ura_assistant.js
+- web/ura_screens.js
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true
