@@ -470,9 +470,17 @@ BEGIN
 END;
 
 CREATE TRIGGER IF NOT EXISTS af_release_self_approval_block BEFORE UPDATE OF decision ON af_release
-WHEN NEW.decision = 'APPROVED' AND NEW.decided_by_principal IN (
-  SELECT r.requester_principal_id FROM af_request r JOIN af_batch b ON b.request_id = r.id
-  WHERE b.id = NEW.batch_id OR b.id IN (SELECT bi.batch_id FROM af_batch_item bi WHERE bi.agent_version_id = NEW.agent_version_id)
+WHEN NEW.decision = 'APPROVED' AND (
+  NEW.decided_by_principal = OLD.submitted_by
+  OR NEW.decided_by_principal IN (
+    SELECT r.requester_principal_id FROM af_request r JOIN af_batch b ON b.request_id = r.id
+    WHERE b.id = NEW.batch_id OR b.id IN (SELECT bi.batch_id FROM af_batch_item bi WHERE bi.agent_version_id = NEW.agent_version_id)
+  )
+  OR NEW.decided_by_principal IN (
+    SELECT av.created_by FROM af_agent_version av WHERE av.id = NEW.agent_version_id
+    UNION
+    SELECT a.owner_principal_id FROM af_agent a JOIN af_agent_version av ON av.agent_id = a.id WHERE av.id = NEW.agent_version_id
+  )
 )
 BEGIN
   SELECT RAISE(ABORT, 'af: requester cannot approve own release');

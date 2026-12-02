@@ -215,6 +215,19 @@ class SingleAgentPipeline:
                 raw_spec["metadata"].get("template"), time.time(), time.time()
             ))
 
+            # Insert artifact first so af_agent_version.package_artifact_id FK resolves cleanly under strict FK mode
+            conn.execute("""
+                INSERT INTO af_artifact (
+                    id, tenant_id, kind, sha256, size_bytes, storage_uri,
+                    signature, signing_key_id, created_by, created_at
+                ) VALUES (?, ?, 'agent_package', ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                f"art_{version_id}", tenant_id, package_sha256, len(package_bytes),
+                f"storage://artifacts/{agent_id}/{version_id}.json",
+                signed_manifest["signature"], signed_manifest["signing_key_id"],
+                principal_id, time.time()
+            ))
+
             # Insert agent version
             raw_spec_json = json.dumps(raw_spec)
             spec_sha256 = hashlib.sha256(raw_spec_json.encode("utf-8")).hexdigest()
@@ -230,19 +243,6 @@ class SingleAgentPipeline:
                 raw_spec_json, spec_sha256, cap_profile_json, json.dumps(checkpoint["profile"]),
                 raw_spec["metadata"]["risk_tier"], build_id,
                 f"art_{version_id}", package_sha256, principal_id, time.time()
-            ))
-
-            # Insert artifact
-            conn.execute("""
-                INSERT INTO af_artifact (
-                    id, tenant_id, kind, sha256, size_bytes, storage_uri,
-                    signature, signing_key_id, created_by, created_at
-                ) VALUES (?, ?, 'agent_package', ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                f"art_{version_id}", tenant_id, package_sha256, len(package_bytes),
-                f"storage://artifacts/{agent_id}/{version_id}.json",
-                signed_manifest["signature"], signed_manifest["signing_key_id"],
-                principal_id, time.time()
             ))
 
             # Update build status to SUCCEEDED and link agent_version_id

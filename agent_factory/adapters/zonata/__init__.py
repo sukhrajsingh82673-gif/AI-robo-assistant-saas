@@ -174,7 +174,9 @@ class ZonataCompanyAdapter(CompanyKernelPort):
 
 
 class ZonataApprovalAdapter(ApprovalPort):
-    """Binds approval requests to certification bundle hashes."""
+    """Binds approval requests to ZONATA first-class ApprovalPipeline and certification hashes."""
+
+    _RISK_MAP = {"R0": "LOW", "R1": "MEDIUM", "R2": "HIGH", "R3": "CRITICAL"}
 
     def request_approval(
         self,
@@ -188,23 +190,68 @@ class ZonataApprovalAdapter(ApprovalPort):
         from core.db import db
         approval_id = f"appr_{uuid.uuid4().hex[:12]}"
         now = time.time()
+        risk_level = self._RISK_MAP.get(str(risk_tier).upper(), "MEDIUM")
+        reason = json.dumps({"requested_by": requester_id, "certification_hash": certification_hash})
+        consequence = f"Release/publish agent action '{action_name}' under risk tier {risk_tier}"
         with db.get_connection() as conn:
+            # Ensure standalone AF tenant/company scopes can record approvals without bypassing FKs
+            conn.execute(
+                "INSERT OR IGNORE INTO tenants (tenant_id, name, created_at) VALUES (?, ?, ?)",
+                (tenant_id, f"Tenant {tenant_id}", now),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO companies (company_id, tenant_id, name, country, industry, company_type, currency, timezone, created_at) VALUES (?, ?, ?, 'US', 'technology', 'NEW', 'USD', 'UTC', ?)",
+                (company_id, tenant_id, f"Company {company_id}", now),
+            )
             conn.execute("""
                 INSERT INTO approvals (
-                    approval_id, tenant_id, company_id, requested_by, action_name,
-                    status, risk_level, required_role, created_at, updated_at, details
-                ) VALUES (?, ?, ?, ?, ?, 'PENDING', ?, 'OWNER', ?, ?, ?)
+                    request_id, tenant_id, company_id, agent_id, action_desc,
+                    reason, risk_level, consequence, status, requested_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)
             """, (
                 approval_id, tenant_id, company_id, requester_id, action_name,
-                risk_tier, now, now, json.dumps({"certification_hash": certification_hash})
+                reason, risk_level, consequence, now
             ))
             conn.commit()
         return approval_id
 
-    def get_decision(self, approval_id: str) -> Optional[Dict[str, Any]]:
+    def decide_approval(
+        self,
+        tenant_id: str,
+        approval_id: str,
+        decision: str,
+        decided_by: str,
+        reason: str = "",
+    ) -> None:
+        from core.db import db
+        now = time.time()
+        grant_hash = None
+        if decision == "APPROVED":
+            grant_hash = f"GRANT_{hashlib.sha256(f'{approval_id}:{decided_by}:{now}'.encode()).hexdigest()[:24]}"
+        with db.get_connection() as conn:
+            conn.execute(
+                """
+                UPDATE approvals
+                SET status = ?, approver_user_id = ?, signed_grant_hash = ?, decided_at = ?, decision_reason = ?
+                WHERE tenant_id = ? AND request_id = ?
+                """,
+                (decision, decided_by, grant_hash, now, reason, tenant_id, approval_id),
+            )
+            conn.commit()
+
+    def get_decision(self, approval_id: str, tenant_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         from core.db import db
         with db.get_connection() as conn:
-            cur = conn.execute("SELECT status, decided_by, decided_at, reason FROM approvals WHERE approval_id = ?", (approval_id,))
+            if tenant_id:
+                cur = conn.execute(
+                    "SELECT status, approver_user_id, decided_at, decision_reason FROM approvals WHERE tenant_id = ? AND request_id = ?",
+                    (tenant_id, approval_id),
+                )
+            else:
+                cur = conn.execute(
+                    "SELECT status, approver_user_id, decided_at, decision_reason FROM approvals WHERE request_id = ?",
+                    (approval_id,),
+                )
             row = cur.fetchone()
             if not row:
                 return None
@@ -247,7 +294,7 @@ class ZonataWorkforceAdapter(WorkforcePort):
 
 
 class ZonataRuntimeAdapter(RuntimePort):
-    """Deploys agents into the active runtime pool."""
+    """Deploys and runs certified agents in the active governed runtime pool."""
 
     def deploy_agent(
         self,
@@ -273,6 +320,119 @@ class ZonataRuntimeAdapter(RuntimePort):
             conn.commit()
         return instance_id
 
+    def suspend_instance(self, agent_id: str, tenant_id: Optional[str] = None) -> bool:
+        from core.db import db
+        with db.get_connection() as conn:
+            if tenant_id:
+                conn.execute(
+                    "UPDATE af_runtime_instance SET status = 'SUSPENDED' WHERE tenant_id = ? AND agent_id = ? AND status = 'RUNNING'",
+                    (tenant_id, agent_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE af_runtime_instance SET status = 'SUSPENDED' WHERE agent_id = ? AND status = 'RUNNING'",
+                    (agent_id,),
+                )
+            conn.commit()
+        try:
+            from core.distributed_coordination import coordination
+            coordination.set_killswitch_state("AGENT", agent_id, True, "Runtime suspended")
+        except Exception:
+            pass
+        return True
+
+    def resume_instance(self, agent_id: str, tenant_id: Optional[str] = None) -> bool:
+        from core.db import db
+        with db.get_connection() as conn:
+            if tenant_id:
+                conn.execute(
+                    "UPDATE af_runtime_instance SET status = 'RUNNING' WHERE tenant_id = ? AND agent_id = ? AND status = 'SUSPENDED'",
+                    (tenant_id, agent_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE af_runtime_instance SET status = 'RUNNING' WHERE agent_id = ? AND status = 'SUSPENDED'",
+                    (agent_id,),
+                )
+            conn.commit()
+        try:
+            from core.distributed_coordination import coordination
+            coordination.set_killswitch_state("AGENT", agent_id, False, "Runtime resumed")
+        except Exception:
+            pass
+        return True
+
+    def terminate_instance(self, agent_id: str, tenant_id: Optional[str] = None) -> bool:
+        from core.db import db
+        with db.get_connection() as conn:
+            if tenant_id:
+                conn.execute(
+                    "UPDATE af_runtime_instance SET status = 'STOPPED' WHERE tenant_id = ? AND agent_id = ? AND status IN ('RUNNING', 'SUSPENDED')",
+                    (tenant_id, agent_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE af_runtime_instance SET status = 'STOPPED' WHERE agent_id = ? AND status IN ('RUNNING', 'SUSPENDED')",
+                    (agent_id,),
+                )
+            conn.commit()
+        try:
+            from core.distributed_coordination import coordination
+            coordination.set_killswitch_state("AGENT", agent_id, True, "Runtime stopped")
+        except Exception:
+            pass
+        return True
+
+    def execute_task(
+        self,
+        tenant_id: str,
+        company_id: str,
+        agent_id: str,
+        agent_version_id: str,
+        task: str,
+        principal_id: str,
+        spec: Optional[Dict[str, Any]] = None,
+        correlation_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Run a task on an active certified agent through ZONATA's governed AgentRuntimePort."""
+        from core.ports.agent_runtime import AgentSpec, ExecutionContext, local_agent_runtime
+        from core.distributed_coordination import coordination
+
+        killed, k_reason = coordination.is_killed("AGENT", agent_id)
+        if killed:
+            return {"state": "HALTED_BY_KILL_SWITCH", "error": k_reason, "agent_id": agent_id}
+
+        raw_spec = spec or {}
+        role_info = raw_spec.get("role", {}) if isinstance(raw_spec.get("role"), dict) else {}
+        meta_info = raw_spec.get("metadata", {}) if isinstance(raw_spec.get("metadata"), dict) else {}
+        tools_cfg = raw_spec.get("tools", {}) if isinstance(raw_spec.get("tools"), dict) else {}
+        allowed_tools = list(tools_cfg.get("allowed", []) or [])
+
+        rt_spec = AgentSpec(
+            spec_id=agent_id,
+            name=meta_info.get("display_name") or agent_id,
+            version=str(meta_info.get("version") or "1.0.0"),
+            system_prompt=role_info.get("mission") or role_info.get("description") or "Execute company tasks safely.",
+            allowed_tools=allowed_tools,
+        )
+        run_id = f"run_af_{uuid.uuid4().hex[:12]}"
+        ctx = ExecutionContext(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            actor_id=principal_id,
+            run_id=run_id,
+            idempotency_key=correlation_id or run_id,
+        )
+        res = local_agent_runtime.execute_agent(rt_spec, {"task": task, "prompt": task}, ctx)
+        return {
+            "run_id": res.run_id,
+            "agent_id": agent_id,
+            "agent_version_id": agent_version_id,
+            "state": res.state.value if hasattr(res.state, "value") else str(res.state),
+            "output": res.output,
+            "latency_ms": res.latency_ms,
+        }
+
 
 class ZonataSecretsAdapter(SecretsPort):
     """Resolves secret handles without exposing raw credentials."""
@@ -296,18 +456,27 @@ class ZonataIdentityAdapter(IdentityPort):
 
 
 class ZonataDlpAdapter(DlpPort):
-    """Data loss prevention scrubbing."""
+    """Fail-closed data loss prevention scrubbing routed through ModelDataFirewall."""
 
-    def scan_input(self, data: Any) -> Any:
+    def scan_input(self, data: Any, tenant_id: str = "af_dlp", provider_name: str = "agent_factory") -> Any:
+        from core.model_data_firewall import model_data_firewall
+        text = data if isinstance(data, str) else json.dumps(data)
+        res = model_data_firewall.inspect_and_filter(
+            raw_prompt=text,
+            tenant_id=tenant_id,
+            provider_name=provider_name,
+        )
+        if not res.is_allowed:
+            raise PermissionError(res.blocking_reason or "Blocked by Model Data Firewall")
+        if isinstance(data, str):
+            return res.sanitized_prompt
         try:
-            from core.model_data_firewall import ModelDataFirewall
-            # Scans and redacts PII/credentials
-            return data
+            return json.loads(res.sanitized_prompt)
         except Exception:
-            return data
+            return res.sanitized_prompt
 
-    def scan_output(self, data: Any) -> Any:
-        return data
+    def scan_output(self, data: Any, tenant_id: str = "af_dlp", provider_name: str = "agent_factory") -> Any:
+        return self.scan_input(data, tenant_id=tenant_id, provider_name=provider_name)
 
 
 class ZonataTelemetryAdapter(TelemetryPort):

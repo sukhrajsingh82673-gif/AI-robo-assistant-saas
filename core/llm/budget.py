@@ -81,6 +81,25 @@ class LLMBudgetManager:
 
         with self._lock, db.get_connection() as conn:
             cur = conn.cursor()
+            if period_start is None and period_end is None:
+                cur.execute(
+                    """
+                    SELECT budget_id FROM llm_budget_hierarchies
+                    WHERE tenant_id = ? AND company_id = ? AND entity_type = ? AND entity_id = ?
+                      AND period_start <= ? AND period_end >= ?
+                    ORDER BY created_at DESC LIMIT 1
+                    """,
+                    (tenant_id, company_id, entity_type.upper(), entity_id, now, now),
+                )
+                existing_row = cur.fetchone()
+                if existing_row:
+                    cur.execute(
+                        "UPDATE llm_budget_hierarchies SET allocated_micro_usd = ? WHERE budget_id = ?",
+                        (allocated_micro_usd, existing_row[0]),
+                    )
+                    conn.commit()
+                    return existing_row[0]
+
             is_pg = (getattr(db, "dialect", "") == "postgresql" or getattr(db, "get_dialect", lambda: "")() == "postgresql")
             if is_pg:
                 cur.execute("""
@@ -249,10 +268,10 @@ class LLMBudgetManager:
             for c_type, c_id in chain:
                 cur.execute("""
                 UPDATE llm_budget_hierarchies
-                SET reserved_micro_usd = MAX(0, reserved_micro_usd - ?),
+                SET reserved_micro_usd = CASE WHEN reserved_micro_usd > ? THEN reserved_micro_usd - ? ELSE 0 END,
                     spent_micro_usd = spent_micro_usd + ?
                 WHERE tenant_id = ? AND company_id = ? AND entity_type = ? AND entity_id = ?
-                """, (reserved_amount, actual_cost_micro_usd, tenant_id, company_id, c_type.upper(), c_id))
+                """, (reserved_amount, reserved_amount, actual_cost_micro_usd, tenant_id, company_id, c_type.upper(), c_id))
 
             # Mark reservation settled
             cur.execute("""
@@ -299,9 +318,9 @@ class LLMBudgetManager:
             for c_type, c_id in chain:
                 cur.execute("""
                 UPDATE llm_budget_hierarchies
-                SET reserved_micro_usd = MAX(0, reserved_micro_usd - ?)
+                SET reserved_micro_usd = CASE WHEN reserved_micro_usd > ? THEN reserved_micro_usd - ? ELSE 0 END
                 WHERE tenant_id = ? AND company_id = ? AND entity_type = ? AND entity_id = ?
-                """, (reserved_amount, tenant_id, company_id, c_type.upper(), c_id))
+                """, (reserved_amount, reserved_amount, tenant_id, company_id, c_type.upper(), c_id))
 
             cur.execute("""
             UPDATE llm_budget_reservations

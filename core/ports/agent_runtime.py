@@ -471,9 +471,6 @@ class GoogleADKRuntimeAdapter(AgentRuntimePort):
     def get_runtime_status(self, run_id: str) -> Dict[str, Any]:
         return self._delegate.get_runtime_status(run_id)
 
-    def get_runtime_status(self, run_id: str) -> Dict[str, Any]:
-        return {"run_id": run_id, "framework": "google-adk", "status": "PENDING"}
-
 
 # Register default agent runtime
 local_agent_runtime = LocalAgentRuntimeAdapter()

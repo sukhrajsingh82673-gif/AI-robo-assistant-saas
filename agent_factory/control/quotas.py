@@ -73,9 +73,9 @@ def release_quota(
     p = period or current_period()
     conn.execute("""
         UPDATE af_quota_usage
-        SET used = MAX(0.0, used - ?)
+        SET used = CASE WHEN used > ? THEN used - ? ELSE 0.0 END
         WHERE tenant_id = ? AND period = ? AND metric = ?
-    """, (amount, tenant_id, p, metric))
+    """, (amount, amount, tenant_id, p, metric))
 
 
 def get_quota_status(

@@ -115,19 +115,31 @@ class HierarchicalTeamCoordinator:
                 error=f"Halted by active kill switch: {k_reason}",
             )
 
-        # Initialize Encrypted Session (Rule 36)
-        session = self.session_service.create_session(
+        # Initialize or Resume Encrypted Session (Rule 35 & 36)
+        existing_session = self.session_service.get_session(
             session_id=team_run_id,
             tenant_id=tenant_id,
             company_id=company_id,
-            topology_version=self.topology_version,
         )
+        if existing_session is not None:
+            session = existing_session
+            tool_results: Dict[str, Any] = dict(session.metadata.get("tool_results") or {})
+            executed_idem_keys = set(session.metadata.get("executed_idempotency_keys") or [])
+        else:
+            session = self.session_service.create_session(
+                session_id=team_run_id,
+                tenant_id=tenant_id,
+                company_id=company_id,
+                topology_version=self.topology_version,
+                metadata={"tool_results": {}, "executed_idempotency_keys": []},
+            )
+            tool_results = {}
+            executed_idem_keys = set()
         session.add_message("user", json.dumps(input_data), agent_id="client")
 
         supervisor_plan = ""
         worker_output = ""
         critic_verdict = "REVISION_REQUIRED"
-        tool_results: Dict[str, Any] = {}
         loop = 0
 
         # Bound 2: Critic Loop <= 5
@@ -158,15 +170,25 @@ class HierarchicalTeamCoordinator:
                 tool_wrapper = ZonataADKToolWrapper(requested_tool)
                 tool_args = input_data.get("tool_args", {})
                 idem_key = f"{team_run_id}_worker_{step_id}_{requested_tool}"
-                tool_out = tool_wrapper.execute(
-                    tenant_id=tenant_id,
-                    company_id=company_id,
-                    actor_id=actor_id,
-                    arguments=tool_args,
-                    idempotency_key=idem_key,
-                )
-                tool_results[requested_tool] = tool_out
-                session.add_message("worker_tool", json.dumps(tool_out), agent_id="worker", is_untrusted=True)
+                run_tool_idem_key = f"{team_run_id}_worker_tool_{requested_tool}"
+                if requested_tool not in tool_results and run_tool_idem_key not in executed_idem_keys:
+                    tool_out = tool_wrapper.execute(
+                        tenant_id=tenant_id,
+                        company_id=company_id,
+                        actor_id=actor_id,
+                        arguments=tool_args,
+                        idempotency_key=run_tool_idem_key,
+                    )
+                    tool_results[requested_tool] = tool_out
+                    executed_idem_keys.add(idem_key)
+                    executed_idem_keys.add(run_tool_idem_key)
+                    session.metadata["tool_results"] = dict(tool_results)
+                    session.metadata["executed_idempotency_keys"] = sorted(executed_idem_keys)
+                    session.add_message("worker_tool", json.dumps(tool_out), agent_id="worker", is_untrusted=True)
+                    self.session_service.save_session(session)
+
+            if input_data.get("simulate_crash_after_tool"):
+                raise RuntimeError("Simulated crash after ADK worker tool execution (tool checkpoint committed)")
 
             worker_prompt = (
                 f"Supervisor Plan: {supervisor_plan}\n"

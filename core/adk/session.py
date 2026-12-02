@@ -69,8 +69,26 @@ class ZonataADKSessionService:
 
     def __init__(self, kms: Optional[KeyManagementPort] = None):
         self._kms = kms or resolve_kms_provider()
-        # In-memory session store mapping session_id -> (encrypted_blob, tenant_id, company_id)
         self._encrypted_sessions: Dict[str, Tuple[bytes, str, str]] = {}
+        self._ensure_tables()
+
+    def _ensure_tables(self) -> None:
+        try:
+            from core.db import db
+            with db.get_connection() as conn:
+                if not db.pg_tables_ready(conn, "adk_sessions"):
+                    conn.execute("""
+                    CREATE TABLE IF NOT EXISTS adk_sessions (
+                        session_id TEXT PRIMARY KEY,
+                        tenant_id TEXT NOT NULL,
+                        company_id TEXT NOT NULL,
+                        ciphertext_b64 TEXT NOT NULL,
+                        updated_at REAL NOT NULL
+                    );
+                    """)
+                    conn.commit()
+        except Exception:
+            pass
 
     def create_session(
         self,
@@ -92,6 +110,12 @@ class ZonataADKSessionService:
 
     def save_session(self, session: ADKSession) -> None:
         """Encrypts session payload via KMS envelope encryption and persists (Rule 36)."""
+        existing = self._encrypted_sessions.get(session.session_id)
+        if existing is not None:
+            _, owner_t, owner_c = existing
+            if owner_t != session.tenant_id or owner_c != session.company_id:
+                raise SessionAccessDenied(f"Cross-tenant overwrite rejected for session '{session.session_id}'")
+
         session_json = json.dumps(session.to_dict()).encode("utf-8")
         probe = self._kms.probe()
         if probe.status not in (PortStatus.OK, PortStatus.SANDBOX):
@@ -103,6 +127,31 @@ class ZonataADKSessionService:
         )
         if kms_res.status not in (PortStatus.OK, PortStatus.SANDBOX):
             raise RuntimeError("KMS encryption failed")
+
+        try:
+            from core.db import db, tenant_scope
+            b64_cipher = base64.b64encode(ciphertext).decode("ascii")
+            with tenant_scope(session.tenant_id, session.company_id):
+                with db.get_connection() as conn:
+                    cur = conn.execute(
+                        """
+                        INSERT INTO adk_sessions (session_id, tenant_id, company_id, ciphertext_b64, updated_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT (session_id) DO UPDATE SET
+                            ciphertext_b64 = EXCLUDED.ciphertext_b64,
+                            updated_at = EXCLUDED.updated_at
+                        WHERE adk_sessions.tenant_id = EXCLUDED.tenant_id
+                          AND adk_sessions.company_id = EXCLUDED.company_id
+                        """,
+                        (session.session_id, session.tenant_id, session.company_id, b64_cipher, time.time()),
+                    )
+                    if getattr(cur, "rowcount", 1) == 0:
+                        raise SessionAccessDenied(f"Cross-tenant overwrite rejected for session '{session.session_id}'")
+                    conn.commit()
+        except SessionAccessDenied:
+            raise
+        except Exception as exc:
+            logger.warning(f"ADK session DB save deferred ({type(exc).__name__}): {exc}")
 
         self._encrypted_sessions[session.session_id] = (
             ciphertext,
@@ -117,10 +166,26 @@ class ZonataADKSessionService:
         company_id: str,
     ) -> Optional[ADKSession]:
         """Retrieves and decrypts session state with strict multi-tenant validation."""
-        if session_id not in self._encrypted_sessions:
+        entry = self._encrypted_sessions.get(session_id)
+        if entry is None:
+            try:
+                from core.db import db, tenant_scope
+                with tenant_scope(tenant_id, company_id):
+                    with db.get_connection() as conn:
+                        row = conn.execute(
+                            "SELECT ciphertext_b64, tenant_id, company_id FROM adk_sessions WHERE session_id = ? AND tenant_id = ? AND company_id = ?",
+                            (session_id, tenant_id, company_id),
+                        ).fetchone()
+                        if row:
+                            entry = (base64.b64decode(row[0].encode("ascii")), row[1], row[2])
+            except Exception as exc:
+                logger.warning(f"ADK session DB load failed ({type(exc).__name__}): {exc}")
+                entry = None
+
+        if entry is None:
             return None
 
-        ciphertext, owner_tenant, owner_company = self._encrypted_sessions[session_id]
+        ciphertext, owner_tenant, owner_company = entry
         if owner_tenant != tenant_id or owner_company != company_id:
             logger.warning(f"Cross-tenant access attempt to session {session_id} by tenant {tenant_id}")
             return None

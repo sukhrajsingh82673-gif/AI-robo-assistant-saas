@@ -1131,10 +1131,10 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         path = parsed.path
         query_params = urllib.parse.parse_qs(parsed.query)
 
-        # ZONATA Agent Factory (Phase 2+)
-        if path.startswith("/api/v8/agent-factory/"):
+        # ZONATA Agent Factory (public health & readiness only; all other AF routes require verified auth_context)
+        if path in ("/api/v8/agent-factory/health", "/api/v8/agent-factory/ready"):
             from agent_factory.api.routes import AgentFactoryRouter
-            status, data, resp_headers = AgentFactoryRouter().dispatch("GET", path, dict(self.headers), b"", getattr(self, "_auth_context", None))
+            status, data, resp_headers = AgentFactoryRouter().dispatch("GET", path, dict(self.headers), b"", None)
             self._send_json(data, status=status, headers=resp_headers)
             return
 
@@ -1566,6 +1566,15 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         if not self._enforce_tenant_fairness(path, "GET", auth_context=auth_context):
+            return
+
+        if path.startswith("/api/v8/agent-factory/"):
+            from agent_factory.api.routes import AgentFactoryRouter
+            af_headers = dict(self.headers)
+            af_headers["X-From-Http-Server"] = "1"
+            verified_auth = {**(auth_context or {}), "company_id": company_id}
+            status, data, resp_headers = AgentFactoryRouter().dispatch("GET", path, af_headers, b"", verified_auth)
+            self._send_json(data, status=status, headers=resp_headers)
             return
 
         # Company Setup API (tenant-scoped lifecycle, drafts, deletion steps).
@@ -4504,13 +4513,6 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         except Exception:
             req_data = {}
 
-        # ZONATA Agent Factory (Phase 2+)
-        if path.startswith("/api/v8/agent-factory/"):
-            from agent_factory.api.routes import AgentFactoryRouter
-            status, data, resp_headers = AgentFactoryRouter().dispatch("POST", path, dict(self.headers), body, getattr(self, "_auth_context", None))
-            self._send_json(data, status=status, headers=resp_headers)
-            return
-
         # Route v2 Asynchronous Command & Dispatch Endpoints
         if path.startswith("/api/v2/"):
             headers_dict = {k: v for k, v in self.headers.items()}
@@ -5258,6 +5260,15 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         if not self._enforce_tenant_fairness(path, "POST", auth_context=auth_context):
+            return
+
+        if path.startswith("/api/v8/agent-factory/"):
+            from agent_factory.api.routes import AgentFactoryRouter
+            af_headers = dict(self.headers)
+            af_headers["X-From-Http-Server"] = "1"
+            verified_auth = {**(auth_context or {}), "company_id": company_id}
+            status, data, resp_headers = AgentFactoryRouter().dispatch("POST", path, af_headers, body, verified_auth)
+            self._send_json(data, status=status, headers=resp_headers)
             return
 
         # Two-step (TOTP) enrollment and management for the signed-in account.
@@ -11014,6 +11025,15 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             self._send_json({"revoked": True, "credential_id": cred_id})
             return
 
+        if path.startswith("/api/v8/agent-factory/"):
+            from agent_factory.api.routes import AgentFactoryRouter
+            af_headers = dict(self.headers)
+            af_headers["X-From-Http-Server"] = "1"
+            verified_auth = {**(auth_ctx or {}), "company_id": company_id}
+            status, data, resp_headers = AgentFactoryRouter().dispatch("DELETE", path, af_headers, b"", verified_auth)
+            self._send_json(data, status=status, headers=resp_headers)
+            return
+
         if path == "/api/v1/companies" or path.startswith("/api/v1/companies/"):
             from core.company_setup.api import company_setup_api
 
@@ -11119,8 +11139,8 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
 
 def run_server(port=8080):
     ThreadedHTTPServer.allow_reuse_address = True
-    app_env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").lower()
-    is_prod = (app_env == "production") or (os.environ.get("ZONATA_STRICT_AUTH", "0") == "1") or (os.environ.get("ZONATA_PRODUCTION", "0") == "1")
+    app_env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
+    is_prod = (app_env in ("production", "prod")) or (os.environ.get("ZONATA_STRICT_AUTH", "0") == "1") or (os.environ.get("ZONATA_PRODUCTION", "0") == "1")
     if is_prod and os.environ.get("ZONATA_ALLOW_HOST_SHELL", "0") == "1":
         raise RuntimeError("Security Invariant Violation: ZONATA_ALLOW_HOST_SHELL=1 is strictly prohibited in production mode. Refusing server startup.")
 
@@ -11131,12 +11151,16 @@ def run_server(port=8080):
                 "Production Profile Refusal: Running on SQLite in production mode is strictly prohibited. "
                 "PostgreSQL 16 is authoritative. Set ZONATA_ALLOW_DEGRADED=1 to bypass for testing/degraded mode."
             )
-        model_provider = os.environ.get("ZONATA_MODEL_PROVIDER", "embedded_free").lower()
+        model_provider = (os.environ.get("ZONATA_LLM_PROVIDER") or os.environ.get("ZONATA_MODEL_PROVIDER", "NOT_CONFIGURED")).lower()
         if model_provider in ("embedded_free", "mock", "none") and not allow_degraded:
             raise RuntimeError(
                 "Production Profile Refusal: Running with 'embedded_free' model provider in production mode is strictly prohibited. "
                 "Configure a verified model provider or set ZONATA_ALLOW_DEGRADED=1 to bypass for testing/degraded mode."
             )
+
+    if is_prod or app_env == "staging":
+        from agent_factory.api.routes import AgentFactoryRouter, assert_no_fake_agent_factory_ports
+        assert_no_fake_agent_factory_ports(AgentFactoryRouter())
 
     # Enforce database connectivity readiness verification before binding or starting workers
     db.verify_readiness()

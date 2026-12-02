@@ -15,7 +15,9 @@ from typing import Dict, List, Optional, Any, Tuple
 from agent_factory.ports import Principal, Resource, Decision, EvidenceEvent
 from agent_factory.adapters.zonata import (
     ZonataAuthorityAdapter, ZonataEvidenceAdapter,
-    ZonataKillSwitchAdapter, ZonataPolicyAdapter
+    ZonataKillSwitchAdapter, ZonataPolicyAdapter,
+    ZonataApprovalAdapter, ZonataRuntimeAdapter,
+    ZonataWorkforceAdapter, ZonataDlpAdapter,
 )
 from agent_factory.domain.transition import (
     transition, TransitionContext, InvalidTransitionError, TransitionForbiddenError
@@ -34,6 +36,7 @@ from agent_factory.control.quotas import (
 from agent_factory.cert.gates import evaluate
 from agent_factory.cert.bundle import CertificationBundleManager
 from agent_factory.qa.runner import QARunner
+from agent_factory.build.pipeline import SingleAgentPipeline
 from agent_factory.registry.release_manager import (
     ReleaseManager, SelfApprovalBlockedError, AtomicPublishFailedError
 )
@@ -47,22 +50,60 @@ def is_af_enabled() -> bool:
     return os.environ.get("AF_ENABLED", "1") in ("1", "true", "TRUE", "yes")
 
 
+def _is_strict_runtime_env() -> bool:
+    env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
+    return (
+        env in ("staging", "production", "prod")
+        or os.environ.get("ZONATA_STRICT_AUTH") == "1"
+        or os.environ.get("ZONATA_PRODUCTION") == "1"
+    )
+
+
+def assert_no_fake_agent_factory_ports(router: "AgentFactoryRouter") -> None:
+    """Fail closed at startup if any Agent Factory port uses a Fake* adapter in staging/production."""
+    port_names = ("authority", "evidence", "killswitch", "policy", "approval", "runtime", "workforce")
+    fakes_found: List[str] = []
+    for name in port_names:
+        adapter = getattr(router, name, None)
+        if adapter is None or isinstance(adapter, (FakeApprovalPort, FakeRuntimePort, FakeWorkforcePort)) or "Fake" in type(adapter).__name__:
+            fakes_found.append(f"{name}={type(adapter).__name__ if adapter is not None else 'None'}")
+    if fakes_found and _is_strict_runtime_env():
+        raise RuntimeError(
+            "Agent Factory refuses to start with fake adapters in staging/production: "
+            + ", ".join(fakes_found)
+        )
+
+
 class AgentFactoryRouter:
-    def __init__(self, db_conn_factory=None, ledger_file: Optional[str] = None):
+    def __init__(self, db_conn_factory=None, ledger_file: Optional[str] = None, allow_fake_override: bool = False):
         self.db_conn_factory = db_conn_factory
+        self._ensure_schema()
         self.authority = ZonataAuthorityAdapter()
         self.evidence = ZonataEvidenceAdapter(ledger_file=ledger_file)
         self.killswitch = ZonataKillSwitchAdapter()
         self.policy = ZonataPolicyAdapter()
+        self.dlp = ZonataDlpAdapter()
         self.orchestrator = DbQueueOrchestrator(db_conn_factory=db_conn_factory)
         self.template_loader = TemplateLoader()
         self.requirement_analyst = RequirementAnalyst(self.template_loader)
         self.validator = SpecValidator()
         self.qa_runner = QARunner()
         self.cert_manager = CertificationBundleManager(db_conn_factory=self._get_connection, evidence_port=self.evidence)
-        self.approval = FakeApprovalPort()
-        self.runtime = FakeRuntimePort()
-        self.workforce = FakeWorkforcePort()
+        if allow_fake_override and not _is_strict_runtime_env():
+            self.approval = FakeApprovalPort()
+            self.runtime = FakeRuntimePort()
+            self.workforce = FakeWorkforcePort()
+        else:
+            self.approval = ZonataApprovalAdapter()
+            self.runtime = ZonataRuntimeAdapter()
+            self.workforce = ZonataWorkforceAdapter()
+        self.single_pipeline = SingleAgentPipeline(
+            db_conn_factory=self._get_connection,
+            authority_port=self.authority,
+            evidence_port=self.evidence,
+            killswitch_port=self.killswitch,
+            runtime_port=self.runtime,
+        )
         self.release_manager = ReleaseManager(
             db_conn_factory=self._get_connection,
             evidence_port=self.evidence,
@@ -92,6 +133,21 @@ class AgentFactoryRouter:
         from core.db import db
         return db.get_connection()
 
+    def _ensure_schema(self) -> None:
+        """Ensure Agent Factory tables exist when running against the shared control-plane DB."""
+        try:
+            with self._get_connection() as conn:
+                cur = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='af_request'")
+                if cur.fetchone():
+                    return
+                sql_path = os.path.join(os.path.dirname(__file__), "../../migrations/sqlite/0013_agent_factory_core.sql")
+                if os.path.exists(sql_path):
+                    with open(sql_path, "r", encoding="utf-8") as f:
+                        conn.executescript(f.read())
+                    conn.commit()
+        except Exception:
+            pass
+
     def _error(self, code: str, title: str, status: int, detail: str, req_id: str) -> Dict[str, Any]:
         return {
             "type": f"https://zonata.ai/errors/{code.lower()}",
@@ -111,7 +167,8 @@ class AgentFactoryRouter:
         body_bytes: bytes,
         auth_context: Optional[Dict[str, Any]] = None
     ) -> Tuple[int, Dict[str, Any], Dict[str, str]]:
-        req_id = headers.get("X-Request-ID") or f"req_af_{uuid.uuid4().hex[:10]}"
+        norm_headers = {str(k).lower(): v for k, v in (headers or {}).items()}
+        req_id = norm_headers.get("x-request-id") or f"req_af_{uuid.uuid4().hex[:10]}"
         res_headers = {"X-Request-ID": req_id}
 
         # Health & Readiness routes do not require authentication or feature flags
@@ -136,34 +193,189 @@ class AgentFactoryRouter:
         if not is_af_enabled():
             return 503, self._error("AF-DISABLED", "Agent Factory Disabled", 503, "Feature flag AF_ENABLED is false", req_id), res_headers
 
-        # Authentication check
-        auth_context = auth_context or {}
-        tenant_id = auth_context.get("tenant_id") or headers.get("X-Tenant-ID")
-        principal_id = auth_context.get("user_id") or auth_context.get("principal_id") or headers.get("X-User-ID")
-        company_id = headers.get("X-Company-ID") or auth_context.get("company_id")
+        # Authentication & authoritative tenant/company resolution
+        raw_auth = auth_context if isinstance(auth_context, dict) else {}
+        from_http = norm_headers.get("x-from-http-server") == "1"
+        if (from_http or _is_strict_runtime_env()) and not raw_auth:
+            return 401, self._error("AF-UNAUTHORIZED", "Unauthorized", 401, "Verified authentication context is required", req_id), res_headers
+
+        auth_context = raw_auth
+        hdr_tenant = norm_headers.get("x-tenant-id")
+        hdr_user = norm_headers.get("x-user-id")
+        hdr_company = norm_headers.get("x-company-id")
+
+        if auth_context:
+            tenant_id = auth_context.get("tenant_id")
+            principal_id = auth_context.get("user_id") or auth_context.get("principal_id")
+            company_id = auth_context.get("company_id") or hdr_company
+            if hdr_tenant and tenant_id and hdr_tenant != tenant_id:
+                return 403, self._error("AF-FORBIDDEN", "Tenant Header Mismatch", 403, "X-Tenant-ID conflicts with verified token", req_id), res_headers
+            if hdr_company and auth_context.get("company_id") and hdr_company != auth_context.get("company_id"):
+                return 403, self._error("AF-FORBIDDEN", "Company Header Mismatch", 403, "X-Company-ID conflicts with verified company context", req_id), res_headers
+            if hdr_user and principal_id and hdr_user != principal_id:
+                return 403, self._error("AF-FORBIDDEN", "Principal Header Mismatch", 403, "X-User-ID conflicts with verified token", req_id), res_headers
+        else:
+            tenant_id = hdr_tenant
+            principal_id = hdr_user
+            company_id = hdr_company
 
         if not tenant_id or not principal_id:
             return 401, self._error("AF-UNAUTHORIZED", "Unauthorized", 401, "Valid credentials required", req_id), res_headers
 
         if not company_id:
-            return 404, self._error("AF-TENANT-MISMATCH", "Company Not Found", 404, "X-Company-ID header required", req_id), res_headers
+            return 404, self._error("AF-TENANT-MISMATCH", "Company Not Found", 404, "Company context is required", req_id), res_headers
+
+        raw_roles = auth_context.get("roles")
+        if not raw_roles and auth_context.get("role"):
+            raw_roles = [str(auth_context.get("role")).lower()]
+        elif isinstance(raw_roles, list):
+            raw_roles = [str(r).lower() for r in raw_roles]
+        elif auth_context:
+            raw_roles = ["employee"]
+        else:
+            raw_roles = ["owner"] if "owner" in principal_id else ["employee"]
+
+        raw_ptype = str(auth_context.get("principal_type") or "").upper()
+        if raw_ptype in ("AGENT", "AI_EMPLOYEE"):
+            p_kind = "ai_employee"
+        elif raw_ptype == "HUMAN":
+            p_kind = "human_owner"
+        else:
+            p_kind = "ai_employee" if "emp." in principal_id else "human_owner"
 
         principal = Principal(
             principal_id=principal_id,
             tenant_id=tenant_id,
             company_id=company_id,
-            kind="ai_employee" if "emp." in principal_id else "human_owner",
-            roles=["owner"] if "owner" in principal_id else ["employee"]
+            kind=p_kind,
+            roles=raw_roles,
         )
+
+        def _require_human_approver():
+            if auth_context:
+                if principal.kind in ("ai_employee", "agent"):
+                    return 403, self._error("AF-FORBIDDEN", "Human Approver Required", 403, "Non-human principals cannot perform governance approvals or deployments", req_id), res_headers
+                allowed_roles = {"owner", "executive", "global_admin", "admin", "release_approver"}
+                if not any(r in allowed_roles for r in principal.roles):
+                    return 403, self._error("AF-FORBIDDEN", "Insufficient Role", 403, "Requires OWNER, EXECUTIVE, or ADMIN role", req_id), res_headers
+            return None
 
         try:
             body = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
         except Exception:
             return 400, self._error("AF-VALIDATION", "Invalid JSON", 400, "Request body must be valid JSON", req_id), res_headers
 
+        if not isinstance(body, dict):
+            return 400, self._error("AF-VALIDATION", "Invalid JSON Object", 400, "Request body must be a JSON object", req_id), res_headers
+
+        if body.get("tenant_id") and body.get("tenant_id") != tenant_id:
+            return 403, self._error("AF-TENANT-MISMATCH", "Tenant Body Mismatch", 403, "Body tenant_id conflicts with authenticated tenant", req_id), res_headers
+        if body.get("company_id") and body.get("company_id") != company_id:
+            return 403, self._error("AF-TENANT-MISMATCH", "Company Body Mismatch", 403, "Body company_id conflicts with authenticated company", req_id), res_headers
+
+        # ----------------- ROUTE 0: POST /agents/request (End-to-End Orchestrated Flow) -----------------
+        if method == "POST" and path == "/api/v8/agent-factory/agents/request":
+            nl = (body.get("request_text") or body.get("natural_language") or "").strip()
+            if len(nl) < 10 or len(nl) > 20000:
+                return 422, self._error("AF-VALIDATION", "Invalid Specification Length", 422, "request_text must be 10-20000 characters", req_id), res_headers
+            if self.killswitch.is_killed("TENANT", tenant_id, tenant_id):
+                return 423, self._error("AF-KILLED", "Tenant Execution Killed", 423, "KillSwitch is active for this tenant", req_id), res_headers
+
+            requested_creator = body.get("created_by")
+            if requested_creator and requested_creator != principal.principal_id:
+                return 403, self._error("AF-FORBIDDEN", "Creator Identity Spoofing", 403, "created_by must match authenticated caller", req_id), res_headers
+            builder_id = principal.principal_id
+            evaluator_id = body.get("evaluator_id") or "principal.evaluator.qa"
+            if evaluator_id == builder_id:
+                return 403, self._error("AF-INDEPENDENCE", "Independent Evaluator Required", 403, "evaluator_id must differ from builder", req_id), res_headers
+            channel = body.get("channel", "production")
+            template_ref = body.get("template_ref")
+            budget_cap = float(body.get("budget_cap_usd", 10.0))
+            idempotency_key = norm_headers.get("idempotency-key") or f"idem_{uuid.uuid4().hex[:12]}"
+            request_id = f"req_af_{uuid.uuid4().hex[:12]}"
+            now = time.time()
+
+            try:
+                scanned_nl = self.dlp.scan_input(nl, tenant_id=tenant_id)
+            except PermissionError as dlp_err:
+                return 403, self._error("AF-DLP-BLOCKED", "Request Blocked by DLP Firewall", 403, str(dlp_err), req_id), res_headers
+
+            try:
+                with self._get_connection() as conn:
+                    risk_tier = self.policy.evaluate_risk([], [], [])
+                    conn.execute("""
+                        INSERT INTO af_request (
+                            id, tenant_id, company_id, requester_principal_id, requester_kind,
+                            mode, template_ref, natural_language, status, risk_tier, budget_cap_usd,
+                            spent_usd, idempotency_key, correlation_id, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, 'single', ?, ?, 'ANALYSING', ?, ?, 0.0, ?, ?, ?, ?)
+                    """, (
+                        request_id, tenant_id, company_id, builder_id, principal.kind,
+                        template_ref, scanned_nl, risk_tier, budget_cap,
+                        idempotency_key, req_id, now, now
+                    ))
+                    conn.commit()
+
+                build_res = self.single_pipeline.run(
+                    request_id=request_id,
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    principal_id=builder_id,
+                )
+                ver_id = build_res["agent_version_id"]
+                agt_id = build_res["agent_id"]
+
+                with self._get_connection() as conn:
+                    v_row = conn.execute(
+                        "SELECT spec, risk_tier FROM af_agent_version WHERE tenant_id = ? AND id = ?",
+                        (tenant_id, ver_id),
+                    ).fetchone()
+                    raw_spec = json.loads(v_row[0])
+                    v_risk = v_row[1]
+
+                ev_dict = self.qa_runner.run_evaluations(
+                    raw_spec, ver_id, risk_tier=v_risk, evaluator_id=evaluator_id, builder_id=builder_id
+                )
+                gate_res = evaluate(v_risk, ev_dict)
+                if not gate_res["all_mandatory_passed"]:
+                    failed_gates = [g["gate"] for g in gate_res["gates"] if not g["passed"] and g["mandatory"]]
+                    return 422, self._error("AF-GATE-FAILED", "Mandatory Certification Gates Failed", 422, f"Failed gates: {failed_gates}", req_id), res_headers
+
+                cert_res = self.cert_manager.build_and_seal_bundle(
+                    tenant_id=tenant_id,
+                    subject_kind="agent_version",
+                    agent_version_id=ver_id,
+                    batch_id=None,
+                    gate_results=gate_res,
+                    issued_by=evaluator_id,
+                )
+                rel_res = self.release_manager.submit_release(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    subject_kind="agent_version",
+                    subject_id=ver_id,
+                    certification_id=cert_res["certification_id"],
+                    submitted_by=builder_id,
+                    channel=channel,
+                )
+                res_headers["X-Evidence-Id"] = rel_res["evidence_id"]
+                return 201, {
+                    "request_id": request_id,
+                    "build_id": build_res["build_id"],
+                    "agent_id": agt_id,
+                    "agent_version_id": ver_id,
+                    "certification_id": cert_res["certification_id"],
+                    "release_id": rel_res["release_id"],
+                    "approval_id": rel_res["approval_id"],
+                    "status": "PENDING_APPROVAL",
+                    "evidence_id": rel_res["evidence_id"],
+                }, res_headers
+            except Exception as e:
+                return 422, self._error("AF-PIPELINE-ERROR", "Agent Request Pipeline Failed", 422, str(e), req_id), res_headers
+
         # ----------------- ROUTE 1: POST /requests -----------------
         if method == "POST" and path == "/api/v8/agent-factory/requests":
-            idempotency_key = headers.get("Idempotency-Key")
+            idempotency_key = norm_headers.get("idempotency-key")
             if not idempotency_key:
                 return 400, self._error("AF-VALIDATION", "Missing Idempotency-Key", 400, "Idempotency-Key header is required", req_id), res_headers
 
@@ -171,6 +383,10 @@ class AgentFactoryRouter:
             nl = body.get("natural_language", "")
             if len(nl) < 10 or len(nl) > 20000:
                 return 422, self._error("AF-VALIDATION", "Invalid Specification Length", 422, "natural_language must be 10-20000 characters", req_id), res_headers
+            try:
+                nl = self.dlp.scan_input(nl, tenant_id=tenant_id)
+            except PermissionError as dlp_err:
+                return 403, self._error("AF-DLP-BLOCKED", "Request Blocked by DLP Firewall", 403, str(dlp_err), req_id), res_headers
 
             budget_cap = body.get("budget_cap_usd", 10.0)
             now = time.time()
@@ -836,10 +1052,19 @@ class AgentFactoryRouter:
             except Exception as e:
                 return 422, self._error("AF-RELEASE-ERROR", "Release Submission Failed", 422, str(e), req_id), res_headers
 
-        # ----------------- ROUTE 24: POST /releases/{id}/decision -----------------
-        if method == "POST" and path.startswith("/api/v8/agent-factory/releases/") and path.endswith("/decision"):
-            rel_id = path.replace("/api/v8/agent-factory/releases/", "").replace("/decision", "")
-            decision = body.get("decision", "APPROVED")
+        # ----------------- ROUTE 24: POST /releases/{id}/decision (and /decide) -----------------
+        if method == "POST" and path.startswith("/api/v8/agent-factory/releases/") and (path.endswith("/decision") or path.endswith("/decide")):
+            denied = _require_human_approver()
+            if denied:
+                return denied
+            rel_id = path.replace("/api/v8/agent-factory/releases/", "")
+            rel_id = rel_id[:-len("/decision")] if rel_id.endswith("/decision") else rel_id[:-len("/decide")]
+            decision = str(body.get("decision", "APPROVED")).upper()
+            if decision not in ("APPROVED", "REJECTED"):
+                return 400, self._error("AF-VALIDATION", "Invalid Decision", 400, "decision must be APPROVED or REJECTED", req_id), res_headers
+            decider_override = body.get("decider_id")
+            if decider_override and decider_override != principal.principal_id:
+                return 403, self._error("AF-FORBIDDEN", "Decider Identity Mismatch", 403, "Authenticated caller must match decider_id", req_id), res_headers
             try:
                 dec_res = self.release_manager.decide_release(
                     tenant_id=tenant_id,
@@ -847,12 +1072,177 @@ class AgentFactoryRouter:
                     decision=decision,
                     decided_by=principal.principal_id
                 )
+                if decision == "APPROVED" and body.get("auto_deploy"):
+                    with self._get_connection() as conn:
+                        r_row = conn.execute(
+                            "SELECT subject_kind, agent_version_id, batch_id, channel FROM af_release WHERE tenant_id = ? AND id = ?",
+                            (tenant_id, rel_id),
+                        ).fetchone()
+                        if r_row and r_row[0] == "agent_version" and r_row[1]:
+                            ver_id = r_row[1]
+                            now = time.time()
+                            cur_v = conn.execute("SELECT agent_id FROM af_agent_version WHERE tenant_id = ? AND id = ?", (tenant_id, ver_id))
+                            v_res = cur_v.fetchone()
+                            if v_res:
+                                agt_id = v_res[0]
+                                conn.execute("UPDATE af_agent_version SET status = 'PUBLISHED' WHERE tenant_id = ? AND id = ?", (tenant_id, ver_id))
+                                conn.execute("UPDATE af_agent SET active_version_id = ?, lifecycle = 'ACTIVE', updated_at = ? WHERE tenant_id = ? AND id = ?", (ver_id, now, tenant_id, agt_id))
+                                conn.commit()
+                                inst_id = self.runtime.deploy_agent(
+                                    tenant_id=tenant_id,
+                                    agent_id=agt_id,
+                                    agent_version_id=ver_id,
+                                    channel=r_row[3] or "production",
+                                    traffic_percent=100,
+                                )
+                                dec_res["deployed"] = True
+                                dec_res["instance_id"] = inst_id
+                                dec_res["agent_id"] = agt_id
+                                dec_res["agent_version_id"] = ver_id
                 res_headers["X-Evidence-Id"] = dec_res["evidence_id"]
                 return 200, dec_res, res_headers
             except SelfApprovalBlockedError as e:
                 return 403, self._error("AF-SELF-APPROVAL", "Self-Approval Forbidden", 403, str(e), req_id), res_headers
             except Exception as e:
                 return 400, self._error("AF-RELEASE-ERROR", "Decision Error", 400, str(e), req_id), res_headers
+
+        # ----------------- ROUTE 25B: POST /deployments (Certified + Approved Gate) -----------------
+        if method == "POST" and path == "/api/v8/agent-factory/deployments":
+            denied = _require_human_approver()
+            if denied:
+                return denied
+            agt_id = body.get("agent_id")
+            ver_id = body.get("agent_version_id")
+            channel = body.get("channel", "production")
+            traffic_percent = int(body.get("traffic_percent", 100))
+            if not agt_id or not ver_id:
+                return 400, self._error("AF-VALIDATION", "Missing Parameters", 400, "agent_id and agent_version_id are required", req_id), res_headers
+            if self.killswitch.is_killed("TENANT", tenant_id, tenant_id) or self.killswitch.is_killed("AGENT", agt_id, tenant_id):
+                return 423, self._error("AF-KILLED", "Deployment Halted", 423, "KillSwitch active", req_id), res_headers
+            with self._get_connection() as conn:
+                agt_row = conn.execute(
+                    "SELECT lifecycle FROM af_agent WHERE tenant_id = ? AND id = ?",
+                    (tenant_id, agt_id),
+                ).fetchone()
+                if not agt_row:
+                    return 404, self._error("AF-NOT-FOUND", "Agent Not Found", 404, f"Agent {agt_id} not found", req_id), res_headers
+                if agt_row[0] in ("RETIRED", "SUSPENDED"):
+                    return 403, self._error("AF-INACTIVE", "Agent Not Deployable", 403, f"Agent lifecycle is {agt_row[0]}", req_id), res_headers
+                v_row = conn.execute(
+                    "SELECT id, status FROM af_agent_version WHERE tenant_id = ? AND agent_id = ? AND id = ?",
+                    (tenant_id, agt_id, ver_id),
+                ).fetchone()
+                if not v_row:
+                    return 404, self._error("AF-NOT-FOUND", "Agent Version Not Found", 404, f"Version {ver_id} not found for agent {agt_id}", req_id), res_headers
+                cert_row = conn.execute(
+                    "SELECT id, all_mandatory_passed FROM af_certification WHERE tenant_id = ? AND agent_version_id = ? AND all_mandatory_passed = 1",
+                    (tenant_id, ver_id),
+                ).fetchone()
+                if not cert_row:
+                    return 403, self._error("AF-UNCERTIFIED", "Uncertified Deployment Refused", 403, f"Agent version {ver_id} has not passed mandatory certification", req_id), res_headers
+                rel_row = conn.execute(
+                    "SELECT id FROM af_release WHERE tenant_id = ? AND agent_version_id = ? AND decision = 'APPROVED'",
+                    (tenant_id, ver_id),
+                ).fetchone()
+                if not rel_row:
+                    return 403, self._error("AF-UNAPPROVED", "Unapproved Deployment Refused", 403, f"Agent version {ver_id} does not have an APPROVED release", req_id), res_headers
+                conn.execute("UPDATE af_agent_version SET status = 'PUBLISHED' WHERE tenant_id = ? AND id = ?", (tenant_id, ver_id))
+                conn.execute("UPDATE af_agent SET active_version_id = ?, lifecycle = 'ACTIVE', updated_at = ? WHERE tenant_id = ? AND id = ?", (ver_id, time.time(), tenant_id, agt_id))
+                conn.commit()
+            instance_id = self.runtime.deploy_agent(
+                tenant_id=tenant_id,
+                agent_id=agt_id,
+                agent_version_id=ver_id,
+                channel=channel,
+                traffic_percent=traffic_percent,
+            )
+            ev_id = self.evidence.append_event(EvidenceEvent(
+                subject_kind="deployment",
+                subject_id=instance_id,
+                event_type="agent.deployed",
+                actor=principal.principal_id,
+                payload_hashes={"agent_id": agt_id, "version_id": ver_id, "channel": channel},
+                timestamp=time.time(),
+                tenant_id=tenant_id,
+            ))
+            res_headers["X-Evidence-Id"] = ev_id
+            return 201, {
+                "instance_id": instance_id,
+                "agent_id": agt_id,
+                "agent_version_id": ver_id,
+                "status": "RUNNING",
+                "evidence_id": ev_id,
+            }, res_headers
+
+        # ----------------- ROUTE 25C: POST /agents/{id}/execute -----------------
+        if method == "POST" and path.startswith("/api/v8/agent-factory/agents/") and path.endswith("/execute"):
+            agt_id = path.replace("/api/v8/agent-factory/agents/", "").replace("/execute", "")
+            task = (body.get("task") or body.get("prompt") or "").strip()
+            if not task:
+                return 400, self._error("AF-VALIDATION", "Missing Task", 400, "task or prompt is required", req_id), res_headers
+            if self.killswitch.is_killed("TENANT", tenant_id, tenant_id) or self.killswitch.is_killed("AGENT", agt_id, tenant_id):
+                return 423, self._error("AF-KILLED", "Execution Halted", 423, "KillSwitch active", req_id), res_headers
+            with self._get_connection() as conn:
+                a_row = conn.execute(
+                    "SELECT id, lifecycle, active_version_id FROM af_agent WHERE tenant_id = ? AND id = ?",
+                    (tenant_id, agt_id),
+                ).fetchone()
+                if not a_row:
+                    return 404, self._error("AF-NOT-FOUND", "Agent Not Found", 404, f"Agent {agt_id} not found", req_id), res_headers
+                if a_row[1] in ("SUSPENDED", "RETIRED"):
+                    return 403, self._error("AF-INACTIVE", "Agent Not Active", 403, f"Agent lifecycle is {a_row[1]}", req_id), res_headers
+                ver_id = body.get("agent_version_id") or a_row[2]
+                if not ver_id:
+                    return 403, self._error("AF-UNPUBLISHED", "No Active Version", 403, "Agent has no published active version", req_id), res_headers
+                inst_row = conn.execute(
+                    "SELECT id FROM af_runtime_instance WHERE tenant_id = ? AND agent_id = ? AND agent_version_id = ? AND status = 'RUNNING'",
+                    (tenant_id, agt_id, ver_id),
+                ).fetchone()
+                if not inst_row:
+                    return 403, self._error("AF-NOT-DEPLOYED", "Agent Version Not Running", 403, f"Version {ver_id} has no RUNNING deployment", req_id), res_headers
+                cert_row = conn.execute(
+                    "SELECT id FROM af_certification WHERE tenant_id = ? AND agent_version_id = ? AND all_mandatory_passed = 1",
+                    (tenant_id, ver_id),
+                ).fetchone()
+                if not cert_row:
+                    return 403, self._error("AF-UNCERTIFIED", "Agent Version Not Certified", 403, f"Version {ver_id} is not certified", req_id), res_headers
+                spec_row = conn.execute("SELECT spec FROM af_agent_version WHERE tenant_id = ? AND id = ?", (tenant_id, ver_id)).fetchone()
+                raw_spec = json.loads(spec_row[0]) if spec_row and spec_row[0] else {}
+
+            try:
+                safe_task = self.dlp.scan_input(task, tenant_id=tenant_id)
+            except PermissionError as dlp_err:
+                return 403, self._error("AF-DLP-BLOCKED", "Execution Blocked by DLP Firewall", 403, str(dlp_err), req_id), res_headers
+            if hasattr(self.runtime, "execute_task"):
+                exec_res = self.runtime.execute_task(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    agent_id=agt_id,
+                    agent_version_id=ver_id,
+                    task=safe_task,
+                    principal_id=principal.principal_id,
+                    spec=raw_spec,
+                    correlation_id=req_id,
+                )
+            else:
+                exec_res = {"agent_id": agt_id, "agent_version_id": ver_id, "state": "COMPLETED", "output": {"task": safe_task}}
+            try:
+                if "output" in exec_res:
+                    exec_res["output"] = self.dlp.scan_output(exec_res["output"], tenant_id=tenant_id)
+            except PermissionError as dlp_err:
+                return 403, self._error("AF-DLP-BLOCKED", "Output Blocked by DLP Firewall", 403, str(dlp_err), req_id), res_headers
+            ev_id = self.evidence.append_event(EvidenceEvent(
+                subject_kind="agent_execution",
+                subject_id=exec_res.get("run_id") or agt_id,
+                event_type="agent.task.executed",
+                actor=principal.principal_id,
+                payload_hashes={"task_sha256": hashlib.sha256(str(safe_task).encode()).hexdigest()},
+                timestamp=time.time(),
+                tenant_id=tenant_id,
+            ))
+            exec_res["evidence_id"] = ev_id
+            res_headers["X-Evidence-Id"] = ev_id
+            return 200, exec_res, res_headers
 
         # ----------------- ROUTE 25: POST /releases/{id}/publish -----------------
         if method == "POST" and path.startswith("/api/v8/agent-factory/releases/") and path.endswith("/publish"):
@@ -878,12 +1268,12 @@ class AgentFactoryRouter:
                     ver_id = r_row[2]
                     now = time.time()
                     with self._get_connection() as conn:
-                        conn.execute("UPDATE af_agent_version SET status = 'PUBLISHED' WHERE id = ?", (ver_id,))
-                        conn.execute("UPDATE af_release SET decision = 'APPROVED' WHERE id = ?", (rel_id,))
+                        conn.execute("UPDATE af_agent_version SET status = 'PUBLISHED' WHERE tenant_id = ? AND id = ?", (tenant_id, ver_id))
+                        conn.execute("UPDATE af_release SET decision = 'APPROVED' WHERE tenant_id = ? AND id = ?", (tenant_id, rel_id))
                         # Update agent lifecycle to ACTIVE and active_version_id
-                        cur_v = conn.execute("SELECT agent_id FROM af_agent_version WHERE id = ?", (ver_id,))
+                        cur_v = conn.execute("SELECT agent_id FROM af_agent_version WHERE tenant_id = ? AND id = ?", (tenant_id, ver_id))
                         agt_id = cur_v.fetchone()[0]
-                        conn.execute("UPDATE af_agent SET active_version_id = ?, lifecycle = 'ACTIVE', updated_at = ? WHERE id = ?", (ver_id, now, agt_id))
+                        conn.execute("UPDATE af_agent SET active_version_id = ?, lifecycle = 'ACTIVE', updated_at = ? WHERE tenant_id = ? AND id = ?", (ver_id, now, tenant_id, agt_id))
                         conn.commit()
 
                     ev_id = self.evidence.append_event(EvidenceEvent(
@@ -917,7 +1307,7 @@ class AgentFactoryRouter:
                 ]
             return 200, {"items": agents}, res_headers
 
-        if method == "GET" and path.startswith("/api/v8/agent-factory/agents/") and not path.endswith("/assignments") and not path.endswith("/rollback"):
+        if method == "GET" and path.startswith("/api/v8/agent-factory/agents/") and not path.endswith("/assignments") and not path.endswith("/rollback") and not path.endswith("/monitoring"):
             parts = path.replace("/api/v8/agent-factory/agents/", "").split("/")
             agt_id = parts[0]
             with self._get_connection() as conn:
@@ -1101,6 +1491,9 @@ class AgentFactoryRouter:
 
         # ----------------- ROUTE 36: POST /kill -----------------
         if method == "POST" and path == "/api/v8/agent-factory/kill":
+            denied = _require_human_approver()
+            if denied:
+                return denied
             scope = body.get("scope", "AGENT").upper()
             target_id = body.get("target_id")
             reason = body.get("reason", "Administrative emergency halt")
@@ -1156,10 +1549,10 @@ class AgentFactoryRouter:
         if method == "GET" and path.startswith("/api/v8/agent-factory/evidence/"):
             ev_query_id = path.split("/")[-1]
             try:
-                from core.evidence_ledger import EvidenceLedger
-                ledger = EvidenceLedger()
+                ledger = self.evidence._get_ledger()
                 record = ledger.get_evidence(ev_query_id)
-                if not record:
+                rec_tenant = (record.get("metadata") or {}).get("tenant_id") if isinstance(record, dict) else None
+                if not record or rec_tenant != tenant_id:
                     return 404, self._error("AF-NOT-FOUND", "Evidence Not Found", 404, f"Evidence {ev_query_id} not found", req_id), res_headers
                 return 200, record, res_headers
             except Exception as e:

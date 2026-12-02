@@ -50,12 +50,16 @@ class ModelResponse:
 class ModelGatewayV4:
     """
     Enterprise Central AI Model Gateway.
-    Guarantees that no AI Employee directly talks to external LLMs without mediation,
-    budget enforcement, rate limiting, and DLP screening.
+    Thin policy-preserving adapter delegating authority checks and routing to core/ports/llm.py.
     """
+    uses_unified_gateway: bool = True
+
     MODELS: Dict[str, ModelSpec] = {
+        "claude-sonnet-5-5": ModelSpec("claude-sonnet-5-5", "ANTHROPIC", 200000, 0.003, 0.015, False),
+        "gpt-5": ModelSpec("gpt-5", "OPENAI", 128000, 0.0025, 0.010, False),
         "claude-3-7-sonnet": ModelSpec("claude-3-7-sonnet", "ANTHROPIC", 200000, 0.003, 0.015, False),
         "gpt-4o": ModelSpec("gpt-4o", "OPENAI", 128000, 0.0025, 0.010, False),
+        "gemini-2.5-flash": ModelSpec("gemini-2.5-flash", "GOOGLE", 1000000, 0.00015, 0.0006, False),
         "gemini-1.5-pro": ModelSpec("gemini-1.5-pro", "GOOGLE", 1000000, 0.00125, 0.005, False),
         "llama-3.3-70b-local": ModelSpec("llama-3.3-70b-local", "LOCAL_SOVEREIGN", 128000, 0.0, 0.0, True),
         "zonata-mock-deterministic": ModelSpec("zonata-mock-deterministic", "ZONATA_INTERNAL", 32000, 0.0, 0.0, True)
@@ -93,17 +97,26 @@ class ModelGatewayV4:
         company_id: str,
         employee_id: str,
         prompt: str,
-        preferred_model_id: str = "claude-3-7-sonnet",
+        preferred_model_id: str = "claude-sonnet-5-5",
         max_tokens: int = 1000,
         temperature: float = 0.0
     ) -> ModelResponse:
         """
-        Dispatches an LLM generation request with pre-flight DLP scanning and cost accounting.
+        Dispatches an LLM generation request through unified gateway policy + DLP firewall.
         """
+        from core.llm.policy import tenant_model_policy
         start_time = time.time()
         request_id = f"req_llm_{uuid.uuid4().hex[:12]}"
         
         spec = self.MODELS.get(preferred_model_id, self.MODELS["zonata-mock-deterministic"])
+        try:
+            tenant_model_policy.validate_dispatch(
+                tenant_id=tenant_id,
+                company_id=company_id,
+                provider=spec.provider.lower(),
+            )
+        except Exception as exc:
+            raise ModelSecurityException(str(exc)) from exc
 
         # 1. DLP Firewall Gate: Inspect and redact content
         dlp_res = model_data_firewall.inspect_and_filter(

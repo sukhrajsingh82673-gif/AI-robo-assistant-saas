@@ -170,18 +170,18 @@ class MigrationManager:
             os.path.join(MIGRATIONS_DIR, "common"),
             os.path.join(MIGRATIONS_DIR, "pg" if dialect == "postgresql" else "sqlite")
         ]
-        available = []
+        by_version: Dict[str, Tuple[str, str, str]] = {}
         for d in dirs_to_scan:
             if not os.path.exists(d):
                 continue
             for fname in sorted(os.listdir(d)):
-                if fname.endswith(".sql"):
+                if fname.endswith(".sql") and not fname.endswith(".down.sql"):
                     parts = fname.split("_", 1)
                     if len(parts) == 2:
                         version = parts[0]
                         name = parts[1][:-4]
-                        available.append((version, name, os.path.join(d, fname)))
-        return sorted(available, key=lambda x: x[0])
+                        by_version[version] = (version, name, os.path.join(d, fname))
+        return sorted(by_version.values(), key=lambda x: x[0])
 
     def calculate_checksum(self, filepath: str) -> str:
         sha = hashlib.sha256()

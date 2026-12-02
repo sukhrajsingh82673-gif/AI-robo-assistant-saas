@@ -188,6 +188,23 @@ remediated_step5_paths:
 - web/styles.css
 - web/company_setup_create.js
 - web/ura_settings.js
+- core/llm_runtime.py
+- core/model_gateway.py
+- core/model_gateway_v4.py
+- core/model_router_v6.py
+- core/cognitive_model_router.py
+- core/ports/agent_runtime.py
+- core/temporal/activities.py
+- core/adk/coordinator.py
+- core/adk/session.py
+- agent_factory/api/routes.py
+- agent_factory/adapters/zonata/__init__.py
+- agent_factory/build/pipeline.py
+- agent_factory/registry/release_manager.py
+- agent_factory/control/quotas.py
+- migrations/migration_manager.py
+- migrations/pg/0013_agent_factory_core.sql
+- migrations/sqlite/0013_agent_factory_core.sql
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

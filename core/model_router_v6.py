@@ -38,10 +38,13 @@ class ModelRouteDecision:
 class MultiModelRouterV6:
     """
     Policy-driven routing gate connecting AI Employees to optimal model backends.
+    Delegates authority and tier resolution through core/ports/llm.py (llm_gateway).
     """
+    uses_unified_gateway: bool = True
+
     PROVIDER_CATALOG = {
         "ANTHROPIC": {
-            "model": "claude-3-7-sonnet",
+            "model": "claude-sonnet-5-5",
             "allowed_classifications": {"PUBLIC", "INTERNAL"},
             "cost_per_1k_input": 0.003,
             "cost_per_1k_output": 0.015,
@@ -49,7 +52,7 @@ class MultiModelRouterV6:
             "latency_tier": "FAST"
         },
         "OPENAI": {
-            "model": "gpt-4o",
+            "model": "gpt-5",
             "allowed_classifications": {"PUBLIC", "INTERNAL"},
             "cost_per_1k_input": 0.0025,
             "cost_per_1k_output": 0.010,

@@ -70,6 +70,10 @@ class LLMResult:
     finish_reason: Optional[str] = None
     attempts: List[Dict[str, Any]] = field(default_factory=list)
 
+    @property
+    def ok(self) -> bool:
+        return (not self.degraded) and (not self.error) and bool(self.content)
+
     def as_dict(self) -> Dict[str, Any]:
         return {
             "content": self.content,
@@ -196,10 +200,23 @@ class LLMRuntime:
             self._response_cache.clear()
         self._response_cache[key] = (time.time(), res)
 
+    @staticmethod
+    def _is_staging_or_prod() -> bool:
+        env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
+        return (
+            env in ("staging", "production", "prod")
+            or os.environ.get("ZONATA_STRICT_AUTH") == "1"
+            or os.environ.get("ZONATA_PRODUCTION") == "1"
+        )
+
+    uses_unified_gateway: bool = True
+
     # ------------------------------------------------------------------ config
-    def resolve_config(self, tenant_id: str, company_id: str) -> Dict[str, Any]:
+    def resolve_config(self, tenant_id: str = "tnt_primary", company_id: str = "comp_primary") -> Dict[str, Any]:
+        default_provider = "NOT_CONFIGURED" if self._is_staging_or_prod() else "embedded_free"
+        env_prov = os.environ.get("ZONATA_LLM_PROVIDER") or os.environ.get("ZONATA_MODEL_PROVIDER") or default_provider
         cfg: Dict[str, Any] = {
-            "provider": os.environ.get("ZONATA_LLM_PROVIDER", "embedded_free"),
+            "provider": env_prov,
             "model": os.environ.get("ZONATA_LLM_MODEL", ""),
             "base_url": os.environ.get("ZONATA_LLM_BASE_URL", ""),
             "api_key": os.environ.get("ZONATA_LLM_API_KEY", ""),
@@ -241,9 +258,17 @@ class LLMRuntime:
             elif provider.startswith("openai"):
                 cfg["api_key"] = os.environ.get("OPENAI_API_KEY", "")
 
-        cfg["provider"] = (cfg["provider"] or "embedded_free").lower()
+        cfg["provider"] = (cfg["provider"] or default_provider).strip()
+        if cfg["provider"].upper() == "NOT_CONFIGURED" or (
+            self._is_staging_or_prod()
+            and cfg["provider"].lower() in ("embedded_free", "embedded", "auto", "default")
+            and os.environ.get("ZONATA_ALLOW_PUBLIC_FREE") != "1"
+        ):
+            cfg["provider"] = "NOT_CONFIGURED"
+        else:
+            cfg["provider"] = cfg["provider"].lower()
         if not cfg["model"]:
-            cfg["model"] = self._default_model(cfg["provider"])
+            cfg["model"] = "none" if cfg["provider"] == "NOT_CONFIGURED" else self._default_model(cfg["provider"])
         return cfg
 
     @staticmethod
@@ -279,40 +304,71 @@ class LLMRuntime:
         self._health_cache[key] = (now, ok, detail)
         return ok, detail
 
-    def status(self, tenant_id: str, company_id: str) -> Dict[str, Any]:
+    def status(self, tenant_id: str = "tnt_primary", company_id: str = "comp_primary") -> Dict[str, Any]:
         cfg = self.resolve_config(tenant_id, company_id)
+        is_strict_env = self._is_staging_or_prod()
         ollama_ok, ollama_detail = self._ollama_healthy(
             cfg["base_url"] if cfg["provider"].startswith("ollama") else DEFAULT_OLLAMA_BASE
         )
-        free_ok = True  # keyless endpoint; verified on first call
+        free_ok = not is_strict_env  # keyless public endpoint disallowed in staging/production
+        gemini_ok = _is_real_secret(os.environ.get("GEMINI_API_KEY", "") or os.environ.get("GOOGLE_API_KEY", "")) or (
+            cfg["provider"].startswith("gemini") and _is_real_secret(cfg["api_key"])
+        )
+        groq_ok = _is_real_secret(os.environ.get("GROQ_API_KEY", "")) or (
+            cfg["provider"].startswith("groq") and _is_real_secret(cfg["api_key"])
+        )
+        openrouter_ok = _is_real_secret(os.environ.get("OPENROUTER_API_KEY", "")) or (
+            cfg["provider"].startswith("openrouter") and _is_real_secret(cfg["api_key"])
+        )
+        anthropic_ok = _is_real_secret(os.environ.get("ANTHROPIC_API_KEY", "")) or (
+            cfg["provider"].startswith("anthropic") and _is_real_secret(cfg["api_key"])
+        )
+        openai_ok = _is_real_secret(os.environ.get("OPENAI_API_KEY", "")) or (
+            cfg["provider"].startswith("openai") and _is_real_secret(cfg["api_key"])
+        )
+        xai_ok = _is_real_secret(os.environ.get("XAI_API_KEY", "")) or (
+            cfg["provider"].startswith("xai") and _is_real_secret(cfg["api_key"])
+        )
+        custom_ok = bool(cfg["base_url"]) and not cfg["provider"].startswith(("gemini", "groq", "openrouter", "ollama", "embedded", "NOT_CONFIGURED"))
+        any_real_provider = any([ollama_ok, gemini_ok, groq_ok, openrouter_ok, anthropic_ok, openai_ok, xai_ok, custom_ok])
+
         providers = [
             {"id": "embedded_free", "label": "Embedded Free (zero-config)", "requires_key": False,
-             "available": free_ok, "detail": "Pollinations gpt-oss-20b", "default": True},
+             "available": free_ok,
+             "detail": "disabled in staging/production (external egress blocked)" if is_strict_env else "Pollinations gpt-oss-20b",
+             "default": not is_strict_env},
             {"id": "ollama", "label": "Local Ollama (fully embedded)", "requires_key": False,
              "available": ollama_ok, "detail": ollama_detail},
             {"id": "gemini_free", "label": "Google AI Studio (free tier)", "requires_key": True,
-             "available": _is_real_secret(os.environ.get("GEMINI_API_KEY", "")) or cfg["provider"].startswith("gemini") and _is_real_secret(cfg["api_key"]),
+             "available": gemini_ok,
              "detail": DEFAULT_GEMINI_MODEL},
             {"id": "groq_free", "label": "Groq (free tier)", "requires_key": True,
-             "available": _is_real_secret(os.environ.get("GROQ_API_KEY", "")) or cfg["provider"].startswith("groq") and _is_real_secret(cfg["api_key"]),
+             "available": groq_ok,
              "detail": DEFAULT_GROQ_MODEL},
             {"id": "openrouter_free", "label": "OpenRouter (free models)", "requires_key": True,
-             "available": _is_real_secret(os.environ.get("OPENROUTER_API_KEY", "")) or cfg["provider"].startswith("openrouter") and _is_real_secret(cfg["api_key"]),
+             "available": openrouter_ok,
              "detail": DEFAULT_OPENROUTER_MODEL},
             {"id": "openai_compatible", "label": "Custom OpenAI-compatible endpoint", "requires_key": False,
-             "available": bool(cfg["base_url"]) and not cfg["provider"].startswith(("gemini", "groq", "openrouter", "ollama", "embedded")),
+             "available": custom_ok,
              "detail": cfg["base_url"] or "not configured"},
             {"id": "deterministic", "label": "Deterministic fallback (no model)", "requires_key": False,
              "available": True, "detail": "rule engine — always labelled degraded"},
         ]
+        overall_status = "NOT_CONFIGURED" if cfg["provider"] == "NOT_CONFIGURED" else (
+            "OK" if any_real_provider else "DEGRADED"
+        )
         return {
+            "status": overall_status,
             "configured_provider": cfg["provider"],
             "configured_model": cfg["model"],
             "enabled": cfg["enabled"],
+            "public_free_egress_blocked": is_strict_env,
+            "uses_unified_gateway": True,
             "providers": providers,
             "privacy_note": (
-                "embedded_free sends prompts to a free third-party inference service. "
-                "Choose ollama for fully local inference, or a keyed provider for contractual privacy."
+                "External public free egress is disabled in staging/production. Configure local Ollama or an approved API key."
+                if is_strict_env
+                else "embedded_free sends prompts to a free third-party inference service. Choose ollama for fully local inference, or a keyed provider for contractual privacy."
             ),
         }
 
@@ -402,6 +458,9 @@ class LLMRuntime:
     def _ordered_attempts(self, cfg: Dict[str, Any]) -> List[Tuple[str, str]]:
         """Return [(provider, model)] in the order we should try them."""
         p = cfg["provider"]
+        is_strict_env = self._is_staging_or_prod()
+        if p == "NOT_CONFIGURED":
+            return []
         attempts: List[Tuple[str, str]] = []
         if p in ("ollama", "local", "embedded"):
             attempts.append(("ollama", cfg["model"] or DEFAULT_OLLAMA_MODEL))
@@ -416,14 +475,14 @@ class LLMRuntime:
         elif p == "deterministic":
             return []
 
-        # Embedded free provider = local first, then keyless cloud.
-        if p in ("embedded_free", "auto", "default", "embedded"):
+        # Embedded free provider = local first, then keyless cloud (dev/local only, NEVER staging/prod).
+        if p in ("embedded_free", "auto", "default", "embedded") and not is_strict_env:
             if self._ollama_healthy(DEFAULT_OLLAMA_BASE)[0]:
                 attempts.append(("ollama", cfg["model"] if cfg["provider"] == "ollama" else DEFAULT_OLLAMA_MODEL))
             attempts.append(("embedded_free", DEFAULT_FREE_MODEL))
 
-        # Universal graceful fallbacks (never leave the user without an answer).
-        if p != "deterministic":
+        # Universal graceful fallbacks in dev only (never send tenant text to Pollinations in staging/prod).
+        if p != "deterministic" and not is_strict_env:
             attempts.append(("embedded_free", DEFAULT_FREE_MODEL))
         # De-duplicate while preserving order.
         seen = set()
@@ -453,6 +512,39 @@ class LLMRuntime:
         temperature = float(cfg["temperature"] if temperature is None else temperature)
         attempts_meta: List[Dict[str, Any]] = []
 
+        if not cfg["enabled"]:
+            return LLMResult(
+                content="AI execution is disabled by the AI Master Enablement setting.",
+                provider="deterministic", model="none", degraded=True,
+                error="AI_DISABLED", latency_ms=(time.perf_counter() - started) * 1000,
+            )
+
+        if cfg["provider"] == "NOT_CONFIGURED" or (self._is_staging_or_prod() and not self._ordered_attempts(cfg)):
+            return LLMResult(
+                content="",
+                provider="NOT_CONFIGURED",
+                model="none",
+                degraded=True,
+                error="NOT_CONFIGURED: No model provider configured for staging/production",
+                latency_ms=(time.perf_counter() - started) * 1000,
+                attempts=attempts_meta,
+            )
+
+        if cfg.get("api_key"):
+            try:
+                from core.ports.llm import llm_gateway
+                llm_gateway.validate_credential_material(cfg["provider"], cfg["api_key"])
+            except Exception as exc:
+                return LLMResult(
+                    content="",
+                    provider=cfg["provider"],
+                    model=cfg["model"],
+                    degraded=True,
+                    error=f"CREDENTIAL_POLICY_VIOLATION: {exc}",
+                    latency_ms=(time.perf_counter() - started) * 1000,
+                    attempts=attempts_meta,
+                )
+
         cache_key = self._cache_key(cfg["provider"], cfg["model"], msgs, system)
         cached = self._cache_get(cache_key)
         if cached is not None:
@@ -461,12 +553,20 @@ class LLMRuntime:
                                 "latency_ms": round((time.perf_counter() - started) * 1000, 1)}]
             return cached
 
-        if not cfg["enabled"]:
-            return LLMResult(
-                content="AI execution is disabled by the AI Master Enablement setting.",
-                provider="deterministic", model="none", degraded=True,
-                error="AI_DISABLED", latency_ms=(time.perf_counter() - started) * 1000,
-            )
+        if cfg.get("base_url"):
+            try:
+                from core.ports.llm import llm_gateway
+                llm_gateway.validate_endpoint_policy(cfg["base_url"])
+            except Exception as exc:
+                return LLMResult(
+                    content="",
+                    provider=cfg["provider"],
+                    model=cfg["model"],
+                    degraded=True,
+                    error=f"POLICY_VIOLATION: {exc}",
+                    latency_ms=(time.perf_counter() - started) * 1000,
+                    attempts=attempts_meta,
+                )
 
         for provider, model in self._ordered_attempts(cfg):
             t0 = time.perf_counter()

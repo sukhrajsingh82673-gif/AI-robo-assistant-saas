@@ -127,8 +127,9 @@ class ReleaseManager:
     ) -> Dict[str, Any]:
         """Approve or reject a release submission."""
         now = time.time()
+        approval_id = None
         with self._get_connection() as conn:
-            cur = conn.execute("SELECT id, submitted_by, decision FROM af_release WHERE tenant_id = ? AND id = ?", (tenant_id, release_id))
+            cur = conn.execute("SELECT id, submitted_by, decision, approval_id FROM af_release WHERE tenant_id = ? AND id = ?", (tenant_id, release_id))
             row = cur.fetchone()
             if not row:
                 raise ReleaseError(f"Release '{release_id}' not found")
@@ -137,12 +138,25 @@ class ReleaseManager:
             if row[1] == decided_by:
                 raise SelfApprovalBlockedError("AF-SELF-APPROVAL: Submitter cannot approve their own release!")
 
+            approval_id = row[3]
             conn.execute("""
                 UPDATE af_release
                 SET decision = ?, decided_by_principal = ?, decided_at = ?
                 WHERE id = ?
             """, (decision, decided_by, now, release_id))
             conn.commit()
+
+        if approval_id and hasattr(self.approval, "decide_approval"):
+            try:
+                self.approval.decide_approval(
+                    tenant_id=tenant_id,
+                    approval_id=approval_id,
+                    decision=decision,
+                    decided_by=decided_by,
+                    reason=f"Release {release_id} {decision}",
+                )
+            except Exception:
+                pass
 
         ev_id = self.evidence.append_event(EvidenceEvent(
             subject_kind="release",

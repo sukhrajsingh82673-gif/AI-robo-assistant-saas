@@ -158,7 +158,8 @@ class TenantModelPolicyManager:
     ) -> None:
         """Validate whether a model dispatch is permitted under tenant policy and environment guards."""
         provider_clean = provider.lower()
-        is_prod = os.environ.get("APP_ENV") == "production"
+        env_name = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
+        is_prod = env_name in ("production", "prod")
         allow_degraded_env = os.environ.get("ZONATA_ALLOW_DEGRADED") == "1"
 
         # Production Guard: refuse embedded_free unless explicitly permitted
@@ -170,12 +171,18 @@ class TenantModelPolicyManager:
 
         policy = self.get_policy(tenant_id, company_id)
 
-        # Sensitivity / RESTRICTED Document check
-        if document_sensitivities:
+        # Sensitivity / CONFIDENTIAL / RESTRICTED Document check
+        sovereign_local = {
+            "ollama", "vllm", "llamacpp", "local", "local_sovereign",
+            "sovereign_local", "google_gemma_4", "zonata_internal",
+        }
+        is_external = (provider_clean not in sovereign_local) and not provider_clean.startswith("sandbox")
+        if document_sensitivities and policy.block_restricted_docs and is_external:
             for s in document_sensitivities:
-                if str(s).upper() == "RESTRICTED" and policy.block_restricted_docs:
+                su = str(s).upper()
+                if su in ("RESTRICTED", "HIGHLY_RESTRICTED", "CONFIDENTIAL"):
                     raise DataPolicyViolationError(
-                        f"Dispatch rejected: Document with sensitivity 'RESTRICTED' cannot be transmitted "
+                        f"Dispatch rejected: Document with sensitivity '{su}' cannot be transmitted "
                         f"to external provider '{provider}' under tenant policy."
                     )
 

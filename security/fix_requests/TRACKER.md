@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `11` | **Structurally Complete:** `11` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `13` | **Structurally Complete:** `13` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -16,3 +16,5 @@
 | `fix-009` | Record Step 11 Phase 0 pinned & hash-locked worker packages and SPDX licenses in THIRD_PARTY_LICENSES.md | `THIRD_PARTY_LICENSES.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-010` | Step 11 Phase 1 Unified Identity Authority, Server Sessions, Rotating Refresh/CSRF, Passkeys, Email Verification, Reset, Invitations & Revoke/Register Security | `core/db.py`, `core/auth.py`, `core/keycloak_idp.py`, `core/production_api.py`, `api_server.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-011` | Step 11 Phase 1 Web UI Cookie/CSRF Migration, Sign-Up Verification, Passkey/2FA/Reset UI & Server Logout | `web/app.js`, `web/ura_shell.js`, `web/styles.css`, `web/company_setup_create.js`, `web/ura_settings.js` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-012` | Step 11 Phase 2 Unified Model Gateway, Provider Discovery, Pollinations Egress Guard, Confidential Policy, Spend Cap Fix & Durable Crash Recovery | `core/ports/llm.py`, `core/llm_runtime.py`, `core/llm/budget.py`, `core/llm/policy.py`, `core/model_gateway.py`, `core/model_gateway_v4.py`, `core/model_router_v6.py`, `core/cognitive_model_router.py`, `core/ports/agent_runtime.py`, `core/langgraph/adapter.py`, `core/temporal/activities.py`, `core/adk/coordinator.py`, `core/adk/session.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-013` | Step 11 Phase 2 Live Agent Factory Ports, Startup Fake-Port Gate, Auth/RBAC/DLP Enforcement, Self-Approval & Migration Runner Fixes | `agent_factory/api/routes.py`, `agent_factory/adapters/zonata/__init__.py`, `agent_factory/build/pipeline.py`, `agent_factory/registry/release_manager.py`, `agent_factory/control/quotas.py`, `migrations/migration_manager.py`, `migrations/pg/0013_agent_factory_core.sql`, `migrations/sqlite/0013_agent_factory_core.sql`, `api_server.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |

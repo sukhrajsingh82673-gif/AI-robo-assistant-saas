@@ -42,8 +42,9 @@ class CognitiveRoutingDecision:
 class CognitiveModelRouter:
     """
     Intelligent routing gate dispatching cognitive executive requests.
-    Enforces governance boundaries and ensures zero single-point-of-failure.
+    Enforces governance boundaries via unified gateway (core/ports/llm.py) and ensures zero SPOF.
     """
+    uses_unified_gateway: bool = True
 
     def __init__(self):
         self._providers: Dict[str, CognitiveModelProvider] = {

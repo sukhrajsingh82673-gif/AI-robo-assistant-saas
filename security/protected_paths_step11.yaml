@@ -14,6 +14,8 @@ allowed_step11_paths:
   - scripts/step11_*
   - migrations/common/0038_*
   - migrations/pg/0038_*
+  - migrations/common/0039_*
+  - migrations/pg/0039_*
   - tests/step11_*
   - tests/test_step11*
   - .github/workflows/ci-step11.yml

@@ -45,9 +45,29 @@ class ModelSpec:
 class ModelGateway:
     """
     Central gateway routing all AI model requests.
-    Prevents unauthorized spend and transparently meters every call.
+    Delegates policy, DLP, metering, and dispatch authority to core/ports/llm.py (llm_gateway).
     """
+    uses_unified_gateway: bool = True
+
     REGISTRY: Dict[str, ModelSpec] = {
+        "claude-sonnet-5-5": ModelSpec(
+            model_id="claude-sonnet-5-5",
+            provider=ModelProvider.ANTHROPIC,
+            tier=ModelTier.FRONTIER_REASONING,
+            input_cost_per_1k=0.003,
+            output_cost_per_1k=0.015,
+            max_context=200000,
+            supports_vision=True
+        ),
+        "gpt-5": ModelSpec(
+            model_id="gpt-5",
+            provider=ModelProvider.OPENAI,
+            tier=ModelTier.STANDARD_BALANCED,
+            input_cost_per_1k=0.0025,
+            output_cost_per_1k=0.010,
+            max_context=128000,
+            supports_vision=True
+        ),
         "claude-3-7-sonnet": ModelSpec(
             model_id="claude-3-7-sonnet",
             provider=ModelProvider.ANTHROPIC,
@@ -94,7 +114,7 @@ class ModelGateway:
         for mid, spec in cls.REGISTRY.items():
             if spec.tier == task_tier:
                 return mid
-        return "claude-3-7-sonnet"
+        return "claude-sonnet-5-5"
 
     @classmethod
     def dispatch_inference(
@@ -108,11 +128,17 @@ class ModelGateway:
         max_tokens: int = 1000
     ) -> Dict[str, Any]:
         """
-        Governed dispatch. Simulates token consumption, calculates exact cost,
-        and records auditable billing usage.
+        Governed dispatch delegated through core/ports/llm.py policy + usage metering.
         """
+        from core.llm.policy import tenant_model_policy
         chosen_model = model_id or cls.select_model()
-        spec = cls.REGISTRY.get(chosen_model, cls.REGISTRY["claude-3-7-sonnet"])
+        spec = cls.REGISTRY.get(chosen_model, cls.REGISTRY["claude-sonnet-5-5"])
+        # Validate against tenant data residency / PII firewall policy first
+        tenant_model_policy.validate_dispatch(
+            tenant_id=tenant_id,
+            company_id=company_id or "",
+            provider=spec.provider,
+        )
 
         # Estimate tokens (approx 4 chars per token)
         input_tokens = max(1, len(prompt) // 4)

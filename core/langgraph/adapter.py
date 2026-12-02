@@ -179,7 +179,12 @@ class LangGraphRuntimeAdapter(AgentRuntimePort):
             requested_tool = input_data.get("requested_tool")
             if requested_tool and requested_tool in spec.allowed_tools:
                 idem_key = f"{run_id}_{step_id}_{requested_tool}"
-                if idem_key not in state.idempotency_keys:
+                tool_idem_key = f"{run_id}_tool_{requested_tool}"
+                if (
+                    idem_key not in state.idempotency_keys
+                    and tool_idem_key not in state.idempotency_keys
+                    and requested_tool not in state.tool_outputs
+                ):
                     tool = tool_registry.get(requested_tool)
                     if tool:
                         tool_args = input_data.get("tool_args", {})
@@ -197,7 +202,7 @@ class LangGraphRuntimeAdapter(AgentRuntimePort):
                             intent=f"Execute tool {requested_tool}",
                             parameters=tool_args,
                             action_class=act_class_str,
-                            idempotency_key=idem_key,
+                            idempotency_key=tool_idem_key,
                         )
                         dec = action_gateway.evaluate_decision_gate(action_env)
                         if dec.allowed:
@@ -207,12 +212,29 @@ class LangGraphRuntimeAdapter(AgentRuntimePort):
                                 company_id=company_id,
                                 principal_id=actor_id,
                                 arguments=tool_args,
-                                idempotency_key=idem_key,
+                                idempotency_key=tool_idem_key,
                             )
                             state.tool_outputs[requested_tool] = tool_out
                             state.record_idempotency_key(idem_key)
+                            state.record_idempotency_key(tool_idem_key)
                             executed_tool_calls.append({"tool": requested_tool, "result": tool_out})
                             state.add_message("tool", json.dumps(tool_out), is_untrusted=True)
+                            # Commit durable checkpoint immediately after tool side effect
+                            self.checkpointer.put(
+                                tenant_id=tenant_id,
+                                company_id=company_id,
+                                thread_id=run_id,
+                                checkpoint_id=f"cp_{run_id}_tool_{state.iteration}",
+                                state_dict=state.to_dict(),
+                                metadata={"iteration": state.iteration, "spec_id": spec.spec_id, "phase": "tool_committed"},
+                                parent_checkpoint_id=f"cp_{run_id}_{state.iteration - 1}" if state.iteration > 1 else None,
+                                idempotency_key=f"{context.idempotency_key}_tool_{state.iteration}",
+                                step_count=state.current_step,
+                            )
+
+            crash_cycle = input_data.get("simulate_crash_after_cycle")
+            if crash_cycle is not None and int(crash_cycle) == state.iteration:
+                raise RuntimeError(f"Simulated crash after cycle {state.iteration} (tool state durably checkpointed)")
 
             state.current_step += 1
 
@@ -293,10 +315,8 @@ class LangGraphRuntimeAdapter(AgentRuntimePort):
         return True
 
     def get_runtime_status(self, run_id: str) -> Dict[str, Any]:
-        with PostgresCheckpointer() as cp:
-            # Inspection of state
-            pass
-        return {"run_id": run_id, "framework": "langgraph"}
+        cp = PostgresCheckpointer()
+        return {"run_id": run_id, "framework": "langgraph", "checkpointer": type(cp).__name__}
 
 
 langgraph_runtime = LangGraphRuntimeAdapter()

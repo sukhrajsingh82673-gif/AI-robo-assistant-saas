@@ -37,6 +37,7 @@ class TemporalActivities:
     """Standard durable activities executed by Temporal workers."""
 
     def __init__(self, checkpointer: Optional[Any] = None):
+        self.checkpointer = checkpointer
         self._executed_idempotency_keys: Dict[str, Dict[str, Any]] = {}
 
     def llm_generation_activity(
@@ -138,6 +139,87 @@ class TemporalActivities:
         }
         self._executed_idempotency_keys[idempotency_key] = outcome
         return outcome
+
+    def adk_team_activity(
+        self,
+        spec: Any,
+        input_data: Dict[str, Any],
+        context: Any,
+        tree_depth: int = 1,
+    ) -> Any:
+        """Execute a Google ADK hierarchical team inside a durable Temporal activity.
+
+        Combines Temporal idempotency/checkpointing with ADK's encrypted session recovery
+        so a mid-activity crash never duplicates committed tool side effects.
+        """
+        from core.ports.agent_runtime import AgentResult, AgentRuntimeStatus
+        from core.adk.coordinator import adk_coordinator
+        from core.langgraph.checkpointer import PostgresCheckpointer
+
+        t0 = time.perf_counter()
+        idem_key = getattr(context, "idempotency_key", None) or getattr(context, "run_id", "")
+        if idem_key in self._executed_idempotency_keys:
+            cached = self._executed_idempotency_keys[idem_key]
+            if isinstance(cached, AgentResult) and cached.state == AgentRuntimeStatus.COMPLETED:
+                return cached
+
+        cp = self.checkpointer or PostgresCheckpointer()
+        existing = cp.get(
+            tenant_id=context.tenant_id,
+            company_id=context.company_id,
+            thread_id=context.run_id,
+        )
+        if existing:
+            state_dict, _, _ = existing
+            if state_dict.get("completed") and isinstance(state_dict.get("team_output"), dict):
+                team_out = state_dict["team_output"]
+                tool_calls = [{"tool": k, "result": v} for k, v in (team_out.get("tool_results") or {}).items()]
+                return AgentResult(
+                    status=PortStatus.OK,
+                    provider="temporal_adk_team",
+                    run_id=context.run_id,
+                    state=AgentRuntimeStatus.COMPLETED,
+                    output=team_out,
+                    tool_calls=tool_calls,
+                    idempotency_key=idem_key,
+                    step_count=int(team_out.get("loops_completed", 1)),
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    metadata={"resumed_from_checkpoint": True},
+                )
+
+        team_res = adk_coordinator.execute_team(spec, input_data, context, tree_depth=tree_depth)
+        team_dict = team_res.to_dict()
+        tool_calls = [{"tool": k, "result": v} for k, v in (team_res.tool_results or {}).items()]
+
+        cp.put(
+            tenant_id=context.tenant_id,
+            company_id=context.company_id,
+            thread_id=context.run_id,
+            checkpoint_id=f"cp_adk_{context.run_id}",
+            state_dict={
+                "completed": team_res.status == AgentRuntimeStatus.COMPLETED,
+                "team_output": team_dict,
+            },
+            metadata={"framework": "temporal+google_adk", "spec_id": spec.spec_id},
+            idempotency_key=idem_key,
+            step_count=team_res.loop_count,
+        )
+
+        result = AgentResult(
+            status=PortStatus.OK,
+            provider="temporal_adk_team",
+            run_id=context.run_id,
+            state=team_res.status,
+            output=team_dict,
+            tool_calls=tool_calls,
+            idempotency_key=idem_key,
+            step_count=team_res.loop_count,
+            latency_ms=(time.perf_counter() - t0) * 1000.0,
+            error=team_res.error,
+        )
+        if result.state == AgentRuntimeStatus.COMPLETED:
+            self._executed_idempotency_keys[idem_key] = result
+        return result
 
 
 temporal_activities = TemporalActivities()

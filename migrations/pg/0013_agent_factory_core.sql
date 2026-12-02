@@ -474,7 +474,7 @@ CREATE TRIGGER af_agent_version_guard_t BEFORE UPDATE OR DELETE ON af_agent_vers
 
 -- release: no edits after decision; self-approval is blocked at the DB as defence in depth
 CREATE OR REPLACE FUNCTION af_release_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE req uuid;
+DECLARE req text;
 BEGIN
   IF TG_OP = 'UPDATE' AND OLD.decision <> 'PENDING' THEN
     RAISE EXCEPTION 'af: release % already decided', OLD.id USING ERRCODE='integrity_constraint_violation';
@@ -483,7 +483,10 @@ BEGIN
     IF NEW.decided_by_principal IS NULL OR NEW.approval_id IS NULL THEN
       RAISE EXCEPTION 'af: approval requires decided_by_principal and ApprovalEngine approval_id';
     END IF;
-    SELECT r.requester_principal_id INTO req
+    IF COALESCE(OLD.submitted_by, NEW.submitted_by) = NEW.decided_by_principal THEN
+      RAISE EXCEPTION 'af: requester cannot approve own release' USING ERRCODE='integrity_constraint_violation';
+    END IF;
+    SELECT r.requester_principal_id::text INTO req
       FROM af_request r
       JOIN af_batch b ON b.request_id = r.id
       WHERE (NEW.batch_id IS NOT NULL AND b.id = NEW.batch_id)
@@ -491,6 +494,14 @@ BEGIN
               SELECT bi.batch_id FROM af_batch_item bi WHERE bi.agent_version_id = NEW.agent_version_id))
       LIMIT 1;
     IF req IS NOT NULL AND req = NEW.decided_by_principal THEN
+      RAISE EXCEPTION 'af: requester cannot approve own release' USING ERRCODE='integrity_constraint_violation';
+    END IF;
+    IF NEW.agent_version_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM af_agent_version av
+      JOIN af_agent a ON a.id = av.agent_id
+      WHERE av.id = NEW.agent_version_id
+        AND (av.created_by = NEW.decided_by_principal OR a.owner_principal_id = NEW.decided_by_principal)
+    ) THEN
       RAISE EXCEPTION 'af: requester cannot approve own release' USING ERRCODE='integrity_constraint_violation';
     END IF;
   END IF;
