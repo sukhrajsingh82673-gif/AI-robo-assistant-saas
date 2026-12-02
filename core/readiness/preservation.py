@@ -167,7 +167,7 @@ def generate_step1_9_baseline(
 
     os.makedirs(os.path.dirname(out_file), exist_ok=True)
     with open(out_file, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, indent=2)
+        json.dump(manifest, f, indent=2, sort_keys=True)
         f.write("\n")
 
     return manifest

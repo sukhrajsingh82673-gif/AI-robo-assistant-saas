@@ -205,6 +205,8 @@ remediated_step5_paths:
 - migrations/migration_manager.py
 - migrations/pg/0013_agent_factory_core.sql
 - migrations/sqlite/0013_agent_factory_core.sql
+- core/executive_missions.py
+- docs/reports/OSS_REGISTER.md
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

@@ -154,3 +154,5 @@ remediated_step10_paths:
 - migrations/migration_manager.py
 - migrations/pg/0013_agent_factory_core.sql
 - migrations/sqlite/0013_agent_factory_core.sql
+- core/executive_missions.py
+- docs/reports/OSS_REGISTER.md

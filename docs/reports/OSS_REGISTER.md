@@ -21,10 +21,10 @@ Governed by Standing Rule 5 (Licence Boundary).
 | **markdown-it-py** | `4.3.0` | `MIT` | APPROVED (Allowlist) |
 | **mdurl** | `0.1.2` | `MIT` | APPROVED (Allowlist) |
 | **msgpack** | `1.2.4` | `Apache-2.0` | APPROVED (Allowlist) |
-| **numpy** | `2.5.5` | `UNKNOWN` | APPROVED (Allowlist) |
+| **numpy** | `2.2.0` | `BSD-3-Clause` | APPROVED (Allowlist) |
 | **packageurl-python** | `0.17.6` | `MIT` | APPROVED (Allowlist) |
 | **packaging** | `26.3` | `Apache-2.0` | APPROVED (Allowlist) |
-| **pandas** | `3.1.1` | `BSD-3-Clause` | APPROVED (Allowlist) |
+| **pandas** | `2.2.3` | `BSD-3-Clause` | APPROVED (Allowlist) |
 | **pg8000** | `1.31.6` | `BSD-3-Clause` | APPROVED (Allowlist) |
 | **pip** | `26.3` | `MIT` | APPROVED (Allowlist) |
 | **pip-requirements-parser** | `32.0.1` | `MIT` | APPROVED (Allowlist) |
@@ -33,6 +33,7 @@ Governed by Standing Rule 5 (Licence Boundary).
 | **platformdirs** | `4.14.7` | `MIT` | APPROVED (Allowlist) |
 | **pluggy** | `1.7.0` | `MIT` | APPROVED (Allowlist) |
 | **proot-distro** | `5.10.3` | `GPL-3.0-only` | BOUNDARY — legal review before commercial use |
+| **psycopg2-binary** | `2.9.9` | `LGPL-3.0-or-later (with exception)` | BOUNDARY — legal review before commercial use |
 | **py-serializable** | `2.2.0` | `Apache-2.0` | APPROVED (Allowlist) |
 | **pycparser** | `3.12` | `BSD-3-Clause` | APPROVED (Allowlist) |
 | **pydantic** | `1.10.27` | `MIT` | APPROVED (Allowlist) |

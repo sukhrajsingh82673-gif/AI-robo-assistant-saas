@@ -156,6 +156,14 @@ class ExecutiveMissionPlanner:
         fin_json = json.dumps({"budget": m.budget, "committed": m.budget * 0.5, "spent": 0.0})
 
         with db.get_connection() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO tenants (tenant_id, name, plan, status, created_at) VALUES (?, ?, 'ENTERPRISE', 'ACTIVE', ?)",
+                (m.tenant_id, m.tenant_id, time.time())
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO companies (company_id, tenant_id, name, country, industry, company_type, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (m.company_id, m.tenant_id, m.company_id, 'US', 'TECH', 'NEW', 'OPERATIONAL', time.time())
+            )
             conn.execute("""
                 INSERT INTO missions (
                     mission_id, company_id, department_id, tenant_id, title,
