@@ -21,6 +21,8 @@ inspection**. However the phase suites have **no CI gate**, the browser E2E is
 |---|---|---|
 | Preservation (Step 10) | `pytest tests/test_preservation_step10.py` | **5 passed** |
 | Fix lane (structural) | `validate_fix_lane('.', strict_signatures=False)` | **PASS**, 13 fixes, 13 structurally valid |
+| Rule 25 / Rule 34 linters | `scripts/anti_evasion_linter.py`, `scripts/anti_bypass_linter.py` | **PASS**, zero violations (independently run) |
+| Strict fix lane | `scripts/check_fix_lane.py` | 13 structurally valid, **0 signed**, 13 pending owner |
 | P0+P1+P2 targeted | `pytest test_step11_p0_phase0 test_step11_p1_auth_people test_step11_p2_brain_factory` | **1 failed, 22 passed** (failure = jsdom E2E, see DEF11-008) |
 | Baseline determinism | regen `STEP1-9_BASELINE.json` vs disk | **DIFFERS** (35 lines; DEF11-003 still open) |
 
