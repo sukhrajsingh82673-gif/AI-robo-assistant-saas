@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "8b7107d756f8a602c68922cb1be2ddbf71b97dcab71d7e9235dc1bc8ef96b541",
-      "size": 513039
+      "sha256": "b49bd9a3a65b5f8d0455ff7ae7b89d7babb9d9e759ca648faa7f5890ff05b471",
+      "size": 549560
     },
     "cli.py": {
       "is_symlink": false,
@@ -582,8 +582,8 @@
     },
     "core/auth.py": {
       "is_symlink": false,
-      "sha256": "93f057a248867d4f8aa42569db01f5468e49d1a14e95ea484fa93070e24b6933",
-      "size": 27445
+      "sha256": "c1691a3241598be6b971f7a68e49866a5ad17f94e15d2597f237b9860fd16d53",
+      "size": 77396
     },
     "core/authority/__init__.py": {
       "is_symlink": false,
@@ -1677,8 +1677,8 @@
     },
     "core/db.py": {
       "is_symlink": false,
-      "sha256": "0829e2905adb12d35a5c539084e323110273e6cd3f84ca3740ad07bf4e4d0769",
-      "size": 228424
+      "sha256": "4b190440cb50eeb502c60a22898156092a9eb6a04056ca76673f79051b5a1b38",
+      "size": 233366
     },
     "core/db_security.py": {
       "is_symlink": false,
@@ -2292,8 +2292,8 @@
     },
     "core/keycloak_idp.py": {
       "is_symlink": false,
-      "sha256": "898b1496e582e98475a5150840590961388bacf01f42059ebdba5c3f21c4e657",
-      "size": 7848
+      "sha256": "a51902b8ba12693e1918eb237fb6885661785ce0f2b1fc4d5d383e89f4a22c4b",
+      "size": 11100
     },
     "core/killswitch_matrix.py": {
       "is_symlink": false,
@@ -2797,8 +2797,8 @@
     },
     "core/production_api.py": {
       "is_symlink": false,
-      "sha256": "41f7595d73b2289b9688322007528b5d0dfd8fde638a4efffc4fba969112417f",
-      "size": 9854
+      "sha256": "e545b868ec232c4c3d3b604da804bee84fcab3c44aeb983a05063c6c23499529",
+      "size": 12134
     },
     "core/production_config.py": {
       "is_symlink": false,
@@ -9277,8 +9277,8 @@
     },
     "web/app.js": {
       "is_symlink": false,
-      "sha256": "c346398dd0427d24aa74d9b1311c175ac7f5f76102e45cd64cd0599ca276488c",
-      "size": 174445
+      "sha256": "520f17ac2f26e414ddeb4fec98edbffddd5786b1ed1698ada3ef80b79bb7ed50",
+      "size": 185915
     },
     "web/app_shell.css": {
       "is_symlink": false,
@@ -9357,8 +9357,8 @@
     },
     "web/company_setup_create.js": {
       "is_symlink": false,
-      "sha256": "48ee2acc100c612c5c1995ab2c40dc067bc0f40c6bf8916c5c23e637ed656afa",
-      "size": 48494
+      "sha256": "4c6e929068de9362a3305a6af381b81869839b68d8a3105d9e3a13b33c04dc11",
+      "size": 49061
     },
     "web/company_setup_delete.js": {
       "is_symlink": false,
@@ -9552,8 +9552,8 @@
     },
     "web/styles.css": {
       "is_symlink": false,
-      "sha256": "5b91862c7272157d90df72717964c7c7ae93cb5ea90e57824a0bfd3c68479d45",
-      "size": 211162
+      "sha256": "831e41ac62102ee3797f5545804ffac6b2e1d9c29f8a42c761a3d744d75bb312",
+      "size": 211443
     },
     "web/taskmaker_workspace.js": {
       "is_symlink": false,
@@ -9597,13 +9597,13 @@
     },
     "web/ura_settings.js": {
       "is_symlink": false,
-      "sha256": "a40bc4aac9753e9f6994cf238a6ad11f26a31cc1448a925c0f9e28287b09e492",
-      "size": 29760
+      "sha256": "e108f3da4ab143af2fba600875ac1c32146f846a700c3ed88850bfb90989b6a1",
+      "size": 29975
     },
     "web/ura_shell.js": {
       "is_symlink": false,
-      "sha256": "4346547ba52498ff2356ef72ec04d2b139b515c6e935ff5217efc8ff6ab3c805",
-      "size": 40230
+      "sha256": "4f2c315275374f89d59f59955df088c5426714f99cac59ee73ff666e40d9f431",
+      "size": 41043
     },
     "web/ura_ui.css": {
       "is_symlink": false,

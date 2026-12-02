@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `9` | **Structurally Complete:** `9` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `11` | **Structurally Complete:** `11` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -14,3 +14,5 @@
 | `fix-007` | Create the enterprise kill-switch matrix in the base schema before ActionGateway Step 1 | `core/db.py`, `tests/test_step10b_killswitch_bootstrap.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-008` | Mechanical Pydantic 1+2 dual-compatibility migration across core schema, LLM typed output, and tool contracts | `core/departments/schema.py`, `core/llm/typed_output.py`, `core/ports/llm.py`, `core/tools/contract.py`, `core/tools/registry.py`, `core/agents/runtime.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-009` | Record Step 11 Phase 0 pinned & hash-locked worker packages and SPDX licenses in THIRD_PARTY_LICENSES.md | `THIRD_PARTY_LICENSES.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-010` | Step 11 Phase 1 Unified Identity Authority, Server Sessions, Rotating Refresh/CSRF, Passkeys, Email Verification, Reset, Invitations & Revoke/Register Security | `core/db.py`, `core/auth.py`, `core/keycloak_idp.py`, `core/production_api.py`, `api_server.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-011` | Step 11 Phase 1 Web UI Cookie/CSRF Migration, Sign-Up Verification, Passkey/2FA/Reset UI & Server Logout | `web/app.js`, `web/ura_shell.js`, `web/styles.css`, `web/company_setup_create.js`, `web/ura_settings.js` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |

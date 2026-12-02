@@ -519,16 +519,31 @@
   }
 
   function confirmSignOut() {
-    openSheet('Sign out?', '<p style="margin:0 0 14px;color:var(--ura-fg-2);font-size:12.5px;">You will need to sign in again on this device. Nothing in your company is deleted.</p>' +
+    openSheet('Sign out?', '<p style="margin:0 0 14px;color:var(--ura-fg-2);font-size:12.5px;">This revokes your current server session on this device. Nothing in your company is deleted.</p>' +
       '<div class="ura-head-actions"><button type="button" class="ura-btn danger" id="uraSignOutYes">Sign out</button>' +
+      '<button type="button" class="ura-btn" id="uraSignOutAll">Sign out all devices</button>' +
       '<button type="button" class="ura-btn" id="uraSignOutNo">Cancel</button></div>', function (sheet) {
         sheet.querySelector('#uraSignOutNo').onclick = closeSheet;
-        sheet.querySelector('#uraSignOutYes').onclick = function () {
+        async function performSignOut(allDevices) {
           closeSheet();
-          if (typeof clearSession === 'function') clearSession();
+          if (typeof window.revokeServerSession === 'function') {
+            await window.revokeServerSession(allDevices);
+          } else {
+            try {
+              await fetch(allDevices ? '/api/auth/logout-all' : '/api/auth/logout', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: '{}',
+              });
+            } catch (e) {}
+            if (typeof clearSession === 'function') clearSession();
+          }
           if (typeof renderApp === 'function') renderApp();
-          C.toast('Signed out', 'info');
-        };
+          C.toast(allDevices ? 'Signed out from all devices' : 'Signed out', 'info');
+        }
+        sheet.querySelector('#uraSignOutYes').onclick = function () { return performSignOut(false); };
+        sheet.querySelector('#uraSignOutAll').onclick = function () { return performSignOut(true); };
       });
   }
 

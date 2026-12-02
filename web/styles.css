@@ -239,6 +239,25 @@ html, body {
   margin-bottom: 22px;
 }
 
+.auth-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+
+@media (max-width: 640px) {
+  #authContainer {
+    padding: 14px;
+  }
+  .auth-card {
+    padding: 24px 18px;
+  }
+  .oauth-grid,
+  .auth-field-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .btn-oauth {
   display: flex;
   align-items: center;

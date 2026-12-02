@@ -1,6 +1,6 @@
 # Step 10 Launch Readiness Report
 
-> Evaluated: `2026-12-01T13:00:15.637979+00:00`  
+> Evaluated: `2026-12-02T02:18:55.026651+00:00`  
 > Status: **NOT_READY**  
 > The gate never emits `GO`. A human owner must decide and sign.
 
@@ -12,7 +12,7 @@
 | `10D` | External evidence index | FAIL | 0/12 supplied |
 | `10E` | Operations runbooks and drills | FAIL | 6 drills |
 | `10F` | Pilot readiness | FAIL | 2/12 criteria |
-| `10B-FIX` | Rule 85 fix lane | FAIL | 9 requests |
+| `10B-FIX` | Rule 85 fix lane | FAIL | 11 requests |
 
 ## Blockers
 
@@ -83,6 +83,10 @@
 - 10B-FIX: fix-008: owner signature missing
 - 10B-FIX: fix-009: OpenCode review is PENDING_EXTERNAL_OPENCODE_REVIEW
 - 10B-FIX: fix-009: owner signature missing
+- 10B-FIX: fix-010: OpenCode review is PENDING_EXTERNAL_OPENCODE_REVIEW
+- 10B-FIX: fix-010: owner signature missing
+- 10B-FIX: fix-011: OpenCode review is PENDING_EXTERNAL_OPENCODE_REVIEW
+- 10B-FIX: fix-011: owner signature missing
 
 ## Owner Decision
 

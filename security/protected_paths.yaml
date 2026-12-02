@@ -180,6 +180,14 @@ remediated_step5_paths:
 - core/llm/typed_output.py
 - core/tools/contract.py
 - core/tools/registry.py
+- core/auth.py
+- core/keycloak_idp.py
+- core/production_api.py
+- web/app.js
+- web/ura_shell.js
+- web/styles.css
+- web/company_setup_create.js
+- web/ura_settings.js
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

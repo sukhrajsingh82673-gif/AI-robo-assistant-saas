@@ -17,17 +17,60 @@ window.USE_SAMPLE_DATA = false;
 // ============================================================================
 (function() {
   const _origFetch = window.fetch;
+  function _readCsrfCookie() {
+    try {
+      const m = String(document.cookie || '').match(/(?:^|;\s*)zonata_csrf_token=([^;]+)/);
+      return m ? decodeURIComponent(m[1]) : '';
+    } catch (e) {
+      return '';
+    }
+  }
+  window.getZonataCsrfToken = _readCsrfCookie;
+
+  let _inflightRefresh = null;
+  async function _performSingleFlightRefresh() {
+    if (_inflightRefresh) return _inflightRefresh;
+    _inflightRefresh = (async () => {
+      try {
+        const csrf = _readCsrfCookie();
+        const refreshRes = await _origFetch.call(window, '/api/auth/refresh', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: csrf ? { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf } : { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        return refreshRes.ok;
+      } catch (e) {
+        return false;
+      } finally {
+        _inflightRefresh = null;
+      }
+    })();
+    return _inflightRefresh;
+  }
+
   window.fetch = async function(input, init) {
     let url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
     const isApiCall = typeof url === 'string' && url.startsWith('/api/');
     const isPublicAuthRoute = url.startsWith('/api/auth/login') ||
                               url.startsWith('/api/auth/token') ||
                               url.startsWith('/api/auth/register') ||
+                              url.startsWith('/api/auth/refresh') ||
+                              url.startsWith('/api/auth/verify-email') ||
+                              url.startsWith('/api/auth/forgot-password') ||
+                              url.startsWith('/api/auth/reset-password') ||
+                              url.startsWith('/api/auth/two-step/complete') ||
+                              url.startsWith('/api/auth/passkey/login/') ||
+                              url.startsWith('/api/auth/invitations/accept') ||
                               url.startsWith('/api/auth/environment') ||
+                              url.startsWith('/api/pilot/envelope') ||
                               url.startsWith('/api/v1/health');
 
-    if (isApiCall && !isPublicAuthRoute) {
-      init = init || {};
+    if (isApiCall) {
+      init = init ? { ...init } : {};
+      if (!init.credentials) {
+        init.credentials = 'same-origin';
+      }
       let headers = {};
       if (init.headers instanceof Headers) {
         init.headers.forEach((v, k) => { headers[k] = v; });
@@ -35,21 +78,43 @@ window.USE_SAMPLE_DATA = false;
         headers = { ...init.headers };
       }
 
-      const token = localStorage.getItem('zonata_auth_token') || (typeof state !== 'undefined' && state.host && state.host.token);
-      if (token && !headers['Authorization'] && !headers['authorization']) {
-        headers['Authorization'] = `Bearer ${token}`;
+      const method = String(init.method || 'GET').toUpperCase();
+      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+        const csrf = _readCsrfCookie();
+        if (csrf && !headers['X-CSRF-Token'] && !headers['x-csrf-token']) {
+          headers['X-CSRF-Token'] = csrf;
+        }
       }
-      const tenantId = (typeof state !== 'undefined' && state.host && state.host.tenant_id) || localStorage.getItem('zonata_active_tenant_id') || 'tnt_primary';
-      if (tenantId && !headers['X-Tenant-ID'] && !headers['x-tenant-id']) {
+
+      if (window._zonataMemoryToken && !headers['Authorization'] && !headers['authorization']) {
+        headers['Authorization'] = `Bearer ${window._zonataMemoryToken}`;
+      }
+
+      const tenantId = (typeof state !== 'undefined' && state.host && state.host.tenant_id) || localStorage.getItem('zonata_active_tenant_id');
+      if (!isPublicAuthRoute && tenantId && !headers['X-Tenant-ID'] && !headers['x-tenant-id']) {
         headers['X-Tenant-ID'] = tenantId;
       }
       init.headers = headers;
     }
 
-    const response = await _origFetch.call(this, input, init);
+    let response = await _origFetch.call(this, input, init);
 
-    // If a protected API route returns 401, invalidate stale session cleanly
-    if (response.status === 401 && isApiCall && !isPublicAuthRoute) {
+    if (response.status === 401 && isApiCall && !isPublicAuthRoute && !url.startsWith('/api/auth/me') && !(init && init._retriedRefresh) && (_readCsrfCookie() || (typeof state !== 'undefined' && state.host))) {
+      try {
+        const ok = await _performSingleFlightRefresh();
+        if (ok) {
+          const retryInit = { ...init, _retriedRefresh: true };
+          const freshCsrf = _readCsrfCookie();
+          if (freshCsrf && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(String(retryInit.method || 'GET').toUpperCase())) {
+            retryInit.headers = { ...(retryInit.headers || {}), 'X-CSRF-Token': freshCsrf };
+          }
+          response = await _origFetch.call(this, input, retryInit);
+        }
+      } catch (e) {}
+    }
+
+    // If a protected API route returns 401 after refresh attempt, invalidate stale session cleanly
+    if (response.status === 401 && isApiCall && !isPublicAuthRoute && !url.startsWith('/api/auth/me')) {
       console.warn('[Security] 401 Unauthorized on protected route:', url);
       if (typeof clearSession === 'function' && typeof state !== 'undefined' && state.host) {
         clearSession();
@@ -221,70 +286,35 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderApp();
 });
 
-// Session Management — P0 Environment-Aware Authentication Boundary
+// Session Management — Cookie-backed Server Session + Migration Cleanup of Legacy localStorage Tokens
 async function loadStoredSession() {
-  // Handle SSO OAuth Redirect Callback params (?token=... or ?error=...)
+  // Migration path: read any legacy localStorage token once into memory, validate on server, and delete from localStorage
+  let legacyToken = null;
+  try {
+    legacyToken = localStorage.getItem('zonata_auth_token');
+    if (!legacyToken) {
+      const legacyHost = JSON.parse(localStorage.getItem('zonata_host_session') || 'null');
+      if (legacyHost && legacyHost.token) legacyToken = legacyHost.token;
+    }
+    localStorage.removeItem('zonata_auth_token');
+  } catch (e) {}
+
+  if (legacyToken) {
+    window._zonataMemoryToken = legacyToken;
+  }
+
   try {
     const urlParams = new URLSearchParams(window.location.search);
     const oauthError = urlParams.get('error');
-    const oauthToken = urlParams.get('token') || urlParams.get('auth_token');
     if (oauthError) {
       if (typeof showToast === 'function') {
         showToast(decodeURIComponent(oauthError), 'error');
       }
       const cleanUrl = window.location.pathname + window.location.hash;
       window.history.replaceState({}, document.title, cleanUrl);
-    } else if (oauthToken) {
-      let hostUser = null;
-      try {
-        const lastDot = oauthToken.lastIndexOf('.');
-        const payloadStr = lastDot > 0 ? oauthToken.slice(0, lastDot) : oauthToken;
-        hostUser = JSON.parse(payloadStr);
-      } catch (e) {
-        hostUser = { name: 'Host & Owner', role: 'OWNER', email: 'owner@zonata.internal' };
-      }
-      saveSession(hostUser, oauthToken);
-      const cleanUrl = window.location.pathname + window.location.hash;
-      window.history.replaceState({}, document.title, cleanUrl);
-      if (typeof showToast === 'function') {
-        showToast(`Welcome, ${hostUser.name || hostUser.email}! Authenticated via SSO.`, 'success');
-      }
     }
   } catch (e) {
-    console.warn('OAuth URL param check error:', e);
-  }
-
-  const session = localStorage.getItem('zonata_host_session');
-  const storedToken = localStorage.getItem('zonata_auth_token');
-  if (session) {
-    try {
-      state.host = JSON.parse(session);
-      if (storedToken && !state.host.token) {
-        state.host.token = storedToken;
-      }
-      // Security invariant: A valid authenticated session MUST have a non-empty token
-      if (!state.host || !state.host.token) {
-        console.warn('[Security] Session without authentication token detected. Invalidating.');
-        clearSession();
-      } else {
-        // Validate token expiration if available
-        let tokenExp = state.host.exp;
-        if (!tokenExp && typeof state.host.token === 'string' && state.host.token.includes('.')) {
-          try {
-            const lastDot = state.host.token.lastIndexOf('.');
-            const payloadStr = lastDot > 0 ? state.host.token.slice(0, lastDot) : state.host.token;
-            const parsedPayload = JSON.parse(payloadStr);
-            tokenExp = parsedPayload.exp;
-          } catch(e) {}
-        }
-        if (tokenExp && tokenExp < Date.now() / 1000) {
-          console.warn('[Security] Host token expired. Session invalidated.');
-          clearSession();
-        }
-      }
-    } catch (e) {
-      clearSession();
-    }
+    console.warn('URL param check error:', e);
   }
 
   // Probe runtime environment
@@ -297,58 +327,70 @@ async function loadStoredSession() {
       state.environment = appEnv;
       state.strictAuth = !!data.strict_auth;
     }
-  } catch (err) {
-    // Local fallback
-  }
+  } catch (err) {}
 
-  // Production-grade security invariant:
-  // If no valid session, require explicit user authentication (Sign In / Sign Up)
-  // Dev convenience auto-login is only permitted if explicitly opted-in via localStorage flag
-  if (!state.host) {
-    const devAutoOptIn = localStorage.getItem('zonata_dev_autologin') === 'true';
-    if (appEnv === 'development' && devAutoOptIn) {
-      state.host = {
-        name: 'Sukhraj Singh',
-        email: 'host@zonata.internal',
-        role: 'SOVEREIGN_HOST',
-        tenant_id: 'tnt_primary',
-        status: 'AUTHENTICATED',
-        auth_mode: 'DEV_BOOTSTRAP',
-        exp: Math.floor(Date.now() / 1000) + 86400 * 7
-      };
-      saveSession(state.host);
-    } else {
-      state.host = null;
+  // Hydrate server-verified HttpOnly cookie session via /api/auth/me
+  try {
+    let meRes = await fetch('/api/auth/me', { credentials: 'same-origin' });
+    if (meRes.status === 401 && typeof window.getZonataCsrfToken === 'function' && window.getZonataCsrfToken()) {
+      const csrf = typeof window.getZonataCsrfToken === 'function' ? window.getZonataCsrfToken() : '';
+      const refRes = await fetch('/api/auth/refresh', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: csrf ? { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf } : { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      if (refRes.ok) {
+        meRes = await fetch('/api/auth/me', { credentials: 'same-origin' });
+      }
     }
-  }
+    if (meRes.ok) {
+      const meData = await meRes.json();
+      if (meData && meData.authenticated && meData.context) {
+        saveSession(meData.context);
+        return;
+      }
+    }
+  } catch (e) {}
+
+  clearSession();
 }
 
-function saveSession(hostData, token) {
-  state.host = hostData || {};
-  if (token) {
-    state.host.token = token;
-    localStorage.setItem('zonata_auth_token', token);
-    try {
-      const lastDot = token.lastIndexOf('.');
-      const payloadStr = lastDot > 0 ? token.slice(0, lastDot) : token;
-      const parsed = JSON.parse(payloadStr);
-      if (parsed.exp) {
-        state.host.exp = parsed.exp;
-      }
-    } catch (e) {}
-  }
-  if (state.host && state.host.tenant_id) {
-    localStorage.setItem('zonata_active_tenant_id', state.host.tenant_id);
-  }
-  localStorage.setItem('zonata_host_session', JSON.stringify(state.host));
+function saveSession(hostData) {
+  const safeHost = hostData ? { ...hostData } : {};
+  delete safeHost.token;
+  state.host = safeHost;
+  try {
+    localStorage.removeItem('zonata_auth_token');
+    if (safeHost.tenant_id) {
+      localStorage.setItem('zonata_active_tenant_id', safeHost.tenant_id);
+    }
+    localStorage.setItem('zonata_host_session', JSON.stringify(safeHost));
+  } catch (e) {}
 }
 
 function clearSession() {
   state.host = null;
-  localStorage.removeItem('zonata_host_session');
-  localStorage.removeItem('zonata_auth_token');
-  localStorage.removeItem('zonata_active_tenant_id');
+  window._zonataMemoryToken = null;
+  try {
+    localStorage.removeItem('zonata_host_session');
+    localStorage.removeItem('zonata_auth_token');
+    localStorage.removeItem('zonata_active_tenant_id');
+  } catch (e) {}
 }
+
+window.revokeServerSession = async function(allDevices = false) {
+  const endpoint = allDevices ? '/api/auth/logout-all' : '/api/auth/logout';
+  try {
+    await fetch(endpoint, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+  } catch (e) {}
+  clearSession();
+};
 
 // Strict Company Entity Deduplication Engine
 function sanitizeCompanies(companies) {
@@ -406,8 +448,7 @@ function loadData() {
 }
 
 async function syncWithBackend() {
-  const token = localStorage.getItem('zonata_auth_token');
-  if (!token || !state.host) return;
+  if (!state.host) return;
 
   try {
     const res = await fetch('/api/portfolio');
@@ -1101,10 +1142,14 @@ function setupEventListeners() {
   // Sign out button
   const signOutBtn = document.getElementById('signOutBtn');
   if (signOutBtn) {
-    signOutBtn.addEventListener('click', () => {
-      clearSession();
+    signOutBtn.addEventListener('click', async () => {
+      if (typeof window.revokeServerSession === 'function') {
+        await window.revokeServerSession(false);
+      } else {
+        clearSession();
+      }
       renderApp();
-      showToast('Signed out successfully.', 'info');
+      showToast('Signed out and server session revoked.', 'info');
     });
   }
 
@@ -1186,9 +1231,18 @@ function renderApp() {
 // ==========================================================================
 // 1. AUTHENTICATION MODULE
 // ==========================================================================
+function _defaultTimezone() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch (e) {
+    return 'UTC';
+  }
+}
+
 function renderAuth() {
   const authCard = document.getElementById('authContainer');
   if (!authCard) return;
+  const detectedTz = _defaultTimezone();
 
   authCard.innerHTML = `
     <div class="auth-card">
@@ -1201,19 +1255,19 @@ function renderAuth() {
         <p class="auth-subtitle">Sign in to orchestrate your Universal AI CEO, autonomous workforce, and robotic desktop execution fabric.</p>
       </div>
 
-      <!-- Social Logins -->
+      <!-- Social & Passkey Logins -->
       <div class="oauth-grid">
-        <button class="btn-oauth" onclick="handleSocialAuth('Google')">
+        <button type="button" class="btn-oauth" onclick="handleSocialAuth('Google')">
           <svg class="oauth-icon" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.7l3.1-3.1C17.3 1.8 14.8 1 12 1 7.5 1 3.7 3.6 1.9 7.3l3.7 2.9C6.5 7.4 9 5 12 5z"/><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.6h6.5c-.3 1.5-1.1 2.8-2.4 3.7l3.7 2.9c2.2-2 3.7-5 3.7-8.9z"/><path fill="#FBBC05" d="M5.6 14.8c-.2-.7-.4-1.5-.4-2.8s.2-2.1.4-2.8L1.9 6.3C.7 8.7 0 10.3 0 12s.7 3.3 1.9 5.7l3.7-2.9z"/><path fill="#34A853" d="M12 23c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3 0-5.5-2.4-6.4-5.2L1.9 16C3.7 19.7 7.5 23 12 23z"/></svg>
           Google
         </button>
-        <button class="btn-oauth" onclick="handleSocialAuth('Apple')">
-          <svg class="oauth-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M18.7 19.5c-.8 1.2-1.7 2.4-3 2.4-1.4 0-1.8-.8-3.4-.8-1.5 0-2 .8-3.4.8-1.3 0-2.3-1.3-3.1-2.5-1.7-2.5-3-7-1.3-10 1-.9 2.5-1.5 3.8-1.5 1.4 0 2.4.9 3.2.9.8 0 2.1-1.1 3.6-.9 1.4.1 2.5.6 3.3 1.7-3 1.8-2.5 5.8.6 7.1-.6 1.2-1.3 2.8-2.3 4.2zM15.5 5.6C16.1 4.8 16.6 3.6 16.4 2.5c-1 .1-2.3.7-3 1.5-.6.7-1.2 1.9-1 3 1.2.1 2.5-.6 3.1-1.4z"/></svg>
-          Apple
+        <button type="button" class="btn-oauth" id="passkeySignInBtn" onclick="handlePasskeyLogin()">
+          <span aria-hidden="true">🔑</span>
+          Passkey
         </button>
-        <button class="btn-oauth" onclick="handleSocialAuth('Microsoft')">
-          <svg class="oauth-icon" viewBox="0 0 24 24"><path fill="#f25022" d="M1 1h10v10H1z"/><path fill="#7fba00" d="M13 1h10v10H13z"/><path fill="#00a4ef" d="M1 13h10v10H1z"/><path fill="#ffb900" d="M13 13h10v10H13z"/></svg>
-          Microsoft
+        <button type="button" class="btn-oauth" onclick="switchAuthTab('forgot')">
+          <span aria-hidden="true">↻</span>
+          Reset
         </button>
       </div>
 
@@ -1223,108 +1277,300 @@ function renderAuth() {
 
       <!-- Tab Toggle: Sign In / Sign Up -->
       <div class="auth-tab-group">
-        <button class="auth-tab-btn active" id="tabSignInBtn" onclick="switchAuthTab('signin')">Sign In</button>
-        <button class="auth-tab-btn" id="tabSignUpBtn" onclick="switchAuthTab('signup')">Sign Up (Host)</button>
+        <button type="button" class="auth-tab-btn active" id="tabSignInBtn" onclick="switchAuthTab('signin')">Sign In</button>
+        <button type="button" class="auth-tab-btn" id="tabSignUpBtn" onclick="switchAuthTab('signup')">Sign Up (Host)</button>
       </div>
+
+      <div id="pilotCapNotice" style="display:none; margin-bottom:12px; padding:8px 12px; border-radius:8px; font-size:12px; background:rgba(37,99,235,0.08); border:1px solid rgba(37,99,235,0.2); color:var(--text-secondary);"></div>
 
       <!-- Sign In Form -->
       <form id="signInForm" onsubmit="handleAuthSubmit(event, 'signin')">
         <div class="form-group">
-          <label class="form-label">Host Email or Username</label>
-          <input type="text" class="form-input" id="authEmail" placeholder="founder@company.com" required />
+          <label class="form-label" for="authEmail">Host Email</label>
+          <input type="email" class="form-input" id="authEmail" placeholder="founder@company.com" autocomplete="email" required />
         </div>
         <div class="form-group">
-          <label class="form-label">Secret Password</label>
+          <label class="form-label" for="authPassword">Password</label>
           <div class="form-input-wrapper">
-            <input type="password" class="form-input" id="authPassword" placeholder="••••••••••••" required />
+            <input type="password" class="form-input" id="authPassword" placeholder="••••••••••••" autocomplete="current-password" required />
           </div>
         </div>
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; font-size:12.5px;">
-          <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
-            <input type="checkbox" checked /> Remember this Host workstation
-          </label>
-          <a href="javascript:void(0)" onclick="showSecurityQuestionsModal()" style="color:var(--accent-blue); text-decoration:none;">Account Security & 2FA</a>
+          <a href="javascript:void(0)" onclick="switchAuthTab('forgot')" style="color:var(--accent-blue); text-decoration:none;">Forgot password?</a>
+          <a href="javascript:void(0)" onclick="switchAuthTab('verify')" style="color:var(--text-secondary); text-decoration:none;">Verify email code</a>
         </div>
         <button type="submit" class="btn-primary">
           <span>Authenticate as Host</span>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
         </button>
+      </form>
 
-        <!-- Authorized Pilot One-Click Access -->
-        <div style="margin-top:16px; padding:12px; background:rgba(37,99,235,0.06); border:1px solid rgba(37,99,235,0.2); border-radius:8px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
-          <div style="text-align:left;">
-            <div style="font-size:12px; font-weight:700; color:var(--accent-blue);">QA Pilot Evaluation Access</div>
-            <div style="font-size:11px; color:var(--text-muted);">One-click entry for authorized pilot testers</div>
-          </div>
-          <button type="button" class="btn btn-secondary" style="font-size:11.5px; padding:6px 12px; font-weight:600; white-space:nowrap;" onclick="autofillPilotCredentials()">
-            ⚡ Quick Sign-In
-          </button>
+      <!-- Two-Step Challenge Form (Shown when account has TOTP active) -->
+      <form id="twoStepVerifyForm" style="display:none;" onsubmit="handleTwoStepComplete(event)">
+        <input type="hidden" id="twoStepChallengeToken" />
+        <div class="form-group">
+          <label class="form-label" for="twoStepCodeInput">Two-Step Verification Code (6 digits)</label>
+          <input type="text" class="form-input" id="twoStepCodeInput" inputmode="numeric" maxlength="10" placeholder="123456" required />
         </div>
+        <button type="submit" class="btn-primary">Verify & Sign In</button>
+        <button type="button" class="btn btn-secondary" style="width:100%; margin-top:8px;" onclick="switchAuthTab('signin')">Back to Sign In</button>
       </form>
 
       <!-- Sign Up Form (Initially Hidden) -->
       <form id="signUpForm" style="display:none;" onsubmit="handleAuthSubmit(event, 'signup')">
         <div class="form-group">
-          <label class="form-label">Your Full Name (Host / Owner)</label>
-          <input type="text" class="form-input" id="newHostName" placeholder="Sukhraj Singh" required />
+          <label class="form-label" for="newHostName">Your Full Name (Host / Owner)</label>
+          <input type="text" class="form-input" id="newHostName" placeholder="Alex Rivera" autocomplete="name" required />
         </div>
         <div class="form-group">
-          <label class="form-label">Work Email</label>
-          <input type="email" class="form-input" id="newHostEmail" placeholder="founder@company.com" required />
+          <label class="form-label" for="newHostEmail">Work Email</label>
+          <input type="email" class="form-input" id="newHostEmail" placeholder="founder@company.com" autocomplete="email" required />
         </div>
         <div class="form-group">
-          <label class="form-label">Master Password</label>
-          <input type="password" class="form-input" id="newHostPassword" placeholder="Minimum 8 characters" required />
+          <label class="form-label" for="newHostPassword">Master Password</label>
+          <input type="password" class="form-input" id="newHostPassword" placeholder="Minimum 8 characters" autocomplete="new-password" required />
         </div>
-        <div class="form-group">
-          <label class="form-label">Primary Security Question</label>
-          <select class="form-input" id="newSecurityQ">
-            <option>What was the name of your first enterprise project?</option>
-            <option>What city was your first business incorporated in?</option>
-            <option>What is your master hardware key serial?</option>
-          </select>
+        <div class="auth-field-grid">
+          <div class="form-group">
+            <label class="form-label" for="newCountry">Country</label>
+            <select class="form-input" id="newCountry">
+              <option value="IN">India (IN)</option>
+              <option value="US">United States (US)</option>
+              <option value="GB">United Kingdom (GB)</option>
+              <option value="DE">Germany (DE)</option>
+              <option value="SG">Singapore (SG)</option>
+              <option value="AE">UAE (AE)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="newCurrency">Currency</label>
+            <select class="form-input" id="newCurrency">
+              <option value="INR">INR (₹)</option>
+              <option value="USD">USD ($)</option>
+              <option value="GBP">GBP (£)</option>
+              <option value="EUR">EUR (€)</option>
+              <option value="SGD">SGD (S$)</option>
+              <option value="AED">AED</option>
+            </select>
+          </div>
         </div>
-        <div class="form-group">
-          <label class="form-label">Answer</label>
-          <input type="text" class="form-input" id="newSecurityA" placeholder="Your secret answer" required />
+        <div class="auth-field-grid">
+          <div class="form-group">
+            <label class="form-label" for="newTimezone">Timezone</label>
+            <input type="text" class="form-input" id="newTimezone" value="${escapeHtml(detectedTz)}" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="newIndustry">Industry</label>
+            <input type="text" class="form-input" id="newIndustry" placeholder="Software / Manufacturing / Hospitality" value="Software" required />
+          </div>
         </div>
-        <button type="submit" class="btn-primary" style="margin-top:14px;">
-          <span>Create Host Account & Launch</span>
+        <button type="submit" class="btn-primary" style="margin-top:10px;">
+          <span>Create Host Account</span>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
         </button>
       </form>
+
+      <!-- Email Verification Form (Shown after Sign Up or from link) -->
+      <form id="verifyEmailForm" style="display:none;" onsubmit="handleVerifyEmailSubmit(event)">
+        <p style="font-size:13px; color:var(--text-secondary); margin-bottom:12px;">Enter the verification code sent to <strong id="verifyEmailAddrLabel">your email</strong>.</p>
+        <div class="form-group">
+          <label class="form-label" for="verifyEmailTokenInput">Verification Token</label>
+          <input type="text" class="form-input" id="verifyEmailTokenInput" placeholder="vtok_..." required />
+        </div>
+        <button type="submit" class="btn-primary">Verify Email</button>
+        <button type="button" class="btn btn-secondary" style="width:100%; margin-top:8px;" onclick="switchAuthTab('signin')">Return to Sign In</button>
+      </form>
+
+      <!-- Forgot & Reset Password Forms -->
+      <form id="forgotPasswordForm" style="display:none;" onsubmit="handleForgotPasswordSubmit(event)">
+        <p style="font-size:13px; color:var(--text-secondary); margin-bottom:12px;">Request a single-use expiring password reset link.</p>
+        <div class="form-group">
+          <label class="form-label" for="forgotEmailInput">Account Email</label>
+          <input type="email" class="form-input" id="forgotEmailInput" placeholder="founder@company.com" required />
+        </div>
+        <button type="submit" class="btn-primary">Send Reset Link</button>
+        <button type="button" class="btn btn-secondary" style="width:100%; margin-top:8px;" onclick="switchAuthTab('reset')">I have a reset token</button>
+        <button type="button" class="btn btn-secondary" style="width:100%; margin-top:8px;" onclick="switchAuthTab('signin')">Back to Sign In</button>
+      </form>
+
+      <form id="resetPasswordForm" style="display:none;" onsubmit="handleResetPasswordSubmit(event)">
+        <div class="form-group">
+          <label class="form-label" for="resetTokenInput">Reset Token</label>
+          <input type="text" class="form-input" id="resetTokenInput" placeholder="rstk_..." required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="resetNewPasswordInput">New Password (8+ characters)</label>
+          <input type="password" class="form-input" id="resetNewPasswordInput" required />
+        </div>
+        <button type="submit" class="btn-primary">Update Password</button>
+        <button type="button" class="btn btn-secondary" style="width:100%; margin-top:8px;" onclick="switchAuthTab('signin')">Back to Sign In</button>
+      </form>
     </div>
   `;
+
+  fetch('/api/pilot/envelope')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => {
+      const box = document.getElementById('pilotCapNotice');
+      const env = d && d.pilot_envelope;
+      if (box && env && env.pilot_mode_active) {
+        box.style.display = 'block';
+        box.textContent = `Pilot mode active: ${env.active_pilot_organizations}/${env.max_design_partner_organizations} partner org slots used (${env.available_pilot_slots} available).`;
+      }
+    })
+    .catch(() => {});
 }
 
 window.switchAuthTab = function(tab) {
   const signInBtn = document.getElementById('tabSignInBtn');
   const signUpBtn = document.getElementById('tabSignUpBtn');
-  const signInForm = document.getElementById('signInForm');
-  const signUpForm = document.getElementById('signUpForm');
-
-  if (tab === 'signin') {
-    signInBtn.classList.add('active');
-    signUpBtn.classList.remove('active');
-    signInForm.style.display = 'block';
-    signUpForm.style.display = 'none';
-  } else {
-    signUpBtn.classList.add('active');
-    signInBtn.classList.remove('active');
-    signInForm.style.display = 'none';
-    signUpForm.style.display = 'block';
-  }
+  const forms = {
+    signin: document.getElementById('signInForm'),
+    signup: document.getElementById('signUpForm'),
+    verify: document.getElementById('verifyEmailForm'),
+    twostep: document.getElementById('twoStepVerifyForm'),
+    forgot: document.getElementById('forgotPasswordForm'),
+    reset: document.getElementById('resetPasswordForm'),
+  };
+  Object.keys(forms).forEach((k) => {
+    if (forms[k]) forms[k].style.display = k === tab ? 'block' : 'none';
+  });
+  if (signInBtn) signInBtn.classList.toggle('active', tab === 'signin');
+  if (signUpBtn) signUpBtn.classList.toggle('active', tab === 'signup');
 };
 
-window.autofillPilotCredentials = function() {
-  const emailInput = document.getElementById('authEmail');
-  const passInput = document.getElementById('authPassword');
-  if (emailInput) emailInput.value = 'zonata.qa.step2@example.com';
-  if (passInput) passInput.value = 'Step2_Secure_QA_2026!';
-  if (typeof switchAuthTab === 'function') switchAuthTab('signin');
-  const signInForm = document.getElementById('signInForm');
-  if (signInForm) {
-    signInForm.dispatchEvent(new Event('submit', { cancelable: true }));
+window.autofillPilotCredentials = function() {};
+
+window.handleVerifyEmailSubmit = async function(e) {
+  e.preventDefault();
+  const tok = (document.getElementById('verifyEmailTokenInput')?.value || '').trim();
+  const res = await fetch('/api/auth/verify-email', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: tok }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showToast(data.detail || data.error || 'Email verification failed.', 'error');
+    return;
+  }
+  showToast('Email verified. Please sign in.', 'success');
+  const emailField = document.getElementById('authEmail');
+  if (emailField && data.email) emailField.value = data.email;
+  switchAuthTab('signin');
+};
+
+window.handleForgotPasswordSubmit = async function(e) {
+  e.preventDefault();
+  const email = (document.getElementById('forgotEmailInput')?.value || '').trim();
+  const res = await fetch('/api/auth/forgot-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  });
+  const data = await res.json().catch(() => ({}));
+  showToast(data.message || 'Check your email for reset instructions.', 'info');
+  switchAuthTab('reset');
+};
+
+window.handleResetPasswordSubmit = async function(e) {
+  e.preventDefault();
+  const token = (document.getElementById('resetTokenInput')?.value || '').trim();
+  const new_password = document.getElementById('resetNewPasswordInput')?.value || '';
+  const res = await fetch('/api/auth/reset-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, new_password }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showToast(data.detail || data.error || 'Password reset failed.', 'error');
+    return;
+  }
+  showToast('Password updated. All previous sessions revoked. Sign in now.', 'success');
+  switchAuthTab('signin');
+};
+
+window.handleTwoStepComplete = async function(e) {
+  e.preventDefault();
+  const challenge_token = document.getElementById('twoStepChallengeToken')?.value || '';
+  const code = (document.getElementById('twoStepCodeInput')?.value || '').trim();
+  const res = await fetch('/api/auth/two-step/complete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ challenge_token, code }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showToast(data.detail || data.error || 'Two-step verification failed.', 'error');
+    return;
+  }
+  saveSession(data.user);
+  renderApp();
+  showToast('Signed in cleanly with two-step verification.', 'success');
+};
+
+function _b64urlToBuf(str) {
+  const pad = '='.repeat((4 - (str.length % 4)) % 4);
+  const b64 = (str + pad).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(b64);
+  const arr = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
+  return arr.buffer;
+}
+
+function _bufToB64url(buf) {
+  const arr = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < arr.length; i++) s += String.fromCharCode(arr[i]);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+window.handlePasskeyLogin = async function() {
+  if (!window.PublicKeyCredential || !navigator.credentials) {
+    showToast('Passkeys require a WebAuthn-capable browser over HTTPS/localhost.', 'info');
+    return;
+  }
+  try {
+    const email = (document.getElementById('authEmail')?.value || '').trim();
+    const optRes = await fetch('/api/auth/passkey/login/options', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+    const opts = await optRes.json();
+    const assertion = await navigator.credentials.get({
+      publicKey: {
+        challenge: _b64urlToBuf(opts.challenge),
+        rpId: opts.rpId,
+        timeout: opts.timeout || 60000,
+        allowCredentials: (opts.allowCredentials || []).map((c) => ({
+          type: 'public-key',
+          id: _b64urlToBuf(c.id),
+        })),
+      },
+    });
+    const verRes = await fetch('/api/auth/passkey/login/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challenge_id: opts.challenge_id,
+        credential_id: _bufToB64url(assertion.rawId),
+        client_data_json_b64: _bufToB64url(assertion.response.clientDataJSON),
+        authenticator_data_b64: _bufToB64url(assertion.response.authenticatorData),
+        signature_b64: _bufToB64url(assertion.response.signature),
+      }),
+    });
+    const verData = await verRes.json();
+    if (!verRes.ok) {
+      showToast(verData.error || 'Passkey sign-in failed.', 'error');
+      return;
+    }
+    saveSession(verData.user);
+    renderApp();
+    showToast('Authenticated via Passkey!', 'success');
+  } catch (err) {
+    showToast(`Passkey error: ${err.message}`, 'error');
   }
 };
 
@@ -1413,7 +1659,11 @@ window.handleAuthSubmit = async function(e, type) {
       const name = document.getElementById('newHostName').value.trim();
       const email = document.getElementById('newHostEmail').value.trim();
       const password = document.getElementById('newHostPassword').value;
-      payload = { name, email, password };
+      const country = (document.getElementById('newCountry')?.value || 'US').trim();
+      const currency = (document.getElementById('newCurrency')?.value || 'USD').trim();
+      const timezone = (document.getElementById('newTimezone')?.value || _defaultTimezone()).trim();
+      const industry = (document.getElementById('newIndustry')?.value || 'Software').trim();
+      payload = { name, email, password, country, currency, timezone, industry, enforce_email_verification: true };
     }
 
     const res = await fetch(endpoint, {
@@ -1447,7 +1697,23 @@ window.handleAuthSubmit = async function(e, type) {
       return;
     }
 
-    saveSession(data.user, data.token);
+    if (data.requires_two_step && data.challenge_token) {
+      const chInput = document.getElementById('twoStepChallengeToken');
+      if (chInput) chInput.value = data.challenge_token;
+      switchAuthTab('twostep');
+      showToast('Enter your 6-digit two-step authenticator code.', 'info');
+      return;
+    }
+
+    if (data.requires_email_verification) {
+      const lbl = document.getElementById('verifyEmailAddrLabel');
+      if (lbl && data.user && data.user.email) lbl.textContent = data.user.email;
+      switchAuthTab('verify');
+      showToast('Account created! Enter your email verification code to continue.', 'success');
+      return;
+    }
+
+    saveSession(data.user);
     if (window.CurrentCompanyContext && typeof window.CurrentCompanyContext.refresh === 'function') {
       window.CurrentCompanyContext.refresh();
     }

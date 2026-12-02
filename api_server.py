@@ -554,7 +554,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 self.send_header("Access-Control-Allow-Credentials", "true")
                 self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS, PUT, DELETE, PATCH")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Tenant-ID, X-Company-ID, X-Request-ID, X-Correlation-ID")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Tenant-ID, X-Company-ID, X-Request-ID, X-Correlation-ID, X-CSRF-Token")
 
     def _get_client_ip(self) -> str:
         """
@@ -632,18 +632,85 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             return True
         return False
 
+    def _get_cookies(self) -> Dict[str, str]:
+        import http.cookies
+        raw = self.headers.get("Cookie", "")
+        out: Dict[str, str] = {}
+        if not raw:
+            return out
+        jar = http.cookies.SimpleCookie()
+        try:
+            jar.load(raw)
+            for k, m in jar.items():
+                out[k] = urllib.parse.unquote(m.value)
+        except Exception:
+            for part in raw.split(";"):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    out[k.strip()] = urllib.parse.unquote(v.strip().strip('"'))
+        return out
+
+    def _is_https_request(self) -> bool:
+        proto = self.headers.get("X-Forwarded-Proto", "").lower().strip()
+        return (
+            proto == "https"
+            or os.environ.get("ZONATA_COOKIE_SECURE", "0") == "1"
+            or "render.com" in self.headers.get("Host", "").lower()
+        )
+
+    def _build_session_cookie_headers(self, bundle: Dict[str, Any]) -> Dict[str, List[str]]:
+        sec = "; Secure" if self._is_https_request() else ""
+        access_max = int(bundle.get("expires_in", 900))
+        refresh_max = int(bundle.get("refresh_expires_in", 86400 * 30))
+        enc_access = urllib.parse.quote(str(bundle["access_token"]), safe="")
+        enc_refresh = urllib.parse.quote(str(bundle["refresh_token"]), safe="")
+        enc_csrf = urllib.parse.quote(str(bundle["csrf_token"]), safe="")
+        cookies = [
+            f"zonata_access_token={enc_access}; Path=/; Max-Age={access_max}; HttpOnly; SameSite=Lax{sec}",
+            f"zonata_refresh_token={enc_refresh}; Path=/; Max-Age={refresh_max}; HttpOnly; SameSite=Lax{sec}",
+            f"zonata_csrf_token={enc_csrf}; Path=/; Max-Age={refresh_max}; SameSite=Lax{sec}",
+        ]
+        return {"Set-Cookie": cookies}
+
+    def _build_clear_cookie_headers(self) -> Dict[str, List[str]]:
+        sec = "; Secure" if self._is_https_request() else ""
+        return {
+            "Set-Cookie": [
+                f"zonata_access_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax{sec}",
+                f"zonata_refresh_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax{sec}",
+                f"zonata_csrf_token=; Path=/; Max-Age=0; SameSite=Lax{sec}",
+            ]
+        }
+
+    def _safe_auth_error(self, msg: str, status: int = 500, code: str = "AUTH_INTERNAL_ERROR"):
+        corr_id = f"err_{uuid.uuid4().hex[:12]}"
+        logger.exception("[%s] %s", corr_id, msg)
+        self._send_json(
+            {"error": "Authentication request failed", "error_code": code, "correlation_id": corr_id},
+            status=status,
+        )
+
     def _get_auth_context(self) -> Dict[str, Any]:
         """
         Constitutional Invariant: UNAUTHENTICATED REQUEST != TENANT IDENTITY.
-        Extracts and cryptographically verifies Bearer token, enforcing tenant isolation.
+        Extracts and cryptographically verifies Bearer token or HttpOnly session cookie,
+        enforcing tenant isolation and CSRF validation on cookie-authenticated mutations.
         Fails closed on missing or invalid tokens.
         """
         auth_header = self.headers.get("Authorization", "")
         token = ""
+        via_cookie = False
         if auth_header.startswith("Bearer "):
             token = auth_header[7:].strip()
         elif auth_header:
             token = auth_header.strip()
+
+        cookies = self._get_cookies()
+        if not token:
+            cookie_tok = cookies.get("zonata_access_token", "").strip()
+            if cookie_tok:
+                token = cookie_tok
+                via_cookie = True
 
         payload = UserManager.verify_token(token) if token else None
 
@@ -654,6 +721,14 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         requested_tenant = header_tenant or param_tenant
 
         if payload:
+            if via_cookie and getattr(self, "command", "GET") in ("POST", "PUT", "PATCH", "DELETE"):
+                from core.auth import SessionManager
+                csrf_hdr = (self.headers.get("X-CSRF-Token") or "").strip()
+                csrf_cookie = (cookies.get("zonata_csrf_token") or "").strip()
+                sid = str(payload.get("sid") or "")
+                if not csrf_hdr or not csrf_cookie or not hmac.compare_digest(csrf_hdr, csrf_cookie) or (sid and not SessionManager.verify_csrf(csrf_hdr, sid)):
+                    raise AuthExceptions.AuthorizationError("CSRF_VALIDATION_FAILED: Missing or invalid CSRF token")
+
             token_tenant = payload.get("tenant_id")
             if requested_tenant and requested_tenant != token_tenant and payload.get("role") != UserRole.GLOBAL_ADMIN:
                 raise AuthExceptions.TenantIsolationViolation(
@@ -926,9 +1001,15 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self';")
             self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
             self.send_header("X-Request-ID", req_id)
+            if str(getattr(self, "path", "")).startswith("/api/auth/"):
+                self.send_header("Cache-Control", "no-store")
             if headers:
                 for k, v in headers.items():
-                    self.send_header(k, str(v))
+                    if isinstance(v, (list, tuple)):
+                        for item in v:
+                            self.send_header(k, str(item))
+                    else:
+                        self.send_header(k, str(v))
             elif getattr(self, "_last_rate_limit_headers", None):
                 for k, v in self._last_rate_limit_headers.items():
                     self.send_header(k, str(v))
@@ -1185,8 +1266,21 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         if path == "/api/auth/csrf":
             import secrets
-            token = secrets.token_hex(32)
-            self._send_json({"csrf_token": token, "timestamp": time.time()})
+            token = self._get_cookies().get("zonata_csrf_token") or secrets.token_hex(32)
+            sec = "; Secure" if self._is_https_request() else ""
+            self._send_json(
+                {"csrf_token": token, "timestamp": time.time()},
+                headers={"Set-Cookie": f"zonata_csrf_token={token}; Path=/; Max-Age=2592000; SameSite=Lax{sec}"},
+            )
+            return
+
+        if path == "/api/auth/test-outbox":
+            from core.auth import _is_test_outbox_allowed, get_test_outbox_messages
+            if not _is_test_outbox_allowed():
+                self._send_json({"error": "Endpoint not found"}, status=404)
+                return
+            email_q = query_params.get("email", [None])[0]
+            self._send_json({"messages": get_test_outbox_messages(email_q)})
             return
 
         # Google OAuth / Enterprise SSO Public Endpoints
@@ -1216,10 +1310,12 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     "code": "OAUTH_NOT_CONFIGURED"
                 }, status=503)
                 return
+            from core.auth import OAuthStateManager
             host_header = self.headers.get("Host", "localhost")
             proto = self.headers.get("X-Forwarded-Proto", "https" if "render.com" in host_header else "http")
             redirect_uri = f"{proto}://{host_header}/api/auth/oauth/google/callback"
-            state_val = uuid.uuid4().hex
+            state_val = OAuthStateManager.create_state("/")
+            sec = "; Secure" if self._is_https_request() else ""
             scope = urllib.parse.quote("openid email profile")
             google_auth_url = (
                 f"https://accounts.google.com/o/oauth2/v2/auth"
@@ -1227,18 +1323,29 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 f"&client_id={urllib.parse.quote(client_id)}"
                 f"&redirect_uri={urllib.parse.quote(redirect_uri)}"
                 f"&scope={scope}"
-                f"&state={state_val}"
+                f"&state={urllib.parse.quote(state_val)}"
                 f"&prompt=select_account"
             )
             self.send_response(302)
+            self.send_header("Set-Cookie", f"zonata_oauth_state={state_val}; Path=/; Max-Age=600; HttpOnly; SameSite=Lax{sec}")
             self.send_header("Location", google_auth_url)
             self.end_headers()
             return
 
         if path == "/api/auth/oauth/google/callback":
+            from core.auth import OAuthStateManager, SessionManager
             code = query_params.get("code", [""])[0]
+            state_param = query_params.get("state", [""])[0]
+            state_cookie = self._get_cookies().get("zonata_oauth_state", "")
             client_id = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
             client_secret = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
+            if not OAuthStateManager.consume_state(state_param, state_cookie):
+                self._send_json({
+                    "error": "Forbidden",
+                    "detail": "OAuth state validation failed (missing, expired, or forged state).",
+                    "code": "OAUTH_STATE_CSRF_FAILED",
+                }, status=403)
+                return
             if not code or not client_id or not client_secret:
                 err_msg = query_params.get("error", ["OAuth exchange failed: missing credentials or authorization code"])[0]
                 self.send_response(302)
@@ -1269,22 +1376,34 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     user_info = json.loads(u_resp.read().decode("utf-8"))
 
                 email = user_info.get("email", "").strip().lower()
+                email_verified = bool(user_info.get("email_verified"))
                 name = user_info.get("name") or user_info.get("given_name") or (email.split("@")[0] if "@" in email else "Host")
 
-                if not email:
-                    raise RuntimeError("Google profile did not contain a verified email address.")
+                if not email or not email_verified:
+                    self._send_json({
+                        "error": "Forbidden",
+                        "detail": "Google account must have a verified email address.",
+                        "code": "EMAIL_NOT_VERIFIED",
+                    }, status=403)
+                    return
 
                 with db.get_connection() as conn:
                     existing_user = conn.execute(
-                        "SELECT user_id, tenant_id, role, company_id FROM users WHERE email = ? AND status = 'ACTIVE'",
+                        "SELECT user_id, tenant_id, role, principal_type FROM users WHERE email = ? AND status = 'ACTIVE'",
                         (email,)
                     ).fetchone()
 
                 if existing_user:
-                    user_id = existing_user["user_id"]
-                    tenant_id = existing_user["tenant_id"]
-                    role = existing_user["role"]
-                    company_id = existing_user["company_id"] or f"comp_{tenant_id}"
+                    eu = dict(existing_user)
+                    if str(eu.get("principal_type") or "HUMAN").upper() in ("AI_EMPLOYEE", "AGENT", "SYSTEM_AGENT"):
+                        self._send_json({"error": "Forbidden", "detail": "Non-human principals cannot sign in via SSO."}, status=403)
+                        return
+                    user_id = eu["user_id"]
+                    tenant_id = eu["tenant_id"]
+                    role = eu["role"]
+                    with db.get_connection() as conn:
+                        crow = conn.execute("SELECT company_id FROM companies WHERE tenant_id = ? LIMIT 1", (tenant_id,)).fetchone()
+                    company_id = dict(crow)["company_id"] if crow else f"comp_{tenant_id}"
                 else:
                     tenant = TenantManager.create_tenant(name=f"{name} Enterprise", plan="ENTERPRISE")
                     tenant_id = tenant["tenant_id"]
@@ -1296,7 +1415,9 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                         name=name,
                         password=oauth_pw,
                         role=UserRole.OWNER,
-                        company_id=company_id
+                        company_id=company_id,
+                        principal_type="HUMAN",
+                        email_verified=1,
                     )
                     user_id = user["user_id"]
                     role = UserRole.OWNER
@@ -1308,7 +1429,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                                 company_id, tenant_id, name, country, industry,
                                 company_type, status, currency, timezone, revenue,
                                 cost, contribution, created_at
-                            ) VALUES (?, ?, ?, 'US', 'Enterprise Cloud & SaaS', 'EXISTING', 'OPERATIONAL', '$', 'UTC', 0.0, 0.0, 0.0, ?)
+                            ) VALUES (?, ?, ?, 'US', 'General Operations', 'EXISTING', 'OPERATIONAL', 'USD', 'UTC', 0.0, 0.0, 0.0, ?)
                             ON CONFLICT (company_id) DO NOTHING
                             """,
                             (company_id, tenant_id, f"{name} Enterprise", now)
@@ -1322,17 +1443,29 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     "email": email,
                     "name": name,
                     "role": role,
+                    "principal_type": "HUMAN",
                     "permissions": ["*"] if role == UserRole.OWNER else ["read", "execute"]
                 }
-                token = UserManager.generate_token(user_data, expires_in_seconds=86400 * 7)
+                session_bundle = SessionManager.create_session(
+                    user_data,
+                    auth_method="google_oauth",
+                    ip_address=self._get_client_ip(),
+                    user_agent=self.headers.get("User-Agent"),
+                )
+                cookie_hdrs = self._build_session_cookie_headers(session_bundle)
+                sec = "; Secure" if self._is_https_request() else ""
                 self.send_response(302)
-                self.send_header("Location", f"/?token={urllib.parse.quote(token)}")
+                for c in cookie_hdrs["Set-Cookie"]:
+                    self.send_header("Set-Cookie", c)
+                self.send_header("Set-Cookie", f"zonata_oauth_state=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax{sec}")
+                self.send_header("Location", "/")
                 self.end_headers()
                 return
-            except Exception as e:
-                logger.exception(f"Google OAuth callback error: {e}")
+            except Exception:
+                corr_id = f"err_{uuid.uuid4().hex[:12]}"
+                logger.exception("[%s] Google OAuth callback error", corr_id)
                 self.send_response(302)
-                self.send_header("Location", f"/?error={urllib.parse.quote(f'SSO authentication failed: {str(e)}')}")
+                self.send_header("Location", f"/?error={urllib.parse.quote('SSO authentication failed')}&correlation_id={corr_id}")
                 self.end_headers()
                 return
 
@@ -1427,6 +1560,9 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
         except AuthExceptions.TenantIsolationViolation as e:
             self._send_json({"error": "Forbidden", "detail": str(e), "security_event": "TENANT_SPOOFING_ATTEMPT"}, status=403)
+            return
+        except AuthExceptions.AuthorizationError as e:
+            self._send_json({"error": "Forbidden", "detail": str(e)}, status=403)
             return
 
         if not self._enforce_tenant_fairness(path, "GET", auth_context=auth_context):
@@ -1607,6 +1743,65 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 self._send_json({"authenticated": True, "context": ctx})
             except AuthExceptions.AuthenticationError as e:
                 self._send_json({"authenticated": False, "error": str(e)}, status=401)
+            except AuthExceptions.AuthorizationError as e:
+                self._send_json({"authenticated": False, "error": str(e)}, status=403)
+            return
+
+        if path == "/api/auth/sessions":
+            from core.auth import SessionManager
+            sessions = SessionManager.list_sessions(
+                str(auth_context.get("user_id") or ""),
+                str(auth_context.get("tenant_id") or ""),
+                auth_context.get("sid"),
+            )
+            self._send_json({"sessions": sessions})
+            return
+
+        if path == "/api/auth/passkeys":
+            uid = str(auth_context.get("user_id") or "")
+            with db.get_connection() as conn:
+                rows = conn.execute(
+                    "SELECT credential_id, label, algorithm, rp_id, sign_count, created_at, last_used_at FROM user_passkeys WHERE user_id = ? AND revoked_at IS NULL",
+                    (uid,),
+                ).fetchall()
+            self._send_json({"passkeys": [dict(r) for r in rows]})
+            return
+
+        if path == "/api/auth/invitations":
+            if auth_context.get("role") not in (UserRole.OWNER, UserRole.EXECUTIVE, UserRole.GLOBAL_ADMIN):
+                self._send_json({"error": "Forbidden"}, status=403)
+                return
+            with db.get_connection() as conn:
+                rows = conn.execute(
+                    "SELECT invitation_id, tenant_id, company_id, email, role, principal_type, status, expires_at, accepted_at, created_at FROM tenant_invitations WHERE tenant_id = ? ORDER BY created_at DESC",
+                    (tenant_id,),
+                ).fetchall()
+            self._send_json({"invitations": [dict(r) for r in rows]})
+            return
+
+        if path == "/api/auth/principals":
+            ais = []
+            with db.get_connection() as conn:
+                humans = conn.execute(
+                    "SELECT user_id, tenant_id, email, name, role, status, COALESCE(principal_type, 'HUMAN') AS principal_type, email_verified, created_at FROM users WHERE tenant_id = ?",
+                    (tenant_id,),
+                ).fetchall()
+                try:
+                    ais = conn.execute(
+                        "SELECT identity_id, identity_type, display_name, roles, status FROM enterprise_identities WHERE tenant_id = ?",
+                        (tenant_id,),
+                    ).fetchall()
+                except Exception:
+                    ais = []
+            self._send_json({
+                "human_employees": [dict(h) for h in humans if str(dict(h).get("principal_type") or "HUMAN").upper() == "HUMAN"],
+                "ai_employees": [dict(a) for a in ais],
+            })
+            return
+
+        if path == "/api/auth/account/export":
+            from core.auth import AccountLifecycleManager
+            self._send_json(AccountLifecycleManager.export_account(auth_context))
             return
 
         # The account's own two-step state (never another account's).
@@ -2165,7 +2360,11 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         elif path == "/api/tenants":
-            tenants = TenantManager.list_tenants()
+            if auth_context.get("role") == UserRole.GLOBAL_ADMIN:
+                tenants = TenantManager.list_tenants()
+            else:
+                t = TenantManager.get_tenant(tenant_id)
+                tenants = [t] if t else []
             self._send_json({"tenants": tenants})
             return
 
@@ -4350,139 +4549,279 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         # Public Authentication & Token Issuance Endpoints
         if path in ("/api/auth/token", "/api/auth/login"):
-            client_ip = self._get_client_ip()
-            email = req_data.get("email", "").strip()
-            from core.auth import RateLimiter
-            allowed, retry_after, axis = RateLimiter.rate_limit_ip_and_account(
-                client_ip,
-                email if email else None,
-                max_ip_requests=25,
-                max_account_requests=5,
-                window_seconds=60.0
-            )
-            if not allowed:
-                detail_msg = f"Rate limit exceeded on {axis.lower().replace('_', ' ')}. Try again in {retry_after}s."
-                self._send_json({"error": "Too Many Requests", "detail": detail_msg}, status=429)
-                return
-
-            email = req_data.get("email", "").strip()
-            req_tenant = req_data.get("tenant_id")
-            password = req_data.get("password")
-            bootstrap_key = req_data.get("bootstrap_key") or req_data.get("secret")
-
-            target_user = None
-            target_tenant = None
-            target_role = None
-            target_company = "comp_primary"
-
-            # 1. Try real credential-based authentication
-            if email and password:
-                ok, user_dict, msg = UserManager.authenticate_user(email, password, tenant_id=req_tenant)
-                if ok and user_dict:
-                    target_user = user_dict["user_id"]
-                    target_tenant = user_dict["tenant_id"]
-                    target_role = user_dict["role"]
-                    target_company = user_dict.get("company_id", "comp_primary")
-                else:
-                    self._send_json({"error": "Unauthorized", "detail": msg}, status=401)
+            try:
+                from core.auth import RateLimiter, SessionManager
+                client_ip = self._get_client_ip()
+                email = req_data.get("email", "").strip().lower()
+                allowed, retry_after, axis = RateLimiter.rate_limit_ip_and_account(
+                    client_ip,
+                    f"login:{email}" if email else None,
+                    max_ip_requests=25,
+                    max_account_requests=5,
+                    window_seconds=60.0
+                )
+                if not allowed:
+                    detail_msg = f"Rate limit exceeded on {axis.lower().replace('_', ' ')}. Try again in {retry_after}s."
+                    self._send_json({"error": "Too Many Requests", "detail": detail_msg}, status=429)
                     return
 
-            # 2. Administrative bootstrap path with strict production lockout & audit
-            elif bootstrap_key and req_tenant:
-                is_prod = is_production_mode()
-                if is_prod:
-                    allow_bootstrap = (os.environ.get("ZONATA_ALLOW_BOOTSTRAP_PROVISIONING", "0") == "1")
-                    if not allow_bootstrap:
-                        self._send_json({
-                            "error": "Forbidden",
-                            "detail": "Administrative bootstrap token minting is strictly locked out in production mode. Initial owner setup requires explicit bootstrap provisioning authorization or registered credentials."
-                        }, status=403)
+                req_tenant = req_data.get("tenant_id")
+                password = req_data.get("password")
+                bootstrap_key = req_data.get("bootstrap_key") or req_data.get("secret")
+                totp_code = req_data.get("totp_code")
+
+                target_user = None
+                target_tenant = None
+                target_role = None
+                target_company = "comp_primary"
+                target_name = None
+                principal_type = "HUMAN"
+
+                if email and password:
+                    ok, user_dict, msg = UserManager.authenticate_user(email, password, tenant_id=req_tenant)
+                    if ok and user_dict:
+                        target_user = user_dict["user_id"]
+                        target_tenant = user_dict["tenant_id"]
+                        target_role = user_dict["role"]
+                        target_name = user_dict.get("name")
+                        principal_type = user_dict.get("principal_type") or "HUMAN"
+                        with db.get_connection() as conn:
+                            crow = conn.execute(
+                                "SELECT company_id FROM companies WHERE tenant_id = ? LIMIT 1",
+                                (target_tenant,),
+                            ).fetchone()
+                        target_company = (dict(crow)["company_id"] if crow else None) or user_dict.get("company_id", f"comp_{target_tenant}")
+                    else:
+                        status_code = 403 if ("EMAIL_NOT_VERIFIED" in msg or "AI employees" in msg) else 401
+                        self._send_json({"error": "Forbidden" if status_code == 403 else "Unauthorized", "detail": msg}, status=status_code)
                         return
 
-                    configured_secret = os.environ.get("ZONATA_BOOTSTRAP_SECRET", "")
-                    if len(configured_secret.strip()) < 32:
-                        self._send_json({
-                            "error": "Forbidden",
-                            "detail": "Production Sovereign Security Violation: ZONATA_BOOTSTRAP_SECRET must be explicitly configured with at least 32 high-entropy characters."
-                        }, status=403)
+                elif bootstrap_key and req_tenant:
+                    is_prod = is_production_mode()
+                    if is_prod:
+                        allow_bootstrap = (os.environ.get("ZONATA_ALLOW_BOOTSTRAP_PROVISIONING", "0") == "1")
+                        if not allow_bootstrap:
+                            self._send_json({
+                                "error": "Forbidden",
+                                "detail": "Administrative bootstrap token minting is strictly locked out in production mode. Initial owner setup requires explicit bootstrap provisioning authorization or registered credentials."
+                            }, status=403)
+                            return
+
+                        configured_secret = os.environ.get("ZONATA_BOOTSTRAP_SECRET", "")
+                        if len(configured_secret.strip()) < 32:
+                            self._send_json({
+                                "error": "Forbidden",
+                                "detail": "Production Sovereign Security Violation: ZONATA_BOOTSTRAP_SECRET must be explicitly configured with at least 32 high-entropy characters."
+                            }, status=403)
+                            return
+
+                        window_sec = float(os.environ.get("ZONATA_BOOTSTRAP_WINDOW_SECONDS", "300"))
+                        if (time.time() - _SERVER_BOOT_TIME) > window_sec:
+                            self._send_json({
+                                "error": "Forbidden",
+                                "detail": "Administrative bootstrap provisioning window has expired. Bootstrap is permanently locked."
+                            }, status=403)
+                            return
+
+                        if req_tenant in _BOOTSTRAP_PROVISIONED_TENANTS:
+                            self._send_json({
+                                "error": "Forbidden",
+                                "detail": f"Administrative bootstrap has already been executed for tenant '{req_tenant}'. Repeated bootstrap is locked."
+                            }, status=403)
+                            return
+
+                        if not hmac.compare_digest(bootstrap_key, configured_secret):
+                            self._send_json({"error": "Unauthorized", "detail": "Invalid bootstrap credentials"}, status=401)
+                            return
+
+                        _BOOTSTRAP_PROVISIONED_TENANTS.add(req_tenant)
+                        target_tenant = req_tenant
+                        target_user = req_data.get("user_id", f"usr_{uuid.uuid4().hex[:8]}")
+                        target_role = req_data.get("role", UserRole.OWNER)
+                        target_company = req_data.get("company_id") or f"comp_{req_tenant}"
+                    else:
+                        from core.auth import get_auth_secret_key
+                        auth_secret = get_auth_secret_key().decode("utf-8", errors="ignore")
+                        cfg_secret = os.environ.get("ZONATA_BOOTSTRAP_SECRET", "")
+                        is_valid = False
+                        if cfg_secret and hmac.compare_digest(bootstrap_key, cfg_secret):
+                            is_valid = True
+                        elif auth_secret and hmac.compare_digest(bootstrap_key, auth_secret):
+                            is_valid = True
+
+                        if not is_valid:
+                            self._send_json({"error": "Unauthorized", "detail": "Invalid bootstrap credentials"}, status=401)
+                            return
+
+                        target_tenant = req_tenant
+                        target_user = req_data.get("user_id", f"usr_{uuid.uuid4().hex[:8]}")
+                        target_role = req_data.get("role", UserRole.OWNER)
+                        target_company = req_data.get("company_id") or f"comp_{req_tenant}"
+
+                if not target_user:
+                    self._send_json({
+                        "error": "Unauthorized",
+                        "detail": "Invalid credentials or user not enrolled in tenant"
+                    }, status=401)
+                    return
+
+                user_data = {
+                    "user_id": target_user,
+                    "tenant_id": target_tenant,
+                    "company_id": target_company,
+                    "email": email or f"{target_user}@{target_tenant}.zonata",
+                    "name": target_name or email or target_user,
+                    "role": target_role,
+                    "principal_type": principal_type,
+                    "permissions": ["*"] if target_role == UserRole.OWNER else ["read", "execute"]
+                }
+
+                # Check TOTP Two-Step enforcement when user logs in by password
+                mfa_verified = False
+                if email and password:
+                    try:
+                        from core.two_step import TwoStepService, TwoStepError
+                        ts = TwoStepService()
+                        if ts.status(target_user).get("enabled"):
+                            if totp_code:
+                                ok_ts, reason_ts = ts.verify_code(target_user, str(totp_code))
+                                if not ok_ts:
+                                    st_ts = 429 if reason_ts == "TWO_STEP_LOCKED" else 403
+                                    self._send_json({"error": "INVALID_TWO_STEP_CODE", "detail": f"Two-step verification failed ({reason_ts})."}, status=st_ts)
+                                    return
+                                mfa_verified = True
+                            else:
+                                ch_tok = UserManager.generate_token(user_data, expires_in_seconds=300, purpose="two_step_challenge")
+                                self._send_json({
+                                    "requires_two_step": True,
+                                    "challenge_token": ch_tok,
+                                    "methods": ["totp"],
+                                })
+                                return
+                    except TwoStepError as tse:
+                        self._send_json({"error": tse.code, "detail": tse.message}, status=tse.status)
                         return
 
-                    window_sec = float(os.environ.get("ZONATA_BOOTSTRAP_WINDOW_SECONDS", "300"))
-                    if (time.time() - _SERVER_BOOT_TIME) > window_sec:
-                        self._send_json({
-                            "error": "Forbidden",
-                            "detail": "Administrative bootstrap provisioning window has expired. Bootstrap is permanently locked."
-                        }, status=403)
-                        return
-
-                    if req_tenant in _BOOTSTRAP_PROVISIONED_TENANTS:
-                        self._send_json({
-                            "error": "Forbidden",
-                            "detail": f"Administrative bootstrap has already been executed for tenant '{req_tenant}'. Repeated bootstrap is locked."
-                        }, status=403)
-                        return
-
-                    if not hmac.compare_digest(bootstrap_key, configured_secret):
-                        self._send_json({"error": "Unauthorized", "detail": "Invalid bootstrap credentials"}, status=401)
-                        return
-
-                    _BOOTSTRAP_PROVISIONED_TENANTS.add(req_tenant)
-                    target_tenant = req_tenant
-                    target_user = req_data.get("user_id", f"usr_{uuid.uuid4().hex[:8]}")
-                    target_role = req_data.get("role", UserRole.OWNER)
-                    target_company = req_data.get("company_id") or f"comp_{req_tenant}"
-                else:
-                    # Non-production (development / test mode)
-                    from core.auth import get_auth_secret_key
-                    auth_secret = get_auth_secret_key().decode("utf-8", errors="ignore")
-                    cfg_secret = os.environ.get("ZONATA_BOOTSTRAP_SECRET", "")
-                    is_valid = False
-                    if cfg_secret and hmac.compare_digest(bootstrap_key, cfg_secret):
-                        is_valid = True
-                    elif auth_secret and hmac.compare_digest(bootstrap_key, auth_secret):
-                        is_valid = True
-
-                    if not is_valid:
-                        self._send_json({"error": "Unauthorized", "detail": "Invalid bootstrap credentials"}, status=401)
-                        return
-
-                    target_tenant = req_tenant
-                    target_user = req_data.get("user_id", f"usr_{uuid.uuid4().hex[:8]}")
-                    target_role = req_data.get("role", UserRole.OWNER)
-                    target_company = req_data.get("company_id") or f"comp_{req_tenant}"
-
-            if not target_user:
+                session_bundle = SessionManager.create_session(
+                    user_data,
+                    auth_method="bootstrap" if bootstrap_key else "password",
+                    device_label=str(req_data.get("device_label") or "Web Client")[:64],
+                    ip_address=client_ip,
+                    user_agent=self.headers.get("User-Agent"),
+                    mfa_verified=mfa_verified,
+                )
+                cookie_hdrs = self._build_session_cookie_headers(session_bundle)
                 self._send_json({
-                    "error": "Unauthorized",
-                    "detail": "Invalid credentials or user not enrolled in tenant"
-                }, status=401)
+                    "token": session_bundle["access_token"],
+                    "token_type": "Bearer",
+                    "expires_in": session_bundle["expires_in"],
+                    "session_id": session_bundle["session_id"],
+                    "csrf_token": session_bundle["csrf_token"],
+                    "user": user_data,
+                }, headers=cookie_hdrs)
+                return
+            except Exception as e:
+                self._safe_auth_error(f"Unhandled login error: {e}")
                 return
 
-            user_data = {
-                "user_id": target_user,
-                "tenant_id": target_tenant,
-                "company_id": target_company,
-                "email": email or f"{target_user}@{target_tenant}.zonata",
-                "role": target_role,
-                "permissions": ["*"] if target_role == UserRole.OWNER else ["read", "execute"]
-            }
-            token = UserManager.generate_token(user_data, expires_in_seconds=86400 * 7)
-            self._send_json({
-                "token": token,
-                "token_type": "Bearer",
-                "expires_in": 86400 * 7,
-                "user": user_data
-            })
-            return
+        elif path == "/api/auth/two-step/complete":
+            try:
+                from core.auth import SessionManager
+                from core.two_step import TwoStepService, TwoStepError
+                ch_tok = str(req_data.get("challenge_token") or "")
+                code = str(req_data.get("code") or "")
+                ch_ctx = UserManager.verify_token(ch_tok, expected_purpose="two_step_challenge")
+                if not ch_ctx:
+                    self._send_json({"error": "Unauthorized", "detail": "Invalid or expired two-step challenge"}, status=401)
+                    return
+                ts = TwoStepService()
+                ok_ts, reason_ts = ts.verify_code(str(ch_ctx["user_id"]), code)
+                if not ok_ts:
+                    st_ts = 429 if reason_ts == "TWO_STEP_LOCKED" else 403
+                    self._send_json({"error": "INVALID_TWO_STEP_CODE", "detail": f"Invalid two-step verification code ({reason_ts})."}, status=st_ts)
+                    return
+                TokenRevocationStore.revoke(str(ch_ctx["token_id"]))
+                user_data = {
+                    "user_id": ch_ctx["user_id"],
+                    "tenant_id": ch_ctx["tenant_id"],
+                    "company_id": ch_ctx.get("company_id", f"comp_{ch_ctx['tenant_id']}"),
+                    "role": ch_ctx.get("role", UserRole.OWNER),
+                    "principal_type": ch_ctx.get("principal_type", "HUMAN"),
+                    "permissions": ch_ctx.get("permissions", ["*"]),
+                }
+                session_bundle = SessionManager.create_session(
+                    user_data,
+                    auth_method="password+totp",
+                    ip_address=self._get_client_ip(),
+                    user_agent=self.headers.get("User-Agent"),
+                    mfa_verified=True,
+                )
+                self._send_json({
+                    "token": session_bundle["access_token"],
+                    "token_type": "Bearer",
+                    "expires_in": session_bundle["expires_in"],
+                    "session_id": session_bundle["session_id"],
+                    "csrf_token": session_bundle["csrf_token"],
+                    "user": user_data,
+                }, headers=self._build_session_cookie_headers(session_bundle))
+                return
+            except TwoStepError as tse:
+                self._send_json({"error": tse.code, "detail": tse.message}, status=tse.status)
+                return
+            except Exception as e:
+                self._safe_auth_error(f"Two-step completion error: {e}")
+                return
+
+        elif path == "/api/auth/refresh":
+            try:
+                from core.auth import SessionManager
+                cookies = self._get_cookies()
+                cookie_refresh = cookies.get("zonata_refresh_token", "").strip()
+                raw_refresh = str(req_data.get("refresh_token") or cookie_refresh or "").strip()
+                if cookie_refresh and not req_data.get("refresh_token"):
+                    csrf_hdr = (self.headers.get("X-CSRF-Token") or "").strip()
+                    csrf_cookie = cookies.get("zonata_csrf_token", "").strip()
+                    sess_lookup = SessionManager.get_session_by_refresh_token(cookie_refresh)
+                    sid_for_csrf = str((sess_lookup or {}).get("session_id") or "")
+                    if (
+                        not csrf_hdr
+                        or not csrf_cookie
+                        or not hmac.compare_digest(csrf_hdr, csrf_cookie)
+                        or (sid_for_csrf and not SessionManager.verify_csrf(csrf_hdr, sid_for_csrf))
+                        or (not sid_for_csrf)
+                    ):
+                        self._send_json({"error": "Forbidden", "detail": "CSRF token validation failed"}, status=403)
+                        return
+
+                ok, bundle, msg = SessionManager.rotate_refresh_token(raw_refresh)
+                if not ok or not bundle:
+                    self._send_json(
+                        {"error": "Unauthorized", "detail": msg},
+                        status=401,
+                        headers=self._build_clear_cookie_headers(),
+                    )
+                    return
+                self._send_json({
+                    "token": bundle["access_token"],
+                    "token_type": "Bearer",
+                    "expires_in": bundle["expires_in"],
+                    "session_id": bundle["session_id"],
+                    "csrf_token": bundle["csrf_token"],
+                    "user": bundle["user"],
+                }, headers=self._build_session_cookie_headers(bundle))
+                return
+            except Exception as e:
+                self._safe_auth_error(f"Token refresh error: {e}")
+                return
 
         elif path == "/api/auth/register":
             try:
+                from core.auth import RateLimiter, SessionManager, VerificationTokenManager
                 client_ip = self._get_client_ip()
                 email = req_data.get("email", "").strip().lower()
-                from core.auth import RateLimiter
                 allowed, retry_after, axis = RateLimiter.rate_limit_ip_and_account(
                     client_ip,
-                    email if email else None,
+                    f"reg:{email}" if email else None,
                     max_ip_requests=10,
                     max_account_requests=3,
                     window_seconds=60.0
@@ -4495,8 +4834,14 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 name = req_data.get("name", "").strip() or (email.split("@")[0] if "@" in email else "Host")
                 password = req_data.get("password", "")
                 tenant_name = req_data.get("tenant_name", "").strip() or f"{name} Enterprise"
+                country = str(req_data.get("country") or "US").strip().upper()[:16]
+                currency = str(req_data.get("currency") or "USD").strip()[:12]
+                tz_name = str(req_data.get("timezone") or "UTC").strip()[:64]
+                industry = str(req_data.get("industry") or "General Operations").strip()[:80]
+                enforce_verify = bool(req_data.get("enforce_email_verification")) or (
+                    os.environ.get("ZONATA_REQUIRE_VERIFIED_EMAIL", "0") == "1"
+                )
 
-                # Operating Envelope: Enforce organization limits (GA or Restricted Pilot)
                 is_pilot_mode = os.environ.get("ZONATA_PUBLIC_GA_MODE", "0") != "1" and os.environ.get("ZONATA_RESTRICTED_PILOT_MODE", "1") == "1"
                 max_orgs = int(os.environ.get("MAX_DESIGN_PARTNER_ORGS", "3" if is_pilot_mode else "100"))
                 if is_pilot_mode:
@@ -4542,7 +4887,6 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     }, status=409)
                     return
 
-                # Atomic tenant and credential provisioning
                 from core.auth import TenantManager
                 tenant = TenantManager.create_tenant(name=tenant_name, plan=plan)
                 tenant_id = tenant["tenant_id"]
@@ -4553,10 +4897,12 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     name=name,
                     password=password,
                     role=UserRole.OWNER,
-                    company_id=company_id
+                    company_id=company_id,
+                    principal_type="HUMAN",
+                    email_verified=0,
+                    require_verified_email=1 if enforce_verify else 0,
                 )
 
-                # Create default primary company entity for the new tenant
                 now = time.time()
                 with db.get_connection() as conn:
                     conn.execute(
@@ -4565,10 +4911,10 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                             company_id, tenant_id, name, country, industry,
                             company_type, status, currency, timezone, revenue,
                             cost, contribution, created_at
-                        ) VALUES (?, ?, ?, 'US', 'Enterprise Cloud & SaaS', 'EXISTING', 'OPERATIONAL', '$', 'UTC', 0.0, 0.0, 0.0, ?)
+                        ) VALUES (?, ?, ?, ?, ?, 'EXISTING', 'OPERATIONAL', ?, ?, 0.0, 0.0, 0.0, ?)
                         ON CONFLICT (company_id) DO NOTHING
                         """,
-                        (company_id, tenant_id, tenant_name, now)
+                        (company_id, tenant_id, tenant_name, country, industry, currency, tz_name, now)
                     )
                     if is_pilot_mode:
                         conn.execute(
@@ -4582,6 +4928,10 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                         )
                     conn.commit()
 
+                verif_info = VerificationTokenManager.issue_token(
+                    "EMAIL_VERIFY", user["user_id"], tenant_id, email, ttl_seconds=86400
+                )
+
                 user_data = {
                     "user_id": user["user_id"],
                     "tenant_id": tenant_id,
@@ -4589,46 +4939,265 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     "email": email,
                     "name": name,
                     "role": UserRole.OWNER,
+                    "principal_type": "HUMAN",
+                    "email_verified": False,
                     "permissions": ["*"]
                 }
-                token = UserManager.generate_token(user_data, expires_in_seconds=86400 * 7)
+
+                if enforce_verify:
+                    self._send_json({
+                        "requires_email_verification": True,
+                        "email_delivery_status": verif_info["delivery_status"],
+                        "user": user_data,
+                        "tenant": tenant,
+                    }, status=201)
+                    return
+
+                session_bundle = SessionManager.create_session(
+                    user_data,
+                    auth_method="register",
+                    ip_address=client_ip,
+                    user_agent=self.headers.get("User-Agent"),
+                )
                 self._send_json({
-                    "token": token,
+                    "token": session_bundle["access_token"],
                     "token_type": "Bearer",
-                    "expires_in": 86400 * 7,
+                    "expires_in": session_bundle["expires_in"],
+                    "session_id": session_bundle["session_id"],
+                    "csrf_token": session_bundle["csrf_token"],
+                    "email_delivery_status": verif_info["delivery_status"],
                     "user": user_data,
                     "tenant": tenant
-                }, status=201)
+                }, status=201, headers=self._build_session_cookie_headers(session_bundle))
                 return
             except Exception as e:
-                logger.exception(f"Unhandled registration error: {e}")
+                self._safe_auth_error(f"Unhandled registration error: {e}", status=500, code="REGISTRATION_ERROR")
+                return
+
+        elif path == "/api/auth/verify-email":
+            try:
+                from core.auth import VerificationTokenManager
+                raw_tok = str(req_data.get("token") or "")
+                rec = VerificationTokenManager.consume_token("EMAIL_VERIFY", raw_tok)
+                if not rec:
+                    self._send_json({"error": "Bad Request", "detail": "Verification link is invalid or expired"}, status=400)
+                    return
+                with db.get_connection() as conn:
+                    conn.execute(
+                        "UPDATE users SET email_verified = 1, email_verified_at = ? WHERE user_id = ? AND tenant_id = ?",
+                        (time.time(), rec["user_id"], rec["tenant_id"]),
+                    )
+                    conn.commit()
+                self._send_json({"verified": True, "email": rec["email"]})
+                return
+            except Exception as e:
+                self._safe_auth_error(f"Email verify error: {e}")
+                return
+
+        elif path == "/api/auth/verify-email/resend":
+            try:
+                from core.auth import VerificationTokenManager, RateLimiter
+                email = str(req_data.get("email") or "").strip().lower()
+                allowed, retry_after, _ = RateLimiter.rate_limit_ip_and_account(
+                    self._get_client_ip(), f"resend:{email}" if email else None, max_ip_requests=10, max_account_requests=3, window_seconds=60.0
+                )
+                if not allowed:
+                    self._send_json({"error": "Too Many Requests", "retry_after": retry_after}, status=429)
+                    return
+                with db.get_connection() as conn:
+                    urow = conn.execute("SELECT user_id, tenant_id, email_verified FROM users WHERE email = ? AND status = 'ACTIVE'", (email,)).fetchone()
+                if urow and not dict(urow).get("email_verified"):
+                    VerificationTokenManager.issue_token("EMAIL_VERIFY", dict(urow)["user_id"], dict(urow)["tenant_id"], email, ttl_seconds=86400)
+                self._send_json({"status": "ok", "message": "If an unverified account matches that email, a verification link has been sent."})
+                return
+            except Exception as e:
+                self._safe_auth_error(f"Resend verification error: {e}")
+                return
+
+        elif path == "/api/auth/forgot-password":
+            try:
+                from core.auth import VerificationTokenManager, RateLimiter
+                email = str(req_data.get("email") or "").strip().lower()
+                allowed, retry_after, _ = RateLimiter.rate_limit_ip_and_account(
+                    self._get_client_ip(), f"forgot:{email}" if email else None, max_ip_requests=10, max_account_requests=3, window_seconds=60.0
+                )
+                if not allowed:
+                    self._send_json({"error": "Too Many Requests", "retry_after": retry_after}, status=429)
+                    return
+                if email:
+                    with db.get_connection() as conn:
+                        urow = conn.execute(
+                            "SELECT user_id, tenant_id, COALESCE(principal_type, 'HUMAN') AS principal_type FROM users WHERE email = ? AND status = 'ACTIVE'",
+                            (email,),
+                        ).fetchone()
+                    if urow and str(dict(urow).get("principal_type") or "HUMAN").upper() == "HUMAN":
+                        VerificationTokenManager.issue_token(
+                            "PASSWORD_RESET", dict(urow)["user_id"], dict(urow)["tenant_id"], email, ttl_seconds=1800
+                        )
+                self._send_json({"status": "ok", "message": "If an account exists for that email, password reset instructions have been issued."})
+                return
+            except Exception as e:
+                self._safe_auth_error(f"Forgot password error: {e}")
+                return
+
+        elif path == "/api/auth/reset-password":
+            try:
+                from core.auth import VerificationTokenManager, SessionManager, hash_password
+                raw_tok = str(req_data.get("token") or "")
+                new_pw = str(req_data.get("new_password") or "")
+                if len(new_pw) < 8 or len(new_pw.encode("utf-8")) > 4096:
+                    self._send_json({"error": "Bad Request", "detail": "Password must be between 8 characters and 4096 bytes"}, status=400)
+                    return
+                rec = VerificationTokenManager.consume_token("PASSWORD_RESET", raw_tok)
+                if not rec:
+                    self._send_json({"error": "Bad Request", "detail": "Password reset link is invalid or expired"}, status=400)
+                    return
+                pw_hash, salt = hash_password(new_pw)
+                now = time.time()
+                with db.get_connection() as conn:
+                    conn.execute(
+                        "UPDATE auth_credentials SET password_hash = ?, salt = ?, failed_attempts = 0, locked_until = 0, updated_at = ? WHERE user_id = ?",
+                        (pw_hash, salt, now, rec["user_id"]),
+                    )
+                    conn.commit()
+                SessionManager.revoke_all_user_sessions(rec["user_id"], rec["tenant_id"])
+                self._send_json({"reset": True}, headers=self._build_clear_cookie_headers())
+                return
+            except Exception as e:
+                self._safe_auth_error(f"Reset password error: {e}")
+                return
+
+        elif path == "/api/auth/passkey/login/options":
+            try:
+                from core.auth import PasskeyManager
+                rp_id = self.headers.get("Host", "localhost").split(":")[0]
+                opts = PasskeyManager.create_authentication_options(req_data.get("email"), rp_id)
+                self._send_json(opts)
+                return
+            except Exception as e:
+                self._safe_auth_error(f"Passkey login options error: {e}")
+                return
+
+        elif path == "/api/auth/passkey/login/verify":
+            try:
+                from core.auth import PasskeyManager, SessionManager
+                rp_id = self.headers.get("Host", "localhost").split(":")[0]
+                allowed = set(ALLOWED_ORIGINS) | {f"http://{rp_id}", f"https://{rp_id}"}
+                ok, st_code, res = PasskeyManager.verify_authentication(rp_id, req_data, allowed_origins=allowed)
+                if not ok:
+                    self._send_json(res, status=st_code)
+                    return
+                u = res["user"]
+                with db.get_connection() as conn:
+                    crow = conn.execute("SELECT company_id FROM companies WHERE tenant_id = ? LIMIT 1", (u["tenant_id"],)).fetchone()
+                company_id = dict(crow)["company_id"] if crow else f"comp_{u['tenant_id']}"
+                user_data = {
+                    "user_id": u["user_id"],
+                    "tenant_id": u["tenant_id"],
+                    "company_id": company_id,
+                    "email": u["email"],
+                    "name": u["name"],
+                    "role": u["role"],
+                    "principal_type": u.get("principal_type") or "HUMAN",
+                    "permissions": ["*"] if u["role"] == UserRole.OWNER else ["read", "execute"],
+                }
+                session_bundle = SessionManager.create_session(
+                    user_data,
+                    auth_method="passkey",
+                    ip_address=self._get_client_ip(),
+                    user_agent=self.headers.get("User-Agent"),
+                    mfa_verified=True,
+                )
                 self._send_json({
-                    "error": "Registration Failed",
-                    "detail": f"Registration failed due to server error: {str(e)}"
-                }, status=500)
+                    "token": session_bundle["access_token"],
+                    "token_type": "Bearer",
+                    "expires_in": session_bundle["expires_in"],
+                    "session_id": session_bundle["session_id"],
+                    "csrf_token": session_bundle["csrf_token"],
+                    "user": user_data,
+                }, headers=self._build_session_cookie_headers(session_bundle))
+                return
+            except Exception as e:
+                self._safe_auth_error(f"Passkey verify error: {e}")
+                return
+
+        elif path == "/api/auth/invitations/accept":
+            try:
+                from core.auth import InvitationManager, SessionManager
+                ok, st_code, res = InvitationManager.accept_invitation(
+                    str(req_data.get("token") or ""),
+                    str(req_data.get("name") or ""),
+                    str(req_data.get("password") or ""),
+                )
+                if not ok:
+                    self._send_json(res, status=st_code)
+                    return
+                u = res["user"]
+                user_data = {
+                    **u,
+                    "permissions": ["*"] if u["role"] == UserRole.OWNER else ["read", "execute"],
+                }
+                session_bundle = SessionManager.create_session(
+                    user_data,
+                    auth_method="invitation",
+                    ip_address=self._get_client_ip(),
+                    user_agent=self.headers.get("User-Agent"),
+                )
+                self._send_json({
+                    "token": session_bundle["access_token"],
+                    "token_type": "Bearer",
+                    "expires_in": session_bundle["expires_in"],
+                    "session_id": session_bundle["session_id"],
+                    "csrf_token": session_bundle["csrf_token"],
+                    "user": user_data,
+                    "invitation_id": res["invitation_id"],
+                }, status=201, headers=self._build_session_cookie_headers(session_bundle))
+                return
+            except Exception as e:
+                self._safe_auth_error(f"Invitation acceptance error: {e}")
                 return
 
         elif path == "/api/auth/revoke":
             try:
                 auth_ctx = self._get_auth_context()
-            except Exception as e:
+            except AuthExceptions.AuthorizationError as e:
+                self._send_json({"error": "Forbidden", "detail": str(e)}, status=403)
+                return
+            except Exception:
                 self._send_json({"error": "Unauthorized", "detail": "Authentication required to revoke tokens"}, status=401)
                 return
 
-            token_to_revoke = req_data.get("token") or req_data.get("token_id")
-            if token_to_revoke:
-                if "." in token_to_revoke:
-                    try:
-                        p_str = token_to_revoke.rsplit(".", 1)[0]
-                        tok_id = json.loads(p_str).get("token_id")
-                    except Exception:
-                        tok_id = token_to_revoke
-                else:
-                    tok_id = token_to_revoke
-                TokenRevocationStore.revoke(tok_id)
-                self._send_json({"success": True, "revoked_token_id": tok_id})
-            else:
-                self._send_json({"error": "Missing token or token_id to revoke"}, status=400)
+            token_to_revoke = req_data.get("token") or req_data.get("token_id") or ""
+            ok, st_code, payload = TokenRevocationStore.revoke_with_ownership(str(token_to_revoke), auth_ctx)
+            self._send_json(payload, status=st_code)
+            return
+
+        elif path == "/api/auth/logout":
+            from core.auth import SessionManager
+            try:
+                auth_ctx = self._get_auth_context()
+            except AuthExceptions.AuthorizationError as e:
+                self._send_json({"error": "Forbidden", "detail": str(e)}, status=403)
+                return
+            except Exception:
+                # Even if short access token expired, revoke cookie-backed refresh session if valid CSRF matches
+                cookies = self._get_cookies()
+                cookie_refresh = cookies.get("zonata_refresh_token", "").strip()
+                if cookie_refresh:
+                    sess_lookup = SessionManager.get_session_by_refresh_token(cookie_refresh)
+                    sid_for_csrf = str((sess_lookup or {}).get("session_id") or "")
+                    csrf_hdr = (self.headers.get("X-CSRF-Token") or "").strip()
+                    csrf_cookie = cookies.get("zonata_csrf_token", "").strip()
+                    if sid_for_csrf and csrf_hdr and csrf_cookie and hmac.compare_digest(csrf_hdr, csrf_cookie) and SessionManager.verify_csrf(csrf_hdr, sid_for_csrf):
+                        SessionManager.revoke_session_by_id(sid_for_csrf)
+                self._send_json({"logged_out": True}, status=200, headers=self._build_clear_cookie_headers())
+                return
+
+            if auth_ctx.get("token_id"):
+                TokenRevocationStore.revoke(str(auth_ctx["token_id"]))
+            if auth_ctx.get("sid"):
+                SessionManager.revoke_session_by_id(str(auth_ctx["sid"]))
+            self._send_json({"logged_out": True}, status=200, headers=self._build_clear_cookie_headers())
             return
 
         # SRE Alertmanager Inbound Webhook Receiver
@@ -4684,6 +5253,9 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         except AuthExceptions.TenantIsolationViolation as e:
             self._send_json({"error": "Forbidden", "detail": str(e), "security_event": "TENANT_SPOOFING_ATTEMPT"}, status=403)
             return
+        except AuthExceptions.AuthorizationError as e:
+            self._send_json({"error": "Forbidden", "detail": str(e)}, status=403)
+            return
 
         if not self._enforce_tenant_fairness(path, "POST", auth_context=auth_context):
             return
@@ -4691,6 +5263,84 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         # Two-step (TOTP) enrollment and management for the signed-in account.
         if path.startswith("/api/auth/two-step/"):
             self._handle_two_step(path.rstrip("/").rsplit("/", 1)[-1], req_data, auth_context)
+            return
+
+        if path == "/api/auth/logout-all":
+            from core.auth import SessionManager
+            count = SessionManager.revoke_all_user_sessions(
+                str(auth_context.get("user_id") or ""),
+                tenant_id,
+            )
+            self._send_json(
+                {"revoked_sessions": count, "logged_out_all": True},
+                headers=self._build_clear_cookie_headers(),
+            )
+            return
+
+        if path.startswith("/api/auth/sessions/") and path.endswith("/revoke"):
+            sid = path[len("/api/auth/sessions/"):-len("/revoke")].strip("/")
+            if not sid:
+                self._send_json({"error": "Bad Request", "detail": "Missing session_id"}, status=400)
+                return
+            ok, st_code, payload = TokenRevocationStore.revoke_with_ownership(sid, auth_context)
+            self._send_json(payload, status=st_code)
+            return
+
+        if path == "/api/auth/passkey/register/options":
+            from core.auth import PasskeyManager
+            rp_id = self.headers.get("Host", "localhost").split(":")[0]
+            opts = PasskeyManager.create_registration_options(auth_context, rp_id)
+            self._send_json(opts)
+            return
+
+        if path == "/api/auth/passkey/register/verify":
+            from core.auth import PasskeyManager
+            rp_id = self.headers.get("Host", "localhost").split(":")[0]
+            allowed = set(ALLOWED_ORIGINS) | {f"http://{rp_id}", f"https://{rp_id}"}
+            ok, st_code, payload = PasskeyManager.verify_registration(
+                auth_context, rp_id, req_data, allowed_origins=allowed
+            )
+            self._send_json(payload, status=st_code)
+            return
+
+        if path == "/api/auth/invitations":
+            from core.auth import InvitationManager
+            ok, st_code, payload = InvitationManager.create_invitation(
+                auth_context,
+                str(req_data.get("email") or ""),
+                str(req_data.get("role") or UserRole.OPERATOR),
+                company_id=req_data.get("company_id") or company_id,
+            )
+            self._send_json(payload, status=st_code)
+            return
+
+        if path.startswith("/api/auth/invitations/") and path.endswith("/revoke"):
+            if auth_context.get("role") not in (UserRole.OWNER, UserRole.EXECUTIVE, UserRole.GLOBAL_ADMIN):
+                self._send_json({"error": "Forbidden"}, status=403)
+                return
+            inv_id = path[len("/api/auth/invitations/"):-len("/revoke")].strip("/")
+            now = time.time()
+            with db.get_connection() as conn:
+                cur = conn.execute(
+                    "UPDATE tenant_invitations SET status = 'REVOKED', revoked_at = ? WHERE invitation_id = ? AND tenant_id = ? AND status = 'PENDING'",
+                    (now, inv_id, tenant_id),
+                )
+                conn.commit()
+            if cur.rowcount == 0:
+                self._send_json({"error": "Invitation not found"}, status=404)
+                return
+            self._send_json({"revoked": True, "invitation_id": inv_id})
+            return
+
+        if path == "/api/auth/account/delete":
+            from core.auth import AccountLifecycleManager
+            ok, st_code, payload = AccountLifecycleManager.delete_account(
+                auth_context, str(req_data.get("confirm_password") or "")
+            )
+            if ok:
+                self._send_json(payload, status=st_code, headers=self._build_clear_cookie_headers())
+            else:
+                self._send_json(payload, status=st_code)
             return
 
         # Company Setup API (tenant-scoped lifecycle, drafts, deletion steps).
@@ -9941,7 +10591,14 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         elif path == "/api/keycloak/revoke":
-            session_id = req_data.get("session_id", "")
+            if auth_context.get("role") not in (UserRole.OWNER, UserRole.GLOBAL_ADMIN):
+                self._send_json({"error": "Forbidden", "detail": "Only Owners or Global Admins may revoke enterprise sessions."}, status=403)
+                return
+            session_id = str(req_data.get("session_id") or "")
+            ok_rev, st_rev, rev_payload = TokenRevocationStore.revoke_with_ownership(session_id, auth_context)
+            if not ok_rev:
+                self._send_json(rev_payload, status=st_rev)
+                return
             keycloak_idp.revoke_session(session_id)
             self._send_json({"success": True, "session_id": session_id})
             return
@@ -10200,6 +10857,9 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         except AuthExceptions.TenantIsolationViolation as e:
             self._send_json({"error": "Forbidden", "detail": str(e), "security_event": "TENANT_SPOOFING_ATTEMPT"}, status=403)
             return
+        except AuthExceptions.AuthorizationError as e:
+            self._send_json({"error": "Forbidden", "detail": str(e)}, status=403)
+            return
 
         if not self._enforce_tenant_fairness(path, "PUT", auth_context=auth_ctx):
             return
@@ -10331,11 +10991,29 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         except AuthExceptions.TenantIsolationViolation as e:
             self._send_json({"error": "Forbidden", "detail": str(e), "security_event": "TENANT_SPOOFING_ATTEMPT"}, status=403)
             return
+        except AuthExceptions.AuthorizationError as e:
+            self._send_json({"error": "Forbidden", "detail": str(e)}, status=403)
+            return
 
         if not self._enforce_tenant_fairness(path, "DELETE", auth_context=auth_ctx):
             return
 
         # Company Setup API (connection and admin removal).
+        if path.startswith("/api/auth/passkeys/"):
+            cred_id = path[len("/api/auth/passkeys/"):].strip("/")
+            now = time.time()
+            with db.get_connection() as conn:
+                cur = conn.execute(
+                    "UPDATE user_passkeys SET revoked_at = ? WHERE credential_id = ? AND user_id = ? AND tenant_id = ? AND revoked_at IS NULL",
+                    (now, cred_id, str(auth_ctx.get("user_id") or ""), tenant_id),
+                )
+                conn.commit()
+            if cur.rowcount == 0:
+                self._send_json({"error": "Passkey not found"}, status=404)
+                return
+            self._send_json({"revoked": True, "credential_id": cred_id})
+            return
+
         if path == "/api/v1/companies" or path.startswith("/api/v1/companies/"):
             from core.company_setup.api import company_setup_api
 

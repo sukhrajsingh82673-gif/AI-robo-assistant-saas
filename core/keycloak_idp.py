@@ -118,9 +118,55 @@ class KeycloakIdPEngine:
             )
 
         try:
-            # Parse token payload (supports direct JSON, standard JWTs, or raw identifier)
+            import hashlib
+            import hmac
+            from core.auth import UserManager, SessionManager, TokenRevocationStore, get_auth_secret_key
+
             token_clean = token_string.strip()
-            if token_clean.startswith("{") and token_clean.endswith("}"):
+            app_env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").lower()
+            strict_mode = (
+                app_env in ("staging", "production", "prod")
+                or os.environ.get("ZONATA_STRICT_IDENTITY", "0") == "1"
+                or os.environ.get("ZONATA_STRICT_AUTH", "0") == "1"
+                or os.environ.get("ZONATA_PRODUCTION", "0") == "1"
+            )
+
+            # Primary authoritative verification via ZONATA identity authority when applicable
+            primary_claims = UserManager.verify_token(token_clean)
+            if primary_claims:
+                claims = {
+                    "sub": primary_claims["user_id"],
+                    "tenant_id": primary_claims["tenant_id"],
+                    "session_id": primary_claims.get("sid", primary_claims["token_id"]),
+                    "roles": [primary_claims.get("role", "OPERATOR")],
+                    "exp": primary_claims["exp"],
+                }
+            elif strict_mode:
+                # In strict/staging/prod mode, require cryptographic HMAC-SHA256 JWT signature + exp
+                parts = token_clean.split(".")
+                if len(parts) != 3 or not parts[2]:
+                    return IdentityVerificationResult(
+                        authenticated=False,
+                        error_message="Strict identity check failed: unsigned or malformed token rejected",
+                    )
+                kc_secret = (os.environ.get("KEYCLOAK_HMAC_SECRET") or "").encode("utf-8") or get_auth_secret_key()
+                signing_input = f"{parts[0]}.{parts[1]}".encode("utf-8")
+                expected_sig = base64.urlsafe_b64encode(
+                    hmac.new(kc_secret, signing_input, hashlib.sha256).digest()
+                ).decode("ascii").rstrip("=")
+                if not hmac.compare_digest(parts[2].rstrip("="), expected_sig):
+                    return IdentityVerificationResult(
+                        authenticated=False,
+                        error_message="Strict identity check failed: invalid token signature",
+                    )
+                payload_str = base64.urlsafe_b64decode(parts[1] + "==").decode("utf-8")
+                claims = json.loads(payload_str)
+                if "exp" not in claims:
+                    return IdentityVerificationResult(
+                        authenticated=False,
+                        error_message="Strict identity check failed: token missing exp claim",
+                    )
+            elif token_clean.startswith("{") and token_clean.endswith("}"):
                 claims = json.loads(token_clean)
             elif "." in token_clean:
                 parts = token_clean.split(".")
@@ -132,8 +178,6 @@ class KeycloakIdPEngine:
             else:
                 claims = {"sub": token_clean}
 
-
-            # Check expiration
             if "exp" in claims and float(claims["exp"]) < time.time():
                 return IdentityVerificationResult(
                     authenticated=False,
@@ -144,8 +188,7 @@ class KeycloakIdPEngine:
             user_id = claims.get("sub", claims.get("user_id", "usr_unknown"))
             sess_id = claims.get("session_id", claims.get("sid", f"sess_{user_id}"))
 
-
-            if sess_id in self._revoked_sessions:
+            if sess_id in self._revoked_sessions or TokenRevocationStore.is_revoked(sess_id) or SessionManager.is_session_revoked(sess_id):
                 return IdentityVerificationResult(
                     authenticated=False,
                     error_message=f"Session {sess_id} has been revoked"
@@ -183,16 +226,22 @@ class KeycloakIdPEngine:
                 claims=claims
             )
         except Exception as e:
-            logger.warning(f"KEYCLOAK AUTHENTICATION FAILED: {e}")
+            logger.warning(f"KEYCLOAK AUTHENTICATION FAILED: {type(e).__name__}: {e}")
             return IdentityVerificationResult(
                 authenticated=False,
-                error_message=str(e)
+                error_message="Identity token verification failed"
             )
 
     def revoke_session(self, session_id: str):
-        """Revokes a session immediately across the enterprise."""
+        """Revokes a session immediately across the unified ZONATA identity authority."""
         with self._lock:
             self._revoked_sessions.add(session_id)
+        try:
+            from core.auth import SessionManager, TokenRevocationStore
+            TokenRevocationStore.revoke(session_id)
+            SessionManager.revoke_session_by_id(session_id)
+        except Exception:
+            pass
         logger.warning(f"KEYCLOAK SESSION REVOKED: {session_id}")
 
     def offboard_user(self, user_id: str):
@@ -203,6 +252,12 @@ class KeycloakIdPEngine:
                 user.enabled = False
                 if user.session_id:
                     self._revoked_sessions.add(user.session_id)
+                    try:
+                        from core.auth import SessionManager, TokenRevocationStore
+                        TokenRevocationStore.revoke(user.session_id)
+                        SessionManager.revoke_session_by_id(user.session_id)
+                    except Exception:
+                        pass
                 logger.warning(f"KEYCLOAK USER OFFBOARDED: {user_id}")
 
 # Global singleton instance

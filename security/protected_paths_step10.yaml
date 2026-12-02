@@ -126,3 +126,11 @@ remediated_step10_paths:
 - core/ports/llm.py
 - core/tools/contract.py
 - core/tools/registry.py
+- core/auth.py
+- core/keycloak_idp.py
+- core/production_api.py
+- web/app.js
+- web/ura_shell.js
+- web/styles.css
+- web/company_setup_create.js
+- web/ura_settings.js

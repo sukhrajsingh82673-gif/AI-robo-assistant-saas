@@ -91,6 +91,7 @@
       owner_email: '',
       owner_role: '',
       country: prefs.country || 'IN',
+      timezone: prefs.timezone || (Intl.DateTimeFormat ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC') || 'UTC',
       industry: '',
       website: '',
       target_customers: '',
@@ -433,6 +434,16 @@
                   hint: t('company.create.industry.hint'),
                   example: t('company.create.industry.example'),
                   value: data.industry,
+                  required: true
+                })}
+              </div>
+              <div class="zc-field-row">
+                ${this._fieldHtml({
+                  name: 'timezone',
+                  label: 'Company Timezone',
+                  hint: 'Reporting timezone for schedules, approvals, and ledgers.',
+                  example: 'Asia/Kolkata, Europe/London, America/New_York',
+                  value: data.timezone || 'UTC',
                   required: true
                 })}
               </div>

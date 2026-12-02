@@ -12,5 +12,8 @@ allowed_step11_paths:
   - security/protected_paths_step11.yaml
   - scripts/check_deploy_drift.py
   - scripts/step11_*
+  - migrations/common/0038_*
+  - migrations/pg/0038_*
+  - tests/step11_*
   - tests/test_step11*
   - .github/workflows/ci-step11.yml

@@ -366,13 +366,15 @@
         '<div class="ura-card"><h2 style="margin:0 0 6px;font-size:1rem;">Screens</h2>' +
           '<p style="margin:0 0 8px;color:var(--ura-fg-2);font-size:12.5px;">Overview and Settings always stay visible. Hidden screens remain reachable by link and show a card that can restore them.</p>' +
           rows + '</div>' +
-        '<div class="ura-card"><h2 style="margin:0 0 6px;font-size:1rem;">Team</h2>' +
-          '<p style="margin:0 0 12px;color:var(--ura-fg-2);font-size:12.5px;">This workspace has one owner account. Team invitations need the team service, which is not connected in this build.</p>' +
+        '<div class="ura-card"><h2 style="margin:0 0 6px;font-size:1rem;">Team, Invitations & Active Sessions</h2>' +
+          '<p style="margin:0 0 12px;color:var(--ura-fg-2);font-size:12.5px;">Human teammates invite and authenticate as distinct principals from AI employees.</p>' +
           '<div class="ura-row"><div class="ura-avatar">' + esc((host && host.name ? host.name : 'O').charAt(0).toUpperCase()) + '</div>' +
             '<div class="rt"><b>' + esc((host && host.name) || 'Owner') + '</b><small>' + esc((host && host.email) || 'owner@local') + ' · Owner</small></div>' +
             '<span class="ura-pill good">Active</span></div>' +
-          '<div class="ura-empty" style="margin-top:14px;"><b>Team invites are not connected</b><p>When the team service is enabled, you will invite people here and choose Owner, Admin, Member or Viewer.</p>' +
-          '<button type="button" class="ura-btn" data-team-info="1">What will this do?</button></div>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">' +
+            '<button type="button" class="ura-btn" onclick="fetch(\'/api/auth/sessions\',{credentials:\'same-origin\'}).then(r=>r.json()).then(d=>showToast(\'Active sessions: \'+(d.sessions||[]).filter(s=>s.status===\'ACTIVE\').length,\'info\'))">View Active Sessions</button>' +
+            '<button type="button" class="ura-btn danger" onclick="revokeServerSession(true).then(()=>renderApp())">Sign out all devices</button>' +
+          '</div>' +
         '</div>' +
       '</div>';
   }

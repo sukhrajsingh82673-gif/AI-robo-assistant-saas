@@ -4,6 +4,7 @@ Production API Control Plane & Asynchronous Dispatch Handler
 Stateless, rate-limited, multi-tenant HTTP/ASGI handler enforcing zero-trust ingress.
 """
 
+import os
 import time
 import json
 import uuid
@@ -93,31 +94,65 @@ class ProductionAPIHandler:
                     if not tenant_id:
                         return (400, resp_headers, {"error": "tenant_id required"})
 
-                    from core.db import db
-                    from core.auth import get_auth_secret_key
+                    import hmac
+                    from core.auth import UserManager, SessionManager, get_auth_secret_key
+                    password = data.get("password")
+                    bootstrap_key = data.get("secret") or data.get("bootstrap_key")
+                    app_env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").lower()
+                    is_prod = (
+                        app_env in ("production", "prod", "staging")
+                        or os.environ.get("ZONATA_STRICT_AUTH", "0") == "1"
+                        or os.environ.get("ZONATA_PRODUCTION", "0") == "1"
+                    )
                     auth_secret = get_auth_secret_key().decode("utf-8", errors="ignore")
-                    is_valid_secret = bool(client_secret and (client_secret == auth_secret or client_secret == os.environ.get("ZONATA_BOOTSTRAP_SECRET")))
+                    cfg_boot = os.environ.get("ZONATA_BOOTSTRAP_SECRET", "")
+                    is_valid_secret = bool(
+                        bootstrap_key
+                        and not is_prod
+                        and (
+                            hmac.compare_digest(str(bootstrap_key), auth_secret)
+                            or (cfg_boot and hmac.compare_digest(str(bootstrap_key), cfg_boot))
+                        )
+                    )
 
-                    user_row = None
-                    with db.get_connection() as conn:
-                        if user_id:
-                            user_row = conn.execute("SELECT * FROM users WHERE user_id = ? AND tenant_id = ? AND status = 'ACTIVE'", (user_id, tenant_id)).fetchone()
-                        elif email:
-                            user_row = conn.execute("SELECT * FROM users WHERE email = ? AND tenant_id = ? AND status = 'ACTIVE'", (email, tenant_id)).fetchone()
-
-                    if user_row:
-                        role = user_row["role"]
-                        user_id = user_row["user_id"]
+                    if email and password:
+                        ok, user_dict, msg = UserManager.authenticate_user(email, password, tenant_id=tenant_id)
+                        if not ok or not user_dict:
+                            return (401, resp_headers, {"error": "UNAUTHORIZED", "detail": msg})
+                        role = user_dict["role"]
+                        user_id = user_dict["user_id"]
+                        from core.two_step import TwoStepService
+                        ts = TwoStepService()
+                        if ts.status(user_id).get("enabled"):
+                            totp_code = data.get("totp_code")
+                            if not totp_code:
+                                return (403, resp_headers, {"error": "TWO_STEP_REQUIRED", "detail": "Two-step verification code required."})
+                            ok_ts, reason_ts = ts.verify_code(user_id, str(totp_code))
+                            if not ok_ts:
+                                return (403, resp_headers, {"error": "INVALID_TWO_STEP_CODE", "detail": f"Two-step verification failed ({reason_ts})."})
+                        bundle = SessionManager.create_session(
+                            {
+                                "user_id": user_id,
+                                "tenant_id": tenant_id,
+                                "company_id": data.get("company_id") or f"comp_{tenant_id}",
+                                "role": role,
+                                "email": email,
+                                "permissions": ["*"] if role == "OWNER" else ["read", "execute"],
+                            },
+                            auth_method="api_token",
+                        )
+                        return (201, resp_headers, {"token": bundle["access_token"], "session_id": bundle["session_id"], "tenant_id": tenant_id, "user_id": user_id, "role": role})
                     elif is_valid_secret:
                         role = data.get("role", "OWNER")
                         user_id = user_id or f"usr_{uuid.uuid4().hex[:8]}"
+                        new_token = self.token_manager.create_session_token(tenant_id, user_id, role)
+                        return (201, resp_headers, {"token": new_token, "tenant_id": tenant_id, "user_id": user_id, "role": role})
                     else:
-                        return (401, resp_headers, {"error": "UNAUTHORIZED", "detail": "User not enrolled in tenant and no valid bootstrap credential provided."})
-
-                    new_token = self.token_manager.create_session_token(tenant_id, user_id, role)
-                    return (201, resp_headers, {"token": new_token, "tenant_id": tenant_id, "user_id": user_id, "role": role})
-                except Exception as e:
-                    return (400, resp_headers, {"error": str(e)})
+                        return (401, resp_headers, {"error": "UNAUTHORIZED", "detail": "Valid user credentials or authorized bootstrap secret required."})
+                except Exception:
+                    corr_id = f"err_{uuid.uuid4().hex[:12]}"
+                    logger.exception("[%s] /api/auth/token error", corr_id)
+                    return (400, resp_headers, {"error": "Authentication failed", "correlation_id": corr_id})
 
             return (401, resp_headers, {"error": "UNAUTHORIZED", "message": "Missing Bearer token."})
 
