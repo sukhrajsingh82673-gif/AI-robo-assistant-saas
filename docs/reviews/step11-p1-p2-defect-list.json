@@ -20,7 +20,9 @@
     { "req": "F13", "status": "VERIFIED", "note": "registration locale fields request-driven, industry hardcode gone, pilot cap env-configurable, registration errors use _safe_auth_error; residual str(e) in non-auth endpoints = DEF11-009" },
     { "req": "F8", "status": "VERIFIED", "note": "external/Pollinations egress blocked in strict env" },
     { "req": "F4", "status": "VERIFIED", "note": "fakes only in non-strict env; real Zonata adapters otherwise; startup fake-port gate wired" },
-    { "req": "F9", "status": "PARTIAL", "note": "authority real (validate_dispatch + reserve/settle in core/ports/llm.py); hardcoded model IDs/pricing remain elsewhere = DEF11-010" }
+    { "req": "F9", "status": "PARTIAL", "note": "authority real (validate_dispatch + reserve/settle in core/ports/llm.py); hardcoded model IDs/pricing remain elsewhere = DEF11-010" },
+    { "req": "F5", "status": "VERIFIED", "note": "hash-locked requirements/agents.txt|browser.txt|connectors.txt|durable.txt; installed in agent-worker/browser-worker images" },
+    { "req": "DeployGate", "status": "VERIFIED", "note": "deploy requires all_mandatory_passed certification + APPROVED release by identity-matched human approver; non-human refused" }
   ],
   "defects": [
     {
