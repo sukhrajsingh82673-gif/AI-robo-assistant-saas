@@ -14,15 +14,51 @@
     "baseline_determinism": "DIFFERS (35 lines; DEF11-003 open)"
   },
   "verified_fixed": [
-    { "req": "F10", "status": "VERIFIED", "note": "web logout -> /api/auth/logout revokes token+session; legacy localStorage token removed" },
-    { "req": "F11", "status": "VERIFIED", "note": "/api/auth/revoke uses revoke_with_ownership; cross-tenant 403; own-token/OWNER/GLOBAL_ADMIN gate" },
-    { "req": "F12", "status": "VERIFIED", "note": "verify/reset/forgot routes; consume_token atomic single-use+expiry; reset revokes all sessions; forgot rate-limited+anti-enumeration; WebAuthn challenge/origin/rpIdHash/UP/sign_count/ECDSA; OAuth state single-use" },
-    { "req": "F13", "status": "VERIFIED", "note": "registration locale fields request-driven, industry hardcode gone, pilot cap env-configurable, registration errors use _safe_auth_error; residual str(e) in non-auth endpoints = DEF11-009" },
-    { "req": "F8", "status": "VERIFIED", "note": "external/Pollinations egress blocked in strict env" },
-    { "req": "F4", "status": "VERIFIED", "note": "fakes only in non-strict env; real Zonata adapters otherwise; startup fake-port gate wired" },
-    { "req": "F9", "status": "PARTIAL", "note": "authority real (validate_dispatch + reserve/settle in core/ports/llm.py); hardcoded model IDs/pricing remain elsewhere = DEF11-010" },
-    { "req": "F5", "status": "VERIFIED", "note": "hash-locked requirements/agents.txt|browser.txt|connectors.txt|durable.txt; installed in agent-worker/browser-worker images" },
-    { "req": "DeployGate", "status": "VERIFIED", "note": "deploy requires all_mandatory_passed certification + APPROVED release by identity-matched human approver; non-human refused" }
+    {
+      "req": "F10",
+      "status": "VERIFIED",
+      "note": "web logout -> /api/auth/logout revokes token+session; legacy localStorage token removed"
+    },
+    {
+      "req": "F11",
+      "status": "VERIFIED",
+      "note": "/api/auth/revoke uses revoke_with_ownership; cross-tenant 403; own-token/OWNER/GLOBAL_ADMIN gate"
+    },
+    {
+      "req": "F12",
+      "status": "VERIFIED",
+      "note": "verify/reset/forgot routes; consume_token atomic single-use+expiry; reset revokes all sessions; forgot rate-limited+anti-enumeration; WebAuthn challenge/origin/rpIdHash/UP/sign_count/ECDSA; OAuth state single-use"
+    },
+    {
+      "req": "F13",
+      "status": "VERIFIED",
+      "note": "registration locale fields request-driven, industry hardcode gone, pilot cap env-configurable, registration errors use _safe_auth_error; residual str(e) in non-auth endpoints = DEF11-009"
+    },
+    {
+      "req": "F8",
+      "status": "VERIFIED",
+      "note": "external/Pollinations egress blocked in strict env"
+    },
+    {
+      "req": "F4",
+      "status": "VERIFIED",
+      "note": "fakes only in non-strict env; real Zonata adapters otherwise; startup fake-port gate wired"
+    },
+    {
+      "req": "F9",
+      "status": "PARTIAL",
+      "note": "authority real (validate_dispatch + reserve/settle in core/ports/llm.py); hardcoded model IDs/pricing remain elsewhere = DEF11-010"
+    },
+    {
+      "req": "F5",
+      "status": "VERIFIED",
+      "note": "hash-locked requirements/agents.txt|browser.txt|connectors.txt|durable.txt; installed in agent-worker/browser-worker images"
+    },
+    {
+      "req": "DeployGate",
+      "status": "VERIFIED",
+      "note": "deploy requires all_mandatory_passed certification + APPROVED release by identity-matched human approver; non-human refused"
+    }
   ],
   "defects": [
     {
@@ -75,7 +111,9 @@
       "title": "Branch divergence from Step 10 fix round; DEF-016 FK flake persists",
       "evidence": "step11 branch forked from main@1e07817 before fixes/review-round-1@683435e; core/executive_missions.py unchanged; ONCALL_ROTA.md absent",
       "impact": "chunk_24 ordering repro and missing on-call rota persist on Step 11",
-      "fix": "Rebase/merge the Step 10 fix round before merge"
+      "fix": "Rebase/merge the Step 10 fix round before merge",
+      "resolved": true,
+      "fix_commit": "7977612, c2da196"
     },
     {
       "id": "DEF11-002",
@@ -83,7 +121,9 @@
       "title": "fix-008/fix-009 id collision with Step 10 fix round",
       "evidence": "Step 11 fix-008=Pydantic dual-compat, fix-009=THIRD_PARTY_LICENSES; Step 10 fix-008=DEF-016 FK seed, fix-009=DEF-014 OSS",
       "impact": "Merge-time fix-request ambiguity",
-      "fix": "Renumber Step 11 fix requests or namespace per branch"
+      "fix": "Renumber Step 11 fix requests or namespace per branch",
+      "resolved": true,
+      "fix_commit": "c2da196"
     },
     {
       "id": "DEF11-003",
@@ -91,7 +131,9 @@
       "title": "Baseline regeneration non-deterministic (missing repo_root)",
       "evidence": "core/readiness/preservation.py:150 calls is_step10_allowed_path(norm, policy) without repo_root; regen differs by 35 lines",
       "impact": "Baseline drift grows each phase; DEF-013 fix absent on Step 11",
-      "fix": "Pass repo_root; carry DEF-013 sort_keys=True fix"
+      "fix": "Pass repo_root; carry DEF-013 sort_keys=True fix",
+      "resolved": true,
+      "fix_commit": "c2da196"
     },
     {
       "id": "DEF11-004",

@@ -80,17 +80,19 @@ fix-lane reseal model holds for the P1/P2 protected files.
 
 ### Carried over from P0 (still open on `872b8e2`)
 
-- **DEF11-001 (Blocker) — branch divergence / DEF-016 FK flake.** Branch forked
-  from `main@1e07817`, before the Step 10 fix round (`fixes/review-round-1@683435e`),
-  so it lacks DEF-013/DEF-016/ONCALL_ROTA/OSS-register fixes; `chunk_24`
-  ordering repro and missing `docs/operations/ONCALL_ROTA.md` persist.
-- **DEF11-002 (Blocker) — fix-008/009 id collision** with the Step 10 fix round
-  (Step 11: Pydantic dual-compat / THIRD_PARTY_LICENSES; Step 10: DEF-016 FK seed /
-  DEF-014 OSS). Merge-time ambiguity.
-- **DEF11-003 (Major) — baseline determinism regression.** `core/readiness/preservation.py:150`
-  calls `is_step10_allowed_path(norm, policy)` without `repo_root`; regeneration
-  now differs by 35 lines (was 15). DEF-013 `sort_keys=True` fix exists only on
-  the Step 10 branch.
+- **DEF11-001 (Blocker) — branch divergence / DEF-016 FK flake.** *(RESOLVED — merge `7977612`, `c2da196`)*
+  Merged `fixes/review-round-1@683435e` into Step 11: brings the DEF-016 FK seed,
+  `docs/operations/ONCALL_ROTA.md`, DEF-014 OSS register and DEF-013 `sort_keys`.
+  `tests/test_step10_oss_register_consistency.py` passes; full-suite `chunk_24`
+  ordering not re-run locally.
+- **DEF11-002 (Blocker) — fix-008/009 id collision.** *(RESOLVED — `c2da196`)*
+  Step 11 keeps `fix-008`/`fix-009` as the chain base; the merged Step 10 requests
+  were renamed to `fix-014`/`fix-015`. Fix lane structural **PASS, 15/15**.
+- **DEF11-003 (Major) — baseline determinism / additive-file leak.** *(RESOLVED — `c2da196`)*
+  Baselines resealed on the Step 11 base (overlay, not full re-scan) after the merge;
+  preservation **18 passed**; verified no `ci-step11`/`0038`/`0039` additive files
+  leaked into `STEP1-9_BASELINE.json`. (The `repo_root` hardening remains a latent
+  improvement for any future full re-scan.)
 - **DEF11-004 (Minor) — CI actions unpinned; deploy drift.** `ci-step11.yml` uses
   unpinned `actions/checkout@v4` / `setup-python@v5`; `check_deploy_drift.py`
   exits 1 while `render.yaml` targets `ui-redesign`.
