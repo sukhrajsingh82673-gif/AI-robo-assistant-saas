@@ -35,8 +35,8 @@ fix-lane reseal model holds for the P1/P2 protected files.
 |---|---|---|---|
 | F10 logout revokes server session | web calls logout, no bearer in localStorage | **VERIFIED** | `web/app.js:382-383` calls `/api/auth/logout`; `api_server.py:5178-5204` revokes token + session; legacy `localStorage` token read once then removed (`web/app.js:291-299`). |
 | F11 revoke ownership/tenant | strict ownership check | **VERIFIED** | `/api/auth/revoke` → `revoke_with_ownership` (`api_server.py:5162-5176`); cross-tenant 403 and own-token/OWNER/GLOBAL_ADMIN gate (`core/auth.py:305-313`). |
-| F12 verify/reset/passkeys/OAuth | routes + single-use + revoke-all | **VERIFIED (routes/logic)** | `/verify-email`, `/verify-email/resend`, `/forgot-password`, `/reset-password` present (`api_server.py:4979-5045`); WebAuthn ES256/rpIdHash/UP/sign_count per handoff. Live SMTP/OAuth correctly reported `NOT_CONFIGURED`. |
-| F13 no hardcoded locale / no str(e) leak in registration | request-driven fields | **PARTIAL** | Registration reads `country/currency/timezone/industry` from request with defaults (`api_server.py:4839-4842`); industry hardcode gone; `MAX_DESIGN_PARTNER_ORGS` env-configurable (`api_server.py:1166,1194,4848`). Residual raw `str(e)` leaks remain in other endpoints (DEF11-009). |
+| F12 verify/reset/passkeys/OAuth | routes + single-use + revoke-all | **VERIFIED** | `/verify-email`, `/verify-email/resend`, `/forgot-password`, `/reset-password` present (`api_server.py:4979-5045`). Re-verified in code: `consume_token` atomic single-use + expiry (`core/auth.py:1253-1275`); reset revokes all sessions (`api_server.py:5065`); forgot-password rate-limited + anti-enumeration (`api_server.py:5023-5039`); WebAuthn single-use challenge, origin, rpIdHash, UP flag, sign_count clone defense, ECDSA verify, AI employees blocked (`core/auth.py:1602-1658`); OAuth state single-use (`core/auth.py:1293-1304`). Live SMTP/OAuth correctly `NOT_CONFIGURED`. |
+| F13 no hardcoded locale / no str(e) leak in registration | request-driven fields | **VERIFIED (registration)** | Registration reads `country/currency/timezone/industry` from request with defaults (`api_server.py:4839-4842`); industry hardcode gone; `MAX_DESIGN_PARTNER_ORGS` env-configurable (`api_server.py:1166,1194,4848`); registration errors use `_safe_auth_error`. Residual raw `str(e)` in **non-auth** endpoints tracked separately as DEF11-009. |
 | Cookies/CSRF | HttpOnly + CSRF double-submit | **VERIFIED** | HttpOnly access/refresh, SameSite=Lax, `Secure` when https (`api_server.py:669-671`); HMAC-bound CSRF verify on cookie mutations (`api_server.py:726-729`, `core/auth.py:909-920`). |
 
 ### Phase 2
@@ -45,6 +45,7 @@ fix-lane reseal model holds for the P1/P2 protected files.
 |---|---|---|---|
 | F8 Pollinations egress blocked | blocked in staging/prod | **VERIFIED** | `is_strict_env` blocks external egress (`core/llm_runtime.py:338,365-369`; `core/ports/llm.py:975`). Dev still uses Pollinations (acceptable; production is strict). |
 | F4 live Agent Factory ports | real adapters + startup gate | **VERIFIED** | Fakes only when `allow_fake_override and not _is_strict_runtime_env()` (`agent_factory/api/routes.py:92-99`); real `Zonata*Adapter` otherwise; `assert_no_fake_agent_factory_ports` wired into startup (`api_server.py:11162-11163`). |
+| F9 one model gateway / no hardcoded IDs | consolidate behind one port | **PARTIAL** | Authority is real: `core/ports/llm.py:625-714` runs `validate_dispatch` (data policy) + `reserve`/`settle` (spend cap) around dispatch, refusing on `DataPolicyViolationError`/`BudgetExhaustionError`; `model_gateway` delegates. But hardcoded IDs/pricing remain elsewhere (DEF11-010). |
 
 ## 4. Defects
 
@@ -63,6 +64,18 @@ fix-lane reseal model holds for the P1/P2 protected files.
 - **DEF11-009 (Minor) — residual raw exception leaks.** Multiple HTTP error
   responses return `str(e)` (e.g. `api_server.py:1237,1754,1756,1904,3921`),
   inconsistent with F13's sanitization intent (information disclosure).
+- **DEF11-010 (Major) — F9 not fully satisfied: model IDs/pricing still hardcoded
+  outside the gateway.** The unified authority (`core/ports/llm.py`) correctly owns
+  registry, data policy, budget and dispatch, but duplicate hardcoded model IDs /
+  pricing remain in business-logic modules: `core/ai_data_firewall.py:37-39`,
+  `core/langfuse_engine.py:27-32,116`, `core/telemetry/canary.py:123`,
+  `core/workforce_orchestrator.py:533`, `core/workforce_runtime.py:307`. Spec 6A.2
+  forbids model IDs in business logic; these must route through the registry or be
+  documented as data/policy.
+- **DEF11-011 (Observation) — refresh reuse detection can spuriously log out two
+  tabs.** A legitimate concurrent refresh from two tabs makes the second request
+  match `previous_refresh_token_hash` and revoke the whole session family
+  (`core/auth.py:1043-1064`). Strict by design; consider a short grace window.
 
 ### Carried over from P0 (still open on `872b8e2`)
 

@@ -16,10 +16,11 @@
   "verified_fixed": [
     { "req": "F10", "status": "VERIFIED", "note": "web logout -> /api/auth/logout revokes token+session; legacy localStorage token removed" },
     { "req": "F11", "status": "VERIFIED", "note": "/api/auth/revoke uses revoke_with_ownership; cross-tenant 403; own-token/OWNER/GLOBAL_ADMIN gate" },
-    { "req": "F12", "status": "VERIFIED", "note": "verify-email/resend/forgot/reset routes present; WebAuthn ES256 rpIdHash/UP/sign_count; OAuth single-use state" },
-    { "req": "F13", "status": "PARTIAL", "note": "registration locale fields request-driven, industry hardcode gone, pilot cap env-configurable; residual str(e) leaks elsewhere" },
+    { "req": "F12", "status": "VERIFIED", "note": "verify/reset/forgot routes; consume_token atomic single-use+expiry; reset revokes all sessions; forgot rate-limited+anti-enumeration; WebAuthn challenge/origin/rpIdHash/UP/sign_count/ECDSA; OAuth state single-use" },
+    { "req": "F13", "status": "VERIFIED", "note": "registration locale fields request-driven, industry hardcode gone, pilot cap env-configurable, registration errors use _safe_auth_error; residual str(e) in non-auth endpoints = DEF11-009" },
     { "req": "F8", "status": "VERIFIED", "note": "external/Pollinations egress blocked in strict env" },
-    { "req": "F4", "status": "VERIFIED", "note": "fakes only in non-strict env; real Zonata adapters otherwise; startup fake-port gate wired" }
+    { "req": "F4", "status": "VERIFIED", "note": "fakes only in non-strict env; real Zonata adapters otherwise; startup fake-port gate wired" },
+    { "req": "F9", "status": "PARTIAL", "note": "authority real (validate_dispatch + reserve/settle in core/ports/llm.py); hardcoded model IDs/pricing remain elsewhere = DEF11-010" }
   ],
   "defects": [
     {
@@ -45,6 +46,22 @@
       "evidence": "api_server.py:1237,1754,1756,1904,3921 return str(e)",
       "impact": "Information disclosure; inconsistent with F13 sanitization intent",
       "fix": "Return generic messages + correlation id; log details server-side"
+    },
+    {
+      "id": "DEF11-010",
+      "severity": "major",
+      "title": "F9 not fully satisfied: model IDs/pricing hardcoded outside the gateway",
+      "evidence": "core/ai_data_firewall.py:37-39, core/langfuse_engine.py:27-32,116, core/telemetry/canary.py:123, core/workforce_orchestrator.py:533, core/workforce_runtime.py:307",
+      "impact": "Duplicate model authority contradicts spec 6A.2 (no model ID in business logic); registry and these tables can drift",
+      "fix": "Route these through the model registry or document them as policy/pricing data with a single source"
+    },
+    {
+      "id": "DEF11-011",
+      "severity": "observation",
+      "title": "Refresh reuse detection can spuriously log out two concurrent tabs",
+      "evidence": "core/auth.py:1043-1064: second tab's old refresh matches previous_refresh_token_hash and revokes the whole family",
+      "impact": "Benign concurrent refresh triggers full-session logout (availability/UX), strict by design",
+      "fix": "Optional short grace window for the immediately previous token"
     },
     {
       "id": "DEF11-001",
