@@ -55,16 +55,13 @@ fix-lane reseal model holds for the P1/P2 protected files.
 
 ### New in P1/P2 review
 
-- **DEF11-007 (Major) — P1/P2 suites absent from CI.** `.github/workflows/ci-step11.yml:89-102`
-  runs only P0 + preservation + fabric tests. Neither `tests/test_step11_p1_auth_people.py`
-  nor `tests/test_step11_p2_brain_factory.py` is executed. The security-critical
-  P1 auth work and P2 gateway/Agent-Factory work therefore have **no CI gate**.
-- **DEF11-008 (Major) — Browser E2E non-hermetic.** `tests/test_step11_p1_auth_people.py:560-574`
-  unconditionally runs `node tests/step11_p1_browser_auth.js` and asserts exit 0,
-  with no skip when `node`/`jsdom` is missing. `jsdom` is declared
-  (`package.json:20`) but there is no `npm ci` step in CI or documented local
-  install; on a clean checkout the test hard-fails. The handoff's "156 passed"
-  (P1) is therefore not reproducible from a clean tree.
+- **DEF11-007 (Major) — P1/P2 suites absent from CI.** *(FIXED — `4e087f0`)* `.github/workflows/ci-step11.yml`
+  now runs `tests/test_step11_p1_auth_people.py` and `tests/test_step11_p2_brain_factory.py`
+  alongside Phase 0/preservation, and installs JS deps via `npm ci`.
+- **DEF11-008 (Major) — Browser E2E non-hermetic.** *(FIXED — `4e087f0`)* `setup-node@v4` +
+  `npm ci` now install `jsdom`; verified the previously-failing E2E passes (`1 passed`)
+  and the full P0+P1+P2 set is green (`19 passed`). Root cause was a missing dependency,
+  not a code defect.
 - **DEF11-009 (Minor) — residual raw exception leaks.** Multiple HTTP error
   responses return `str(e)` (e.g. `api_server.py:1237,1754,1756,1904,3921`),
   inconsistent with F13's sanitization intent (information disclosure).
@@ -113,3 +110,21 @@ fix-lane reseal model holds for the P1/P2 protected files.
 Real PG16 / Temporal / OpenBao / Keycloak / Chromium-WebAuthn and live SMTP /
 Google OAuth are unavailable locally; Pydantic-2 runtime path not executed.
 These remain CI/owner-gated and are not counted as defects.
+
+## 7. Supervisor Fixes Applied
+
+| Defect | Action | Commit | Verification |
+|---|---|---|---|
+| DEF11-007 | Added P1+P2 suites to `ci-step11.yml` pytest run | `4e087f0` | YAML parses; jobs intact |
+| DEF11-008 | Added `setup-node@v4` + `npm ci` (jsdom); bumped job timeout 20→40 min | `4e087f0` | `npm ci` installs jsdom; E2E `1 passed`; P0+P1+P2 `19 passed` |
+
+Remaining defects are **not** safe for unilateral edit:
+
+- **DEF11-001 / DEF11-002 / DEF11-003** are one issue — Step 11 lacks the Step 10
+  fix round. Resolution is to merge/rebase `fixes/review-round-1@683435e` into
+  Step 11 (brings `preservation.py` `sort_keys`/`repo_root`, DEF-016 FK seed,
+  ONCALL_ROTA, OSS register), which also removes the fix-id collision. This is a
+  branch operation that must be coordinated with the builder's live P3 WIP.
+- **DEF11-009 / DEF11-010** touch protected `core/` / `api_server.py` files and
+  require a fix request + owner signature under Rule 85.
+

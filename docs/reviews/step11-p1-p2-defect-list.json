@@ -31,7 +31,9 @@
       "title": "P1 and P2 test suites are not executed by ci-step11.yml",
       "evidence": ".github/workflows/ci-step11.yml:89-102 runs only P0 + preservation + fabric tests",
       "impact": "No CI gate for the security-critical P1 auth and P2 gateway/Agent-Factory work",
-      "fix": "Add tests/test_step11_p1_auth_people.py and tests/test_step11_p2_brain_factory.py to the CI pytest invocation"
+      "fix": "Add tests/test_step11_p1_auth_people.py and tests/test_step11_p2_brain_factory.py to the CI pytest invocation",
+      "resolved": true,
+      "fix_commit": "4e087f0"
     },
     {
       "id": "DEF11-008",
@@ -39,7 +41,9 @@
       "title": "Browser E2E is non-hermetic and hard-fails without jsdom/node",
       "evidence": "tests/test_step11_p1_auth_people.py:560-574 unconditionally runs node tests/step11_p1_browser_auth.js and asserts exit 0; package.json:20 declares jsdom but there is no npm ci step",
       "impact": "Handoff '156 passed' not reproducible from a clean checkout; test fails locally/CI without npm install",
-      "fix": "Add npm ci to CI and skip (pytest.skip) the E2E when node/jsdom unavailable"
+      "fix": "Add setup-node@v4 + npm ci so jsdom is installed in CI; E2E verified passing",
+      "resolved": true,
+      "fix_commit": "4e087f0"
     },
     {
       "id": "DEF11-009",
