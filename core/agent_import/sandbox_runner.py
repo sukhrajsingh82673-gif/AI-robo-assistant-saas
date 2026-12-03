@@ -12,9 +12,11 @@ from __future__ import annotations
 import multiprocessing
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import time
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from core.agent_import.types import SandboxExecutionError
 
@@ -25,12 +27,15 @@ def _apply_resource_limits(timeout_seconds: float) -> None:
     except ImportError:
         return
     cpu_seconds = max(1, int(timeout_seconds) + 1)
+    is_android = hasattr(sys, "getandroidapilevel") or "/com.termux" in sys.prefix or "ANDROID_ROOT" in os.environ
     limits = [
         (resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds)),
-        (resource.RLIMIT_AS, (512 * 1024 * 1024, 512 * 1024 * 1024)),
+        (resource.RLIMIT_DATA, (512 * 1024 * 1024, 512 * 1024 * 1024)),
         (resource.RLIMIT_FSIZE, (16 * 1024 * 1024, 16 * 1024 * 1024)),
         (resource.RLIMIT_NOFILE, (256, 256)),
     ]
+    if not is_android:
+        limits.append((resource.RLIMIT_AS, (512 * 1024 * 1024, 512 * 1024 * 1024)))
     for resource_id, value in limits:
         try:
             resource.setrlimit(resource_id, value)
@@ -140,4 +145,58 @@ class SandboxSkillRunner:
             if process.is_alive():
                 process.terminate()
                 process.join(timeout=2.0)
+            self.cleanup()
+
+    def run_skill_script(
+        self,
+        script_path: str,
+        scripts_root: str,
+        args: Optional[List[str]] = None,
+        timeout_seconds: float = 10.0,
+    ) -> Dict[str, Any]:
+        """Run a vetted skill helper script inside an isolated scratch working directory."""
+        real_root = os.path.realpath(scripts_root)
+        real_script = os.path.realpath(script_path)
+        if os.path.commonpath([real_script, real_root]) != real_root or not os.path.isfile(real_script):
+            self.cleanup()
+            raise SandboxExecutionError(f"Skill script '{script_path}' outside permitted scripts root.")
+
+        ext = os.path.splitext(real_script)[1].lower()
+        if ext == ".py":
+            cmd = [sys.executable, real_script, *(args or [])]
+        elif ext in (".js", ".mjs"):
+            cmd = ["node", real_script, *(args or [])]
+        else:
+            self.cleanup()
+            raise SandboxExecutionError(f"Unsupported skill script extension '{ext}'.")
+
+        safe_env = {
+            "PATH": "/usr/local/bin:/usr/bin:/bin:/data/data/com.termux/files/usr/bin",
+            "HOME": self.scratch_dir,
+            "TMPDIR": self.scratch_dir,
+            "PYTHONUNBUFFERED": "1",
+        }
+        start_time = time.time()
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=self.scratch_dir,
+                env=safe_env,
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+                preexec_fn=lambda: (os.setsid(), _apply_resource_limits(timeout_seconds)),
+            )
+            return {
+                "success": proc.returncode == 0,
+                "returncode": proc.returncode,
+                "stdout": proc.stdout,
+                "stderr": proc.stderr,
+                "duration_seconds": time.time() - start_time,
+                "scratch_path": self.scratch_dir,
+                "isolated": True,
+            }
+        except subprocess.TimeoutExpired as exc:
+            raise SandboxExecutionError(f"Skill script timed out after {timeout_seconds}s") from exc
+        finally:
             self.cleanup()

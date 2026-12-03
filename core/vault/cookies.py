@@ -14,6 +14,7 @@ from typing import Dict, Optional, Any
 from core.db import db
 from .origin import OriginValidator
 from .types import OriginMismatchError
+from .vault import OriginBoundSecretVault
 
 logger = logging.getLogger("zonata.vault.cookies")
 
@@ -23,8 +24,8 @@ class EphemeralCookieManager:
     Manages session-scoped, origin-bound encrypted cookies with automatic purge.
     """
 
-    def __init__(self):
-        pass
+    def __init__(self, vault: Optional[OriginBoundSecretVault] = None):
+        self._vault = vault or OriginBoundSecretVault()
 
     def store_session_cookies(
         self,
@@ -32,16 +33,17 @@ class EphemeralCookieManager:
         company_id: str,
         session_id: str,
         origin: str,
-        cookies: Dict[str, str],
+        cookies: Any,
         lifetime_seconds: float = 3600.0,
     ) -> str:
         normalized_origin = OriginValidator.normalize_origin(origin)
         cookie_id = f"ck_{uuid.uuid4().hex[:12]}"
         now = time.time()
         expires_at = now + lifetime_seconds
-        enc_payload = json.dumps(cookies)
+        enc_payload = self._vault._encrypt(json.dumps(cookies), tenant_id)
 
         with db.get_connection() as conn:
+            self._vault.ensure_tables(conn)
             conn.execute(
                 """
                 INSERT INTO enterprise_ephemeral_cookies (
@@ -97,9 +99,11 @@ class EphemeralCookieManager:
             )
 
         try:
-            return json.loads(enc_payload)
-        except Exception:
-            return {}
+            decrypted = self._vault._decrypt(enc_payload, tenant_id)
+            return json.loads(decrypted)
+        except Exception as exc:
+            logger.error("Failed to decrypt ephemeral cookies for session=%s: %s", session_id, exc)
+            raise ValueError("Cookie decryption failed; ciphertext invalid or wrong tenant key.") from exc
 
     def purge_session(self, tenant_id: str, company_id: str, session_id: str) -> int:
         """Purges and wipes session cookies immediately upon session completion or logout."""

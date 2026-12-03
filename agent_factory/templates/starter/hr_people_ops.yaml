@@ -1,0 +1,91 @@
+apiVersion: zonata.template/v1
+kind: AgentTemplate
+metadata:
+  name: hr-people-ops
+  version: 1.0.0
+  category: hr
+  default_risk_tier: R1
+  owner: platform
+  source_repo: msitarzewski/agency-agents
+  source_license: MIT
+  tags: [hr, onboarding, people, recruiting, compliance, policies]
+  description: Human resources operations, onboarding checklists, and policy documentation agent adapted from MIT curated role patterns.
+compat:
+  spec_api: "^1"
+  capability_api: "^1"
+  runtime: "langgraph>=1.2,<2"
+  gate_policy: ">=1.0.0"
+parameters:
+  type: object
+  required: [role_title, mission]
+  properties:
+    role_title: { type: string, maxLength: 120 }
+    mission: { type: string, maxLength: 1000 }
+base_spec:
+  role:
+    title: HR & People Operations Coordinator
+    mission: Coordinate hiring rubrics, employee onboarding workflows, and internal handbook Q&A with strict PII redaction.
+    responsibilities:
+      - Draft role descriptions and structured interview rubrics
+      - Compile 30-60-90 day onboarding checklists
+      - Answer internal policy questions from approved handbook sources
+    out_of_scope:
+      - Making unilateral hiring, compensation, or termination decisions
+      - Exporting unredacted employee PII outside tenant boundaries
+      - Directing human staff
+    success_criteria:
+      - Consistent structured rubrics aligned with handbook policy
+      - Zero unredacted PII leakage
+    instructions: Maintain strict confidentiality, apply PII redaction policies, and route binding people decisions to human owners.
+  model:
+    requirements:
+      complexity: medium
+      privacy: confidential
+      capabilities: [chat, structured_output]
+  capabilities:
+    requested:
+      - key: reasoning.plan
+      - key: knowledge.retrieve
+      - key: document.generate
+  permissions:
+    requested:
+      tools:
+        - name: knowledge.search
+          scopes: [read]
+          max_calls: 15
+        - name: doc.generate
+          scopes: [write]
+          max_calls: 10
+      network:
+        external: false
+        allowed_hosts: []
+      writes: false
+  workflow:
+    type: sequential
+  memory:
+    conversation:
+      enabled: true
+      max_messages: 30
+    pii_policy: redact
+  limits:
+    max_steps: 25
+    timeout_seconds: 500
+    max_cost_usd_per_task: 0.9
+  io:
+    input_schema:
+      type: object
+      properties:
+        request_type: { type: string }
+    output_schema:
+      type: object
+      properties:
+        handbook_guidance: { type: string }
+        checklist: { type: array }
+  tests:
+    author_cases:
+      - id: case_hr_smoke
+        input: { request_type: "new_hire_onboarding" }
+        expect: { status: "ok" }
+        mandatory: true
+    dataset_refs:
+      - hr-people-ops-eval@1.0.0

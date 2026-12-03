@@ -224,6 +224,9 @@ class ZonataApprovalAdapter(ApprovalPort):
         reason: str = "",
     ) -> None:
         from core.db import db
+        actor = str(decided_by or "").strip()
+        if not actor or actor.upper() in ("EXTERNAL_AGENT", "AGENT", "AI_EMPLOYEE", "WORKER") or actor.startswith(("ext_agt_", "agt_", "ai_emp_", "a2a_")):
+            raise PermissionError(f"RULE_15_VIOLATION: Non-human principal '{actor}' cannot decide approvals.")
         now = time.time()
         grant_hash = None
         if decision == "APPROVED":
@@ -296,6 +299,15 @@ class ZonataWorkforceAdapter(WorkforcePort):
 class ZonataRuntimeAdapter(RuntimePort):
     """Deploys and runs certified agents in the active governed runtime pool."""
 
+    def __init__(self, db_conn_factory=None):
+        self._db_conn_factory = db_conn_factory
+
+    def _get_connection(self):
+        if self._db_conn_factory is not None:
+            return self._db_conn_factory()
+        from core.db import db
+        return db.get_connection()
+
     def deploy_agent(
         self,
         tenant_id: str,
@@ -304,10 +316,9 @@ class ZonataRuntimeAdapter(RuntimePort):
         channel: str,
         traffic_percent: int = 100
     ) -> str:
-        from core.db import db
         instance_id = f"inst_{uuid.uuid4().hex[:12]}"
         now = time.time()
-        with db.get_connection() as conn:
+        with self._get_connection() as conn:
             conn.execute("""
                 INSERT INTO af_runtime_instance (
                     id, tenant_id, agent_id, agent_version_id, channel,
@@ -321,8 +332,7 @@ class ZonataRuntimeAdapter(RuntimePort):
         return instance_id
 
     def suspend_instance(self, agent_id: str, tenant_id: Optional[str] = None) -> bool:
-        from core.db import db
-        with db.get_connection() as conn:
+        with self._get_connection() as conn:
             if tenant_id:
                 conn.execute(
                     "UPDATE af_runtime_instance SET status = 'SUSPENDED' WHERE tenant_id = ? AND agent_id = ? AND status = 'RUNNING'",
@@ -342,8 +352,7 @@ class ZonataRuntimeAdapter(RuntimePort):
         return True
 
     def resume_instance(self, agent_id: str, tenant_id: Optional[str] = None) -> bool:
-        from core.db import db
-        with db.get_connection() as conn:
+        with self._get_connection() as conn:
             if tenant_id:
                 conn.execute(
                     "UPDATE af_runtime_instance SET status = 'RUNNING' WHERE tenant_id = ? AND agent_id = ? AND status = 'SUSPENDED'",
@@ -363,8 +372,7 @@ class ZonataRuntimeAdapter(RuntimePort):
         return True
 
     def terminate_instance(self, agent_id: str, tenant_id: Optional[str] = None) -> bool:
-        from core.db import db
-        with db.get_connection() as conn:
+        with self._get_connection() as conn:
             if tenant_id:
                 conn.execute(
                     "UPDATE af_runtime_instance SET status = 'STOPPED' WHERE tenant_id = ? AND agent_id = ? AND status IN ('RUNNING', 'SUSPENDED')",

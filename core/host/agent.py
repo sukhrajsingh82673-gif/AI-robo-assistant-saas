@@ -64,13 +64,16 @@ class ZonataHostAgent:
         device_name: str = "Workstation",
         os_type: str = "linux",
         host_executor: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+        tenant_id: Optional[str] = None,
+        company_id: Optional[str] = None,
+        device_id: Optional[str] = None,
     ):
         self.device_name = device_name
         self.os_type = os_type
         self.host_executor = host_executor
-        self.device_id: Optional[str] = None
-        self.tenant_id: Optional[str] = None
-        self.company_id: Optional[str] = None
+        self.device_id: Optional[str] = device_id
+        self.tenant_id: Optional[str] = tenant_id
+        self.company_id: Optional[str] = company_id
 
         # Sovereign keypair generated in memory; never leaves this instance and never persisted in DB
         self._signer = ed25519.Ed25519PrivateKey.generate()
@@ -149,6 +152,7 @@ class ZonataHostAgent:
                     session_id=self._active_session_id,
                     reason=f"HOST_PHYSICAL_KILL_SWITCH_TRIGGERED_BY_{actor}",
                     actor_id=actor,
+                    tenant_id=self.tenant_id,
                 )
             except Exception as e:
                 logger.error(f"Error halting cloud session from kill switch: {e}")
@@ -166,22 +170,24 @@ class ZonataHostAgent:
             )
             """
             try:
-                with db.get_connection() as conn:
-                    conn.execute(sql, {
-                        "event_id": f"gev_{uuid.uuid4().hex[:12]}",
-                        "device_id": self.device_id,
-                        "tenant_id": self.tenant_id,
-                        "company_id": self.company_id or "default",
-                        "event_type": GrantEventType.KILL_SWITCH_ENGAGED.value,
-                        "details": json.dumps({"source": "LOCAL_PHYSICAL_KILL_SWITCH", "actor": actor}),
-                        "actor_id": actor,
-                        "actor_type": "HUMAN_PHYSICAL",
-                        "timestamp": now,
-                    })
-                    if hasattr(conn, "commit"):
-                        conn.commit()
-            except Exception:
-                pass
+                from core.db import tenant_scope
+                with tenant_scope(self.tenant_id, self.company_id):
+                    with db.get_connection() as conn:
+                        conn.execute(sql, {
+                            "event_id": f"gev_{uuid.uuid4().hex[:12]}",
+                            "device_id": self.device_id,
+                            "tenant_id": self.tenant_id,
+                            "company_id": self.company_id or "default",
+                            "event_type": GrantEventType.KILL_SWITCH_ENGAGED.value,
+                            "details": json.dumps({"source": "LOCAL_PHYSICAL_KILL_SWITCH", "actor": actor}),
+                            "actor_id": actor,
+                            "actor_type": "HUMAN_PHYSICAL",
+                            "timestamp": now,
+                        })
+                        if hasattr(conn, "commit"):
+                            conn.commit()
+            except Exception as exc:
+                logger.warning("Failed to persist host kill-switch event for %s: %s", self.device_id, exc)
 
         return True
 
@@ -253,17 +259,24 @@ class ZonataHostAgent:
         if self._kill_switch_engaged:
             raise HostSecurityViolation("Host kill switch is engaged. All host automation is halted.")
 
-        app_name = str(command_payload.get("app_name", "")).lower().strip()
+        app_name_raw = str(command_payload.get("app_name", "")).strip()
+        app_base = os.path.basename(app_name_raw.replace("\\", "/")).lower()
+        for ext in (".exe", ".app", ".bin", ".sh"):
+            if app_base.endswith(ext):
+                app_base = app_base[:-len(ext)]
+                break
+        app_name = app_name_raw.lower()
         action_type = str(command_payload.get("action_type", "")).lower().strip()
         action_class = str(command_payload.get("action_class", "READ_ONLY")).upper().strip()
         now = time.time()
 
         # 2. Deny-by-default Applications Check
-        if app_name in DENIED_BY_DEFAULT_APPS:
+        if app_name in DENIED_BY_DEFAULT_APPS or app_base in DENIED_BY_DEFAULT_APPS:
             has_explicit_app_grant = False
             for grant in self._local_grants.values():
                 if grant.status == "ACTIVE" and grant.valid_from <= now < grant.valid_until:
-                    if app_name in [a.lower() for a in grant.allowed_apps]:
+                    grant_apps_norm = {a.lower() for a in grant.allowed_apps} | {os.path.basename(a.replace("\\", "/")).lower() for a in grant.allowed_apps}
+                    if app_name in grant_apps_norm or app_base in grant_apps_norm:
                         has_explicit_app_grant = True
                         break
 
@@ -276,17 +289,62 @@ class ZonataHostAgent:
                     "Access requires an explicit grant naming the application AND secondary human confirmation."
                 )
 
-        # 3. Local Grant Matching
+        # 2b. Install / uninstall always requires explicit human approval
+        if action_type in {"install", "uninstall", "package_install", "package_remove", "app_install", "app_uninstall"}:
+            if not (command_payload.get("human_explicit_confirmation") is True or command_payload.get("human_confirmed") is True):
+                self._record_command_event(GrantEventType.COMMAND_DENIED, command_payload, "INSTALL_UNINSTALL_APPROVAL_REQUIRED")
+                raise OutOfGrantError(
+                    f"Action '{action_type}' (install/uninstall) requires explicit human approval."
+                )
+
+        # 3. Local Grant Matching (app, action_class, allowed_folders, allowed_domains)
+        import urllib.parse
+        target_folder = (
+            command_payload.get("target_folder")
+            or command_payload.get("folder")
+            or command_payload.get("path")
+            or command_payload.get("file_path")
+            or command_payload.get("cwd")
+            or command_payload.get("working_dir")
+        )
+        folder_required = action_type in {"read_file", "write_file", "open_file", "delete_file", "list_dir", "upload", "download", "copy_file", "move_file"}
+        raw_domain = str(command_payload.get("target_domain") or command_payload.get("domain") or "").lower().strip()
+        if not raw_domain and (command_payload.get("url") or command_payload.get("href")):
+            parsed_u = urllib.parse.urlparse(str(command_payload.get("url") or command_payload.get("href")))
+            raw_domain = str(parsed_u.hostname or "").lower().strip()
+        domain_required = action_type in {"navigate", "browse", "http_request", "fetch"}
+
         matching_grant: Optional[HostGrantRecord] = None
         for grant in self._local_grants.values():
             if grant.status == "ACTIVE" and grant.valid_from <= now < grant.valid_until:
-                # Check application match
                 allowed_apps_lower = [a.lower() for a in grant.allowed_apps]
-                if "*" in grant.allowed_apps or app_name in allowed_apps_lower:
-                    # Check action class match
-                    if not grant.allowed_actions or "*" in grant.allowed_actions or action_class in grant.allowed_actions:
-                        matching_grant = grant
-                        break
+                if not ("*" in grant.allowed_apps or app_name in allowed_apps_lower or app_base in allowed_apps_lower):
+                    continue
+                if grant.allowed_actions and "*" not in grant.allowed_actions and action_class not in grant.allowed_actions:
+                    continue
+                if grant.allowed_folders and "*" not in grant.allowed_folders:
+                    if target_folder:
+                        norm_target = os.path.realpath(str(target_folder))
+                        folder_ok = any(
+                            os.path.commonpath([norm_target, os.path.realpath(af)]) == os.path.realpath(af)
+                            for af in grant.allowed_folders
+                        )
+                        if not folder_ok:
+                            continue
+                    elif folder_required:
+                        continue
+                if grant.allowed_domains and "*" not in grant.allowed_domains:
+                    if raw_domain:
+                        dom_ok = any(
+                            raw_domain == d.lower() or raw_domain.endswith("." + d.lower())
+                            for d in grant.allowed_domains
+                        )
+                        if not dom_ok:
+                            continue
+                    elif domain_required:
+                        continue
+                matching_grant = grant
+                break
 
         if not matching_grant:
             self._record_command_event(GrantEventType.COMMAND_DENIED, command_payload, "NO_MATCHING_GRANT")
@@ -386,20 +444,22 @@ class ZonataHostAgent:
         )
         """
         try:
-            with db.get_connection() as conn:
-                conn.execute(sql, {
-                    "event_id": f"gev_{uuid.uuid4().hex[:12]}",
-                    "grant_id": grant_id,
-                    "device_id": self.device_id,
-                    "tenant_id": self.tenant_id,
-                    "company_id": self.company_id or "default",
-                    "event_type": event_type.value,
-                    "details": json.dumps({"payload": payload, "reason": reason}),
-                    "actor_id": self.device_id,
-                    "actor_type": "HOST_AGENT",
-                    "timestamp": now,
-                })
-                if hasattr(conn, "commit"):
-                    conn.commit()
-        except Exception:
-            pass
+            from core.db import tenant_scope
+            with tenant_scope(self.tenant_id, self.company_id):
+                with db.get_connection() as conn:
+                    conn.execute(sql, {
+                        "event_id": f"gev_{uuid.uuid4().hex[:12]}",
+                        "grant_id": grant_id,
+                        "device_id": self.device_id,
+                        "tenant_id": self.tenant_id,
+                        "company_id": self.company_id or "default",
+                        "event_type": event_type.value,
+                        "details": json.dumps({"payload": payload, "reason": reason}),
+                        "actor_id": self.device_id,
+                        "actor_type": "HOST_AGENT",
+                        "timestamp": now,
+                    })
+                    if hasattr(conn, "commit"):
+                        conn.commit()
+        except Exception as exc:
+            logger.warning("Failed to record host grant event (%s) for %s: %s", event_type, self.device_id, exc)

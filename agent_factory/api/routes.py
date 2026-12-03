@@ -85,6 +85,11 @@ class AgentFactoryRouter:
         self.dlp = ZonataDlpAdapter()
         self.orchestrator = DbQueueOrchestrator(db_conn_factory=db_conn_factory)
         self.template_loader = TemplateLoader()
+        try:
+            with self._get_connection() as conn:
+                self.template_loader.sync_to_db(conn)
+        except Exception:
+            pass
         self.requirement_analyst = RequirementAnalyst(self.template_loader)
         self.validator = SpecValidator()
         self.qa_runner = QARunner()
@@ -95,7 +100,7 @@ class AgentFactoryRouter:
             self.workforce = FakeWorkforcePort()
         else:
             self.approval = ZonataApprovalAdapter()
-            self.runtime = ZonataRuntimeAdapter()
+            self.runtime = ZonataRuntimeAdapter(db_conn_factory=self._get_connection)
             self.workforce = ZonataWorkforceAdapter()
         self.single_pipeline = SingleAgentPipeline(
             db_conn_factory=self._get_connection,
@@ -638,6 +643,11 @@ class AgentFactoryRouter:
             if not tpl_manifest.name:
                 return 422, self._error("AF-VALIDATION", "Invalid Template Manifest", 422, "Template name required", req_id), res_headers
             self.template_loader.register(tpl_manifest)
+            try:
+                with self._get_connection() as conn:
+                    self.template_loader.sync_to_db(conn, tenant_id=tenant_id, created_by=principal.principal_id)
+            except Exception:
+                pass
             ev_id = self.evidence.append_event(EvidenceEvent(
                 subject_kind="template",
                 subject_id=tpl_manifest.name,

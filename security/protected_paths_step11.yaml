@@ -16,6 +16,12 @@ allowed_step11_paths:
   - migrations/pg/0038_*
   - migrations/common/0039_*
   - migrations/pg/0039_*
+  - migrations/common/0040_*
+  - migrations/pg/0040_*
+  - migrations/common/0041_*
+  - migrations/pg/0041_*
+  - .agents/skills/
+  - agent_factory/templates/starter/
   - tests/step11_*
   - tests/test_step11*
   - .github/workflows/ci-step11.yml

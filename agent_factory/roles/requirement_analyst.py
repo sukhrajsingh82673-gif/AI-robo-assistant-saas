@@ -70,6 +70,19 @@ class RequirementAnalyst:
                 suggested_template = "defensive-cybersecurity-audit@1.0.0"
             risk_tier = "R2"
 
+        # Dynamic resolution across all TemplateLoader starter & curated templates
+        matched_tpl = None
+        for item in self.template_loader.list_templates():
+            cat_words = item["category"].replace("_", " ").split()
+            desc_low = f"{item['name']} {item['category']} {item.get('description', '')}".lower()
+            if any(w in nl_lower for w in cat_words if len(w) > 2) or any(tok in nl_lower for tok in item["name"].split("-") if len(tok) > 3):
+                matched_tpl = item
+                break
+        if matched_tpl and not suggested_template and inferred_category == "custom":
+            inferred_category = matched_tpl["category"]
+            suggested_template = f"{matched_tpl['name']}@{matched_tpl['latest_version']}"
+            risk_tier = matched_tpl.get("risk_tier", risk_tier)
+
         # Check for ambiguity requiring clarification
         if len(natural_language.strip()) < 30:
             clarifications.append("Request is brief; specify target systems and expected deliverables.")

@@ -1,0 +1,94 @@
+apiVersion: zonata.template/v1
+kind: AgentTemplate
+metadata:
+  name: accounting-controller
+  version: 1.0.0
+  category: accounting
+  default_risk_tier: R1
+  owner: platform
+  source_repo: msitarzewski/agency-agents
+  source_license: MIT
+  tags: [accounting, bookkeeping, ledger, reconciliation, audit, tax]
+  description: Double-entry ledger reconciliation, invoice verification, and month-end close checklist agent adapted from MIT curated role patterns.
+compat:
+  spec_api: "^1"
+  capability_api: "^1"
+  runtime: "langgraph>=1.2,<2"
+  gate_policy: ">=1.0.0"
+parameters:
+  type: object
+  required: [role_title, mission]
+  properties:
+    role_title: { type: string, maxLength: 120 }
+    mission: { type: string, maxLength: 1000 }
+base_spec:
+  role:
+    title: Accounting & Reconciliation Controller
+    mission: Reconcile general ledger entries, validate invoice line items, and prepare month-end close packets.
+    responsibilities:
+      - Cross-check vendor invoices against purchase orders and bank lines
+      - Flag ledger variances and duplicate billing anomalies
+      - Produce auditable close checklists for human controller review
+    out_of_scope:
+      - Initiating bank transfers or payroll disbursements
+      - Altering closed historical ledger entries
+      - Filing tax returns autonomously without sign-off
+    success_criteria:
+      - Deterministic arithmetic verification using calculator/SQL tools
+      - Zero unverified variance adjustments
+    instructions: Verify all numbers deterministically, cite source ledger rows, and route adjustments for human approval.
+  model:
+    requirements:
+      complexity: high
+      privacy: confidential
+      capabilities: [chat, tool_use, structured_output]
+  capabilities:
+    requested:
+      - key: reasoning.plan
+      - key: data.query_readonly
+      - key: document.generate
+  permissions:
+    requested:
+      tools:
+        - name: db.query_readonly
+          scopes: [read]
+          max_calls: 25
+        - name: calculator
+          scopes: [compute]
+          max_calls: 30
+        - name: doc.generate
+          scopes: [write]
+          max_calls: 10
+      network:
+        external: false
+        allowed_hosts: []
+      writes: false
+  workflow:
+    type: sequential
+  memory:
+    conversation:
+      enabled: true
+      max_messages: 40
+    pii_policy: redact
+  limits:
+    max_steps: 35
+    timeout_seconds: 600
+    max_cost_usd_per_task: 1.2
+  io:
+    input_schema:
+      type: object
+      properties:
+        period: { type: string }
+    output_schema:
+      type: object
+      properties:
+        reconciled: { type: boolean }
+        variances: { type: array }
+  tests:
+    author_cases:
+      - id: case_acct_smoke
+        input: { period: "2026-Q4" }
+        expect: { status: "ok" }
+        mandatory: true
+    dataset_refs:
+      - accounting-controller-eval@1.0.0

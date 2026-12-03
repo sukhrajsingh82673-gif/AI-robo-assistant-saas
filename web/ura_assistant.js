@@ -75,6 +75,12 @@
       .replace(/'/g, '&#039;');
   }
 
+  function safeUrl(raw) {
+    const val = String(raw == null ? '' : raw).trim();
+    if (/^https?:\/\//i.test(val) || (val.startsWith('/') && !val.startsWith('//'))) return val;
+    return '#';
+  }
+
   function formatText(text) {
     let out = escapeHtml(text);
     out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
@@ -362,6 +368,12 @@
         if (event.target.closest('[data-jobs-seen]')) { this.markJobsSeen(); return; }
         if (event.target.closest('[data-open-memory]')) { this.openMemory(); return; }
         if (event.target.closest('[data-forget-all]')) { this.forgetAllMemories(); return; }
+        const navBtn = event.target.closest('[data-navigate-to]');
+        if (navBtn && typeof window.navigateTo === 'function') { window.navigateTo(navBtn.dataset.navigateTo); return; }
+        const aprBtn = event.target.closest('[data-decide-approval-id]');
+        if (aprBtn) { this.decideApproval(aprBtn.dataset.decideApprovalId, aprBtn.dataset.decideApproved === 'true'); return; }
+        const chBtn = event.target.closest('[data-choose-scope-mode]');
+        if (chBtn) { this.chooseScope(chBtn.dataset.chooseScopeMode, chBtn.dataset.chooseScopeLabel || ''); return; }
         if (event.target.closest('#uraAskPermission')) { this.askCompanyPermission(); }
       });
 
@@ -497,7 +509,7 @@
         const granted = list.some((item) => {
           const desc = String(item.action_desc || item.action || item.title || '');
           const status = String(item.status || item.state || '').toLowerCase();
-          return /ura assistant/i.test(desc) && /(approved|granted|executed|complete)/.test(status);
+          return /ura assistant/i.test(desc) && /\(kind:\s*cowork\)/i.test(desc) && /(approved|granted|executed|complete)/.test(status);
         });
         this.companyGranted = granted;
         this.applyScopeUi();
@@ -963,7 +975,7 @@
         ? `<div class="ura-citations">${message.citations.map((c) => {
           const label = escapeHtml(c.label || c.source_type || 'Source');
           const inner = c.url
-            ? `<a href="${escapeHtml(c.url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+            ? `<a href="${escapeHtml(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${label}</a>`
             : label;
           const sample = c.sample ? ' <em>sample</em>' : '';
           return `<span>${inner}${sample}</span>`;
@@ -1010,7 +1022,7 @@
         html += `<div class="ura-card">
           <div class="ura-card-title">${escapeHtml(deliverable.title || 'Document')}</div>
           <div class="ura-card-meta">${escapeHtml((deliverable.format || 'file').toUpperCase())}${deliverable.size_bytes ? ` · ${(deliverable.size_bytes / 1024).toFixed(1)} KB` : ''}${deliverable.sha256 ? ` · SHA-256 ${escapeHtml(String(deliverable.sha256).slice(0, 12))}…` : ''}</div>
-          ${deliverable.download_url ? `<div style="margin-top:6px;"><a href="${escapeHtml(deliverable.download_url)}" target="_blank" rel="noopener noreferrer" download>Download</a></div>` : ''}
+          ${deliverable.download_url ? `<div style="margin-top:6px;"><a href="${escapeHtml(safeUrl(deliverable.download_url))}" target="_blank" rel="noopener noreferrer" download>Download</a></div>` : ''}
         </div>`;
       }
       const action = message.actionCard;
@@ -1021,13 +1033,13 @@
             <div class="ura-card-title">${confirmed ? 'Meeting confirmed' : 'Meeting not scheduled'}</div>
             <div class="ura-card-meta">${escapeHtml(action.title || 'Meeting request')} · ${escapeHtml(action.provider_status || 'UNKNOWN')}</div>
             ${action.reason && !confirmed ? `<div class="ura-card-meta" style="margin-top:4px;">${escapeHtml(action.reason)}</div>` : ''}
-            ${action.google_meet_url ? `<div style="margin-top:6px;"><a href="${escapeHtml(action.google_meet_url)}" target="_blank" rel="noopener noreferrer">Join</a></div>` : ''}
+            ${action.google_meet_url ? `<div style="margin-top:6px;"><a href="${escapeHtml(safeUrl(action.google_meet_url))}" target="_blank" rel="noopener noreferrer">Join</a></div>` : ''}
           </div>`;
         } else if (action.type === 'WORKFORCE_MISSION') {
           html += `<div class="ura-card">
             <div class="ura-card-title">Workforce delegation</div>
             <div class="ura-card-meta">${escapeHtml(action.department || 'Operations')} · ${escapeHtml(action.status || 'DELEGATED')} · ${escapeHtml(action.verification_status || 'UNVERIFIED')}</div>
-            ${action.requires_approval && action.approval_id ? `<div style="margin-top:6px;display:flex;gap:6px;"><button class="ura-round ura-send" type="button" onclick="window.URAAssistant.decideApproval('${escapeHtml(action.approval_id)}', true)">Approve</button><button class="ura-round" type="button" onclick="window.URAAssistant.decideApproval('${escapeHtml(action.approval_id)}', false)">Decline</button></div>` : ''}
+            ${action.requires_approval && action.approval_id ? `<div style="margin-top:6px;display:flex;gap:6px;"><button class="ura-round ura-send" type="button" data-decide-approval-id="${escapeHtml(action.approval_id)}" data-decide-approved="true">Approve</button><button class="ura-round" type="button" data-decide-approval-id="${escapeHtml(action.approval_id)}" data-decide-approved="false">Decline</button></div>` : ''}
           </div>`;
         } else if (action.type === 'PERMISSION_REQUIRED') {
           html += `<div class="ura-card">
@@ -1035,13 +1047,13 @@
             <div class="ura-card-meta">An approved request with “URA Assistant” and “(kind: cowork)” is required.</div>
             <div class="ura-card-actions">
               <button class="ura-confirm-yes" type="button" id="uraAskPermission">Ask the AI CEO</button>
-              <button class="ura-memory-link" type="button" onclick="window.navigateTo('/approvals')">Open approvals</button>
+              <button class="ura-memory-link" type="button" data-navigate-to="/approvals">Open approvals</button>
             </div>
           </div>`;
         }
       }
       if (Array.isArray(message.choices) && message.choices.length) {
-        html += `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">${message.choices.map((c) => `<button class="ura-choice" type="button" onclick="window.URAAssistant.chooseScope('${escapeHtml(c.mode)}','${escapeHtml(c.label)}')"><span class="ura-chip">${escapeHtml(c.label)}</span></button>`).join('')}</div>`;
+        html += `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">${message.choices.map((c) => `<button class="ura-choice" type="button" data-choose-scope-mode="${escapeHtml(c.mode)}" data-choose-scope-label="${escapeHtml(c.label)}"><span class="ura-chip">${escapeHtml(c.label)}</span></button>`).join('')}</div>`;
       }
       return html;
     }
@@ -1052,7 +1064,7 @@
       let body = '';
       if (card.type === 'NAVIGATE') {
         body = `<div class="ura-card-meta">${escapeHtml(card.label || card.path || '')}</div>
-          <div class="ura-card-actions"><button class="ura-confirm-yes" type="button" onclick="window.navigateTo('${escapeHtml(card.path || '/overview')}')">Open</button></div>`;
+          <div class="ura-card-actions"><button class="ura-confirm-yes" type="button" data-navigate-to="${escapeHtml(card.path || '/overview')}">Open</button></div>`;
       } else if (card.type === 'SEARCH_RESULTS') {
         body = `<div class="ura-card-meta">${(card.items || []).length} record(s)</div>
           <div class="ura-memory-list">${(card.items || []).map((item) => `
@@ -1060,34 +1072,34 @@
           `).join('')}</div>`;
       } else if (card.type === 'COWORKER_TASK') {
         body = `<div class="ura-card-meta">${escapeHtml(card.status || 'DELEGATED')}${card.task_id ? ` · ${escapeHtml(card.task_id)}` : ''}</div>
-          <div class="ura-card-actions"><button class="ura-confirm-yes" type="button" onclick="window.navigateTo('/coworker')">Open the Co-worker</button></div>`;
+          <div class="ura-card-actions"><button class="ura-confirm-yes" type="button" data-navigate-to="/coworker">Open the Co-worker</button></div>`;
       } else if (card.type === 'APPROVAL_DECISION') {
         body = `<div class="ura-card-meta">${escapeHtml(card.request_id || '')} · ${escapeHtml(card.status || '')}</div>
-          <div class="ura-card-actions"><button class="ura-memory-link" type="button" onclick="window.navigateTo('/approvals')">Open approvals</button></div>`;
+          <div class="ura-card-actions"><button class="ura-memory-link" type="button" data-navigate-to="/approvals">Open approvals</button></div>`;
       } else if (card.type === 'SETTING_CHANGED') {
         body = `<div class="ura-card-meta">${escapeHtml(card.key || '')} = ${escapeHtml(JSON.stringify(card.value))}</div>`;
       } else if (card.type === 'SECURITY_SCAN') {
         body = `<div class="ura-card-meta">${card.finding_count == null ? 'Findings were not reported.' : `${card.finding_count} finding(s)`}</div>
-          <div class="ura-card-actions"><button class="ura-memory-link" type="button" onclick="window.navigateTo('/governance')">Open governance</button></div>`;
+          <div class="ura-card-actions"><button class="ura-memory-link" type="button" data-navigate-to="/governance">Open governance</button></div>`;
       } else if (card.type === 'REPORT_LIST') {
         body = `<div class="ura-card-meta">${card.count || 0} report(s)</div>
-          <div class="ura-card-actions"><button class="ura-confirm-yes" type="button" onclick="window.navigateTo('/reports')">Open reports</button></div>`;
+          <div class="ura-card-actions"><button class="ura-confirm-yes" type="button" data-navigate-to="/reports">Open reports</button></div>`;
       } else if (card.type === 'REPORT_CREATED') {
         body = `<div class="ura-card-meta">${escapeHtml(card.report_id || '')} · ${escapeHtml(card.title || '')}</div>
-          <div class="ura-card-actions"><button class="ura-confirm-yes" type="button" onclick="window.navigateTo('/reports')">Open reports</button></div>`;
+          <div class="ura-card-actions"><button class="ura-confirm-yes" type="button" data-navigate-to="/reports">Open reports</button></div>`;
       } else if (card.type === 'AGENT_BLUEPRINT') {
         body = `<div class="ura-card-meta">${escapeHtml(card.name || 'Blueprint prepared')} · not activated</div>
-          <div class="ura-card-actions"><button class="ura-confirm-yes" type="button" onclick="window.navigateTo('/agent-factory')">Review in Agent Factory</button></div>`;
+          <div class="ura-card-actions"><button class="ura-confirm-yes" type="button" data-navigate-to="/agent-factory">Review in Agent Factory</button></div>`;
       } else if (card.type === 'INTEGRATION_HANDOFF' || card.type === 'TERMINAL_HANDOFF') {
         body = `<div class="ura-card-meta">${escapeHtml(card.provider || card.command || '')} · nothing connected automatically</div>
-          <div class="ura-card-actions"><button class="ura-confirm-yes" type="button" onclick="window.navigateTo('${escapeHtml(card.path || '/integrations')}')">Open</button></div>`;
+          <div class="ura-card-actions"><button class="ura-confirm-yes" type="button" data-navigate-to="${escapeHtml(card.path || '/integrations')}">Open</button></div>`;
       } else if (card.type === 'WEB_SOURCES') {
         const sources = Array.isArray(card.sources) ? card.sources : [];
         const blocked = Array.isArray(card.blocked) ? card.blocked : [];
         body = `<div class="ura-card-meta">${sources.length} allowed source(s)${card.sample ? ' · sample data, not real pages' : ''}</div>
           <div class="ura-memory-list">${sources.map((source, index) => `
             <div class="ura-memory-row">
-              <span>${index + 1}. <a href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.label || source.url)}</a></span>
+              <span>${index + 1}. <a href="${escapeHtml(safeUrl(source.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.label || source.url)}</a></span>
               <span class="ura-card-meta">${escapeHtml(source.sample ? 'sample' : (source.provider || 'web'))}</span>
             </div>
           `).join('')}</div>
@@ -1102,7 +1114,7 @@
           <div class="ura-card-actions"><button class="ura-memory-link" type="button" data-jobs-panel>Job details</button></div>`;
       } else if (card.type === 'HANDOFF') {
         body = `<div class="ura-card-meta">${escapeHtml(card.label || 'Take over there')}</div>
-          <div class="ura-card-actions"><button class="ura-confirm-yes" type="button" onclick="window.navigateTo('${escapeHtml(card.path || '/coworker')}')">Open</button></div>`;
+          <div class="ura-card-actions"><button class="ura-confirm-yes" type="button" data-navigate-to="${escapeHtml(card.path || '/coworker')}">Open</button></div>`;
       } else if (card.type === 'MEETING_BRIEF') {
         const agenda = Array.isArray(card.agenda) ? card.agenda : [];
         body = `<div class="ura-card-meta">${(card.pending_approvals || []).length} pending approval(s) · ${(card.decisions || []).length} decision(s) · ${(card.missions || []).length} open mission(s)</div>
@@ -1139,15 +1151,15 @@
         const minutes = card.minutes || null;
         body = `<div class="ura-card-meta">${(card.decisions || []).length} decision(s) recorded</div>
           <pre class="ura-meeting-summary">${escapeHtml(card.summary || '')}</pre>
-          ${minutes && minutes.download_url ? `<div class="ura-card-actions"><a href="${escapeHtml(minutes.download_url)}" target="_blank" rel="noopener noreferrer">Minutes PDF</a></div>` : ''}
+          ${minutes && minutes.download_url ? `<div class="ura-card-actions"><a href="${escapeHtml(safeUrl(minutes.download_url))}" target="_blank" rel="noopener noreferrer">Minutes PDF</a></div>` : ''}
           ${!minutes ? '<div class="ura-card-meta">Minutes were not generated for this meeting.</div>' : ''}`;
       } else if (card.type === 'MEETING_ACTION') {
         const request = card.request || {};
         body = card.kind === 'APPROVAL'
           ? `<div class="ura-card-meta">Approval ${escapeHtml(request.request_id || '')} · waiting for a decision. Nothing was executed.</div>
-             <div class="ura-card-actions"><button class="ura-memory-link" type="button" onclick="window.navigateTo('/approvals')">Open approvals</button></div>`
+             <div class="ura-card-actions"><button class="ura-memory-link" type="button" data-navigate-to="/approvals">Open approvals</button></div>`
           : `<div class="ura-card-meta">Co-worker task ${escapeHtml(request.task_id || '')} · ${escapeHtml(request.status || 'PLANNING')}</div>
-             <div class="ura-card-actions"><button class="ura-confirm-yes" type="button" onclick="window.navigateTo('/coworker')">Open the Co-worker</button></div>`;
+             <div class="ura-card-actions"><button class="ura-confirm-yes" type="button" data-navigate-to="/coworker">Open the Co-worker</button></div>`;
       } else {
         body = `<div class="ura-card-meta">${escapeHtml(card.path || '')}</div>`;
       }
@@ -1714,7 +1726,7 @@
         html += `<div class="ura-meeting-summary">
           <div class="ura-card-meta">${escapeHtml((this.meetingSummary.meeting || {}).status || '')}</div>
           <pre>${escapeHtml(this.meetingSummary.summary || '')}</pre>
-          ${minutes && minutes.download_url ? `<a href="${escapeHtml(minutes.download_url)}" target="_blank" rel="noopener noreferrer">Minutes PDF</a>` : ''}
+          ${minutes && minutes.download_url ? `<a href="${escapeHtml(safeUrl(minutes.download_url))}" target="_blank" rel="noopener noreferrer">Minutes PDF</a>` : ''}
         </div>`;
       }
       html += '</div>';

@@ -1,0 +1,94 @@
+apiVersion: zonata.template/v1
+kind: AgentTemplate
+metadata:
+  name: sales-executive
+  version: 1.0.0
+  category: sales
+  default_risk_tier: R1
+  owner: platform
+  source_repo: msitarzewski/agency-agents
+  source_license: MIT
+  tags: [sales, pipeline, outbound, discovery, qualification, crm]
+  description: Sales discovery, pipeline qualification, and outbound sequence drafting agent adapted from MIT curated role patterns.
+compat:
+  spec_api: "^1"
+  capability_api: "^1"
+  runtime: "langgraph>=1.2,<2"
+  gate_policy: ">=1.0.0"
+parameters:
+  type: object
+  required: [role_title, mission]
+  properties:
+    role_title: { type: string, maxLength: 120 }
+    mission: { type: string, maxLength: 1000 }
+base_spec:
+  role:
+    title: Sales Executive & Pipeline Strategist
+    mission: Qualify inbound opportunities, prepare discovery briefs, and draft governed customer outreach.
+    responsibilities:
+      - Research prospect accounts and summarize qualification fit
+      - Prepare discovery agendas and objection-handling playbooks
+      - Draft follow-up proposals requiring human approval before sending
+    out_of_scope:
+      - Signing binding commercial contracts or pricing commitments
+      - Direct production CRM deletion or unapproved mass emailing
+      - Commanding human or AI employees
+    success_criteria:
+      - Accurate opportunity qualification scoring with cited CRM evidence
+      - Zero unapproved external communications
+    instructions: Qualify pipeline prospects rigorously, keep outreach factual, and escalate pricing approvals to owners.
+  model:
+    requirements:
+      complexity: medium
+      privacy: internal
+      capabilities: [chat, tool_use, structured_output]
+  capabilities:
+    requested:
+      - key: reasoning.plan
+      - key: knowledge.retrieve
+      - key: document.generate
+  permissions:
+    requested:
+      tools:
+        - name: knowledge.search
+          scopes: [read]
+          max_calls: 15
+        - name: web.search
+          scopes: [read]
+          max_calls: 10
+        - name: doc.generate
+          scopes: [write]
+          max_calls: 10
+      network:
+        external: false
+        allowed_hosts: []
+      writes: false
+  workflow:
+    type: sequential
+  memory:
+    conversation:
+      enabled: true
+      max_messages: 40
+    pii_policy: redact
+  limits:
+    max_steps: 30
+    timeout_seconds: 600
+    max_cost_usd_per_task: 1.0
+  io:
+    input_schema:
+      type: object
+      properties:
+        account_name: { type: string }
+    output_schema:
+      type: object
+      properties:
+        qualification_summary: { type: string }
+        next_actions: { type: array }
+  tests:
+    author_cases:
+      - id: case_sales_smoke
+        input: { account_name: "Acme Manufacturing" }
+        expect: { status: "ok" }
+        mandatory: true
+    dataset_refs:
+      - sales-executive-eval@1.0.0

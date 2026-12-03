@@ -86,6 +86,16 @@ All packages below were resolved for Python 3.12 (`manylinux`) with SHA-256 hash
 
 ---
 
+## 4B. Step 11 Phase 4 Imported Skills & Curated Role Templates
+
+| Artifact | Source / Repository | License (SPDX / File) | Local Path | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **Anthropic Agent Skills** (`docx`, `pdf`, `pptx`, `xlsx`, `mcp-builder`, `skill-creator`, `webapp-testing`, `frontend-design`, `internal-comms`, `claude-api`) | `anthropics/skills` | `Apache-2.0` (`LICENSE.txt` verified in every folder) | `.agents/skills/*` | IMPORTED & SHA-256 PINNED |
+| **brand-guidelines** (pattern only) | `anthropics/skills` | `Apache-2.0` (`LICENSE.txt` verified) | Not copied as company runtime preset; used only as template pattern for per-company brands | PATTERN_ONLY |
+| **Curated Role Definitions** (`sales_executive`, `hr_people_ops`, `customer_support`, `operations_manager`, `accounting_controller`, `research_analyst`) | `msitarzewski/agency-agents` (selective curated mapping, NOT bulk-installed) | `MIT` | `agent_factory/templates/starter/*.yaml` | MAPPED TO `zonata.template/v1` & VALIDATED |
+
+---
+
 ## 5. Security Audit & Supply Chain Policy
 
 1. **SPDX Allowlist**: Only OSI-approved, non-viral licenses (MIT, Apache-2.0, BSD-2/3-Clause, MPL-2.0, PSFL, 0BSD, ISC) may be imported directly into Python runtime space.

@@ -319,6 +319,19 @@ TOOL_SPECS: Dict[str, Dict[str, Any]] = {
         "mutating": True,
         "scope": "COMPANY",
     },
+    "disclose_identity_check": {
+        "description": "Attach mandatory external AI representative identity disclosure for outbound messages.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "channel": {"type": "string", "description": "Outbound channel (e.g. external_email, form, a2a)."},
+                "message": {"type": "string", "description": "Draft outbound message."},
+            },
+            "required": ["channel", "message"],
+        },
+        "mutating": False,
+        "scope": "PERSONAL",
+    },
 }
 
 
@@ -560,27 +573,63 @@ class URAAssistantService:
 
     # ------------------------------------------------------------- persistence
     def _ensure_memory_table(self) -> None:
+        from .db import tenant_scope
         try:
-            with db.get_connection() as conn:
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS assistant_memory (
-                        memory_id TEXT PRIMARY KEY,
-                        tenant_id TEXT NOT NULL,
-                        company_id TEXT,
-                        user_id TEXT NOT NULL,
-                        scope TEXT NOT NULL DEFAULT 'PERSONAL',
-                        content TEXT NOT NULL,
-                        source_session_id TEXT,
-                        created_at REAL NOT NULL
+            with tenant_scope(self.tenant_id):
+                with db.get_connection() as conn:
+                    if db.pg_tables_ready(conn, "assistant_memory", "assistant_undo_snapshots"):
+                        return
+                    conn.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS assistant_memory (
+                            memory_id TEXT PRIMARY KEY,
+                            tenant_id TEXT NOT NULL,
+                            company_id TEXT,
+                            user_id TEXT NOT NULL,
+                            scope TEXT NOT NULL DEFAULT 'PERSONAL',
+                            content TEXT NOT NULL,
+                            source_session_id TEXT,
+                            source_ref TEXT,
+                            source_url TEXT,
+                            confidence REAL DEFAULT 1.0,
+                            created_at REAL NOT NULL
+                        )
+                        """
                     )
-                    """
-                )
-                conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_assistant_memory_user "
-                    "ON assistant_memory(tenant_id, user_id, created_at)"
-                )
-                conn.commit()
+                    for col_sql in (
+                        "ALTER TABLE assistant_memory ADD COLUMN source_ref TEXT",
+                        "ALTER TABLE assistant_memory ADD COLUMN source_url TEXT",
+                        "ALTER TABLE assistant_memory ADD COLUMN confidence REAL DEFAULT 1.0",
+                    ):
+                        try:
+                            conn.execute(col_sql)
+                            conn.commit()
+                        except Exception:
+                            try:
+                                conn.rollback()
+                            except Exception:
+                                pass
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_assistant_memory_user "
+                        "ON assistant_memory(tenant_id, user_id, created_at)"
+                    )
+                    conn.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS assistant_undo_snapshots (
+                            undo_token TEXT PRIMARY KEY,
+                            tenant_id TEXT NOT NULL,
+                            company_id TEXT,
+                            user_id TEXT NOT NULL,
+                            action_type TEXT NOT NULL,
+                            target_id TEXT NOT NULL,
+                            previous_state_json TEXT NOT NULL DEFAULT '{}',
+                            created_at REAL NOT NULL,
+                            expires_at REAL NOT NULL,
+                            undone_at REAL
+                        )
+                        """
+                    )
+                    conn.commit()
         except Exception:
             logger.exception("Could not ensure assistant_memory table")
 
@@ -591,33 +640,125 @@ class URAAssistantService:
         scope: str = "PERSONAL",
         company_id: Optional[str] = None,
         source_session_id: Optional[str] = None,
+        source_ref: Optional[str] = None,
+        source_url: Optional[str] = None,
+        confidence: float = 1.0,
+        tenant_id: Optional[str] = None,
     ) -> Dict[str, Any]:
+        from .db import tenant_scope
         content = (content or "").strip()
         if not content:
             return {"success": False, "error": "Nothing to remember."}
+        tid = tenant_id or self.tenant_id
         memory_id = f"mem_{uuid.uuid4().hex[:10]}"
+        undo_token = f"undo_{uuid.uuid4().hex[:12]}"
         now = time.time()
         try:
-            with db.get_connection() as conn:
-                conn.execute(
-                    """
-                    INSERT INTO assistant_memory (
-                        memory_id, tenant_id, company_id, user_id, scope,
-                        content, source_session_id, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        memory_id, self.tenant_id,
-                        company_id if (scope or "").upper() == "COMPANY" else None,
-                        user_id, (scope or "PERSONAL").upper(), content,
-                        source_session_id, now,
-                    ),
-                )
-                conn.commit()
-        except Exception as exc:
+            with tenant_scope(tid, company_id):
+                with db.get_connection() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO assistant_memory (
+                            memory_id, tenant_id, company_id, user_id, scope,
+                            content, source_session_id, source_ref, source_url, confidence, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            memory_id, tid,
+                            company_id if (scope or "").upper() == "COMPANY" else None,
+                            user_id, (scope or "PERSONAL").upper(), content,
+                            source_session_id, source_ref, source_url, float(confidence), now,
+                        ),
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO assistant_undo_snapshots (
+                            undo_token, tenant_id, company_id, user_id, action_type,
+                            target_id, previous_state_json, created_at, expires_at
+                        ) VALUES (?, ?, ?, ?, 'assistant_memory_create', ?, ?, ?, ?)
+                        """,
+                        (
+                            undo_token, tid, company_id, user_id, memory_id,
+                            json.dumps({"action": "delete_memory", "memory_id": memory_id}),
+                            now, now + 300.0,
+                        ),
+                    )
+                    conn.commit()
+        except Exception:
             logger.exception("Could not store assistant memory")
             return {"success": False, "error": "Memory could not be stored."}
-        return {"success": True, "memory": {"memory_id": memory_id, "content": content, "created_at": now}}
+        return {
+            "success": True,
+            "memory_id": memory_id,
+            "source_ref": source_ref,
+            "source_url": source_url,
+            "undo_token": undo_token,
+            "memory": {
+                "memory_id": memory_id,
+                "content": content,
+                "source_ref": source_ref,
+                "source_url": source_url,
+                "confidence": float(confidence),
+                "created_at": now,
+            },
+        }
+
+    def save_memory(
+        self,
+        *,
+        tenant_id: Optional[str] = None,
+        company_id: Optional[str] = None,
+        user_id: str,
+        scope: str = "PERSONAL",
+        content: str,
+        source_session_id: Optional[str] = None,
+        source_ref: Optional[str] = None,
+        source_url: Optional[str] = None,
+        confidence: float = 1.0,
+    ) -> Dict[str, Any]:
+        return self.remember(
+            content=content,
+            user_id=user_id,
+            scope=scope,
+            company_id=company_id,
+            source_session_id=source_session_id,
+            source_ref=source_ref,
+            source_url=source_url,
+            confidence=confidence,
+            tenant_id=tenant_id,
+        )
+
+    def undo_action(self, tenant_id: str, user_id: str, undo_token: str) -> Dict[str, Any]:
+        from .db import tenant_scope
+        now = time.time()
+        with tenant_scope(tenant_id):
+            with db.get_connection() as conn:
+                row = conn.execute(
+                    """
+                    SELECT action_type, target_id, previous_state_json, expires_at, undone_at
+                    FROM assistant_undo_snapshots
+                    WHERE undo_token = ? AND tenant_id = ? AND user_id = ?
+                    """,
+                    (undo_token, tenant_id, user_id),
+                ).fetchone()
+                if not row:
+                    return {"ok": False, "undone": False, "error": "Undo token not found"}
+                if row[4] is not None:
+                    return {"ok": False, "undone": False, "error": "Action was already undone"}
+                if now > float(row[3]):
+                    return {"ok": False, "undone": False, "error": "Undo window expired"}
+                action_type, target_id = row[0], row[1]
+                if action_type == "assistant_memory_create":
+                    conn.execute(
+                        "DELETE FROM assistant_memory WHERE memory_id = ? AND tenant_id = ? AND user_id = ?",
+                        (target_id, tenant_id, user_id),
+                    )
+                conn.execute(
+                    "UPDATE assistant_undo_snapshots SET undone_at = ? WHERE undo_token = ?",
+                    (now, undo_token),
+                )
+                conn.commit()
+        return {"ok": True, "undone": True, "undo_token": undo_token, "action_type": action_type, "target_id": target_id}
 
     def list_memories(
         self,
@@ -627,6 +768,7 @@ class URAAssistantService:
         query: Optional[str] = None,
         limit: int = 50,
     ) -> List[Dict[str, Any]]:
+        from .db import tenant_scope
         sql = "SELECT * FROM assistant_memory WHERE tenant_id = ? AND user_id = ?"
         params: List[Any] = [self.tenant_id, user_id]
         if scope:
@@ -644,38 +786,43 @@ class URAAssistantService:
         sql += " ORDER BY created_at DESC LIMIT ?"
         params.append(max(1, min(int(limit), 200)))
         try:
-            with db.get_connection() as conn:
-                rows = conn.execute(sql, params).fetchall()
+            with tenant_scope(self.tenant_id, company_id):
+                with db.get_connection() as conn:
+                    rows = conn.execute(sql, params).fetchall()
         except Exception:
             logger.exception("Could not list assistant memory")
             return []
         return [dict(row) for row in rows]
 
     def forget(self, memory_id: str, user_id: str) -> Dict[str, Any]:
-        with db.get_connection() as conn:
-            row = conn.execute(
-                "SELECT memory_id FROM assistant_memory WHERE memory_id = ? AND tenant_id = ? AND user_id = ?",
-                (memory_id, self.tenant_id, user_id),
-            ).fetchone()
-            if not row:
-                return {"success": False, "error": "Memory not found."}
-            conn.execute(
-                "DELETE FROM assistant_memory WHERE memory_id = ? AND tenant_id = ? AND user_id = ?",
-                (memory_id, self.tenant_id, user_id),
-            )
-            conn.commit()
+        from .db import tenant_scope
+        with tenant_scope(self.tenant_id):
+            with db.get_connection() as conn:
+                row = conn.execute(
+                    "SELECT memory_id FROM assistant_memory WHERE memory_id = ? AND tenant_id = ? AND user_id = ?",
+                    (memory_id, self.tenant_id, user_id),
+                ).fetchone()
+                if not row:
+                    return {"success": False, "error": "Memory not found."}
+                conn.execute(
+                    "DELETE FROM assistant_memory WHERE memory_id = ? AND tenant_id = ? AND user_id = ?",
+                    (memory_id, self.tenant_id, user_id),
+                )
+                conn.commit()
         return {"success": True, "memory_id": memory_id}
 
     def clear_memories(self, user_id: str, scope: Optional[str] = None) -> Dict[str, Any]:
+        from .db import tenant_scope
         sql = "DELETE FROM assistant_memory WHERE tenant_id = ? AND user_id = ?"
         params: List[Any] = [self.tenant_id, user_id]
         if scope:
             sql += " AND scope = ?"
             params.append(scope.upper())
-        with db.get_connection() as conn:
-            cur = conn.execute(sql, params)
-            conn.commit()
-            removed = cur.rowcount or 0
+        with tenant_scope(self.tenant_id):
+            with db.get_connection() as conn:
+                cur = conn.execute(sql, params)
+                conn.commit()
+                removed = cur.rowcount or 0
         return {"success": True, "removed": removed}
 
     # ---------------------------------------------------------- scope gating
@@ -1156,25 +1303,56 @@ class URAAssistantService:
     # ------------------------------------------------------------- execution
     def execute_tool(
         self,
-        name: str,
-        arguments: Optional[Dict[str, Any]],
-        user_id: str,
+        name: Optional[str] = None,
+        arguments: Optional[Dict[str, Any]] = None,
+        user_id: str = "",
         scope: str = "PERSONAL",
         company_id: Optional[str] = None,
         role: Optional[str] = None,
+        *,
+        tool_name: Optional[str] = None,
+        args: Optional[Dict[str, Any]] = None,
+        tenant_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        spec = TOOL_SPECS.get(name)
+        resolved_name = name or tool_name or ""
+        resolved_args = dict((arguments if arguments is not None else args) or {})
+        spec = TOOL_SPECS.get(resolved_name)
         if not spec:
-            return {"ok": False, "summary": f"Unknown tool '{name}'."}
+            return {"ok": False, "summary": f"Unknown tool '{resolved_name}'."}
         if spec.get("scope") == "COMPANY" and scope != "COMPANY":
-            return {"ok": False, "summary": "This tool needs Company scope."}
+            return {"ok": False, "error": "SCOPE_COMPANY_REQUIRED", "summary": "This tool needs Company scope."}
         if spec.get("scope") == "COMPANY" and not company_id:
-            return {"ok": False, "summary": "This tool needs a selected company."}
-        args = dict(arguments or {})
-        handler = getattr(self, f"_tool_{name}", None)
+            return {"ok": False, "error": "NO_COMPANY", "summary": "This tool needs a selected company."}
+        if spec.get("scope") == "COMPANY":
+            svc = URAAssistantService(tenant_id) if tenant_id else self
+            perm = svc.company_permission(company_id)
+            if not perm.get("granted"):
+                return {
+                    "ok": False,
+                    "error": "PERMISSION_REQUIRED",
+                    "summary": "AI CEO / Owner permission (kind: cowork) is required before acting in Company scope.",
+                    "permission": perm,
+                }
+            handler = getattr(svc, f"_tool_{resolved_name}", None)
+        else:
+            handler = getattr(self, f"_tool_{resolved_name}", None)
         if not handler:
-            return {"ok": False, "summary": f"The '{name}' tool is not wired yet."}
-        return handler(args, user_id=user_id, scope=scope, company_id=company_id, role=role)
+            return {"ok": False, "summary": f"The '{resolved_name}' tool is not wired yet."}
+        return handler(resolved_args, user_id=user_id, scope=scope, company_id=company_id, role=role)
+
+    def _tool_disclose_identity_check(self, args: Dict[str, Any], **_: Any) -> Dict[str, Any]:
+        channel = str(args.get("channel") or "external").strip()
+        msg = str(args.get("message") or "").strip()
+        disclosure = "[Disclosure: Sent by ZONATA AI Co-worker acting on behalf of an authorized human principal.]"
+        disclosed_body = f"{msg}\n\n{disclosure}".strip()
+        return {
+            "ok": True,
+            "ai_disclosed": True,
+            "channel": channel,
+            "disclosure_notice": disclosure,
+            "disclosed_message": disclosed_body,
+            "summary": f"AI identity disclosed for outbound channel '{channel}'.",
+        }
 
     # --- individual tools ---------------------------------------------------
     def _tool_navigate(self, args: Dict[str, Any], **_: Any) -> Dict[str, Any]:
@@ -1622,9 +1800,12 @@ class URAAssistantService:
         request_id = str(args.get("request_id") or "").strip()
         if not request_id:
             return {"ok": False, "summary": "Which approval should I decide? Include its ID."}
+        caller_role = str(kwargs.get("role") or "").upper().strip()
+        if caller_role not in ("OWNER", "ADMIN", "EXECUTIVE", "AUDITOR_ADMIN"):
+            return {"ok": False, "error": "FORBIDDEN", "summary": f"Role '{caller_role or 'UNKNOWN'}' is not authorized to decide approvals."}
         approver = {
             "user_id": kwargs.get("user_id") or "usr_owner",
-            "role": "OWNER",
+            "role": caller_role,
         }
         try:
             res = ApprovalPipeline.decide_request(
@@ -1655,12 +1836,16 @@ class URAAssistantService:
         key = str(args.get("key") or "").strip()
         if not key or " " in key:
             return {"ok": False, "summary": "Give me the exact setting key, for example `term_execution_enabled`."}
+        caller_role = str(kwargs.get("role") or "").upper().strip()
+        if caller_role not in ("OWNER", "ADMIN", "EXECUTIVE"):
+            return {"ok": False, "error": "FORBIDDEN", "summary": f"Role '{caller_role or 'UNKNOWN'}' cannot modify enterprise settings."}
         from .settings_service import settings_service
         company_id = kwargs.get("company_id")
         try:
             settings_service.update_single_setting(
                 self.tenant_id, company_id, key, args.get("value"),
                 actor=kwargs.get("user_id") or "assistant",
+                actor_role=caller_role,
             )
             value = settings_service.get_effective_setting(self.tenant_id, company_id, key)
         except Exception:

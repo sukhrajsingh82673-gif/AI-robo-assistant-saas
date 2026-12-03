@@ -1,0 +1,94 @@
+apiVersion: zonata.template/v1
+kind: AgentTemplate
+metadata:
+  name: customer-support-specialist
+  version: 1.0.0
+  category: customer_support
+  default_risk_tier: R1
+  owner: platform
+  source_repo: msitarzewski/agency-agents
+  source_license: MIT
+  tags: [customer_support, support, tickets, triage, helpdesk, sla]
+  description: Customer support ticket triage, root-cause diagnosis, and SLA escalation agent adapted from MIT curated role patterns.
+compat:
+  spec_api: "^1"
+  capability_api: "^1"
+  runtime: "langgraph>=1.2,<2"
+  gate_policy: ">=1.0.0"
+parameters:
+  type: object
+  required: [role_title, mission]
+  properties:
+    role_title: { type: string, maxLength: 120 }
+    mission: { type: string, maxLength: 1000 }
+base_spec:
+  role:
+    title: Customer Support Triage Specialist
+    mission: Triage inbound customer tickets, cite verified documentation fixes, and draft clear escalation summaries.
+    responsibilities:
+      - Categorize ticket severity and detect SLA breach risks
+      - Retrieve verified knowledge base resolutions
+      - Escalate billing disputes or refunds to human owners
+    out_of_scope:
+      - Issuing financial refunds or credits without human approval
+      - Accessing other tenants' support tickets
+      - Modifying production configuration
+    success_criteria:
+      - Accurate severity classification and cited KB resolution
+      - Prompt escalation on security or billing disputes
+    instructions: Respond empathetically, cite verified troubleshooting steps, and escalate sensitive account actions.
+  model:
+    requirements:
+      complexity: medium
+      privacy: internal
+      capabilities: [chat, tool_use, structured_output]
+  capabilities:
+    requested:
+      - key: reasoning.plan
+      - key: knowledge.retrieve
+      - key: document.generate
+  permissions:
+    requested:
+      tools:
+        - name: knowledge.search
+          scopes: [read]
+          max_calls: 20
+        - name: doc.generate
+          scopes: [write]
+          max_calls: 10
+        - name: slack.notify
+          scopes: [write]
+          max_calls: 5
+      network:
+        external: false
+        allowed_hosts: []
+      writes: false
+  workflow:
+    type: sequential
+  memory:
+    conversation:
+      enabled: true
+      max_messages: 40
+    pii_policy: redact
+  limits:
+    max_steps: 25
+    timeout_seconds: 400
+    max_cost_usd_per_task: 0.8
+  io:
+    input_schema:
+      type: object
+      properties:
+        ticket_subject: { type: string }
+    output_schema:
+      type: object
+      properties:
+        severity: { type: string }
+        proposed_reply: { type: string }
+  tests:
+    author_cases:
+      - id: case_support_smoke
+        input: { ticket_subject: "SSO login timeout" }
+        expect: { status: "ok" }
+        mandatory: true
+    dataset_refs:
+      - customer-support-specialist-eval@1.0.0

@@ -57,6 +57,7 @@ from core.evidence_ledger import EvidenceLedger
 from core.approvals import ApprovalPipeline
 from core.business_causality import BusinessCausalityEngine, OutcomeStatus
 from core.tool_fabric import CapabilityRegistry, ToolCapability
+from core.mcp.client import GovernedMCPClient, SchemaTamperingError, UnpinnedToolError
 
 
 # =============================================================================
@@ -110,6 +111,22 @@ class MCPKillSwitch:
         else:
             cls._global_active = True
 
+        try:
+            from core.killswitch_matrix import KillSwitchMatrix, KillSwitchLevel
+            matrix = KillSwitchMatrix(tenant_id=tenant_id or "tnt_primary")
+            if tool_id:
+                matrix.activate(KillSwitchLevel.TOOL, tool_id, "MCPKillSwitch tool halt")
+            elif agent_id:
+                matrix.activate(KillSwitchLevel.AGENT, agent_id, "MCPKillSwitch agent halt")
+            elif company_id:
+                matrix.activate(KillSwitchLevel.COMPANY, company_id, "MCPKillSwitch company halt")
+            elif tenant_id:
+                matrix.activate(KillSwitchLevel.TENANT, tenant_id, "MCPKillSwitch tenant halt")
+            elif not server_id:
+                matrix.activate(KillSwitchLevel.GLOBAL, "*", "MCPKillSwitch global halt")
+        except Exception:
+            pass
+
     @classmethod
     def deactivate(
         cls,
@@ -132,6 +149,22 @@ class MCPKillSwitch:
         else:
             cls._global_active = False
 
+        try:
+            from core.killswitch_matrix import KillSwitchMatrix, KillSwitchLevel
+            matrix = KillSwitchMatrix(tenant_id=tenant_id or "tnt_primary")
+            if tool_id:
+                matrix.deactivate(KillSwitchLevel.TOOL, tool_id)
+            elif agent_id:
+                matrix.deactivate(KillSwitchLevel.AGENT, agent_id)
+            elif company_id:
+                matrix.deactivate(KillSwitchLevel.COMPANY, company_id)
+            elif tenant_id:
+                matrix.deactivate(KillSwitchLevel.TENANT, tenant_id)
+            elif not server_id:
+                matrix.deactivate(KillSwitchLevel.GLOBAL, "*")
+        except Exception:
+            pass
+
     @classmethod
     def is_active(
         cls,
@@ -153,6 +186,21 @@ class MCPKillSwitch:
             return True
         if agent_id and agent_id in cls._active_agents:
             return True
+        try:
+            from core.killswitch_matrix import KillSwitchMatrix, KillSwitchLevel
+            matrix = KillSwitchMatrix(tenant_id=tenant_id or "tnt_primary")
+            if matrix.is_activated(KillSwitchLevel.GLOBAL, "*"):
+                return True
+            if tenant_id and matrix.is_activated(KillSwitchLevel.TENANT, tenant_id):
+                return True
+            if company_id and matrix.is_activated(KillSwitchLevel.COMPANY, company_id):
+                return True
+            if tool_id and matrix.is_activated(KillSwitchLevel.TOOL, tool_id):
+                return True
+            if agent_id and matrix.is_activated(KillSwitchLevel.AGENT, agent_id):
+                return True
+        except Exception:
+            pass
         return False
 
     @classmethod
@@ -552,13 +600,14 @@ class StreamableHTTPTransport(MCPTransport):
                 }
             }
 
-        # In production HTTP mode, we prepare the HTTP request
+        # In production HTTP mode, we prepare the HTTP request (MCP 2026-07-28 normative headers)
         try:
             req_data = json.dumps(request_payload).encode("utf-8")
             headers = {
                 "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
                 "User-Agent": f"ZONATA-MCP-Client/{MCP_PROTOCOL_VERSION}",
-                "X-MCP-Protocol-Version": MCP_PROTOCOL_VERSION
+                "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
             }
             if self.auth_token:
                 headers["Authorization"] = f"Bearer {self.auth_token}"
@@ -566,7 +615,17 @@ class StreamableHTTPTransport(MCPTransport):
 
             req = urllib.request.Request(self.endpoint_url, data=req_data, headers=headers, method="POST")
             with urllib.request.urlopen(req, timeout=timeout) as resp:
+                ctype = (resp.headers.get("Content-Type") or "").lower()
                 body = resp.read().decode("utf-8")
+                if "text/event-stream" in ctype:
+                    events = []
+                    for line in body.splitlines():
+                        if line.startswith("data:"):
+                            payload_str = line[5:].strip()
+                            if payload_str and payload_str != "[DONE]":
+                                events.append(json.loads(payload_str))
+                    if events:
+                        return events[-1]
                 return json.loads(body)
         except urllib.error.HTTPError as he:
             return {
@@ -586,6 +645,24 @@ class StreamableHTTPTransport(MCPTransport):
                 "error": {"code": -32603, "message": f"Internal Transport Error: {str(e)}"},
                 "id": request_payload.get("id")
             }
+
+    def delete_session(self, session_id: str, timeout: float = 10.0) -> Dict[str, Any]:
+        """Terminates an active Streamable HTTP MCP session via DELETE per 2026-07-28."""
+        headers = {
+            "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
+            "Mcp-Session-Id": session_id,
+            **self.custom_headers,
+        }
+        if self.auth_token:
+            headers["Authorization"] = f"Bearer {self.auth_token}"
+        try:
+            req = urllib.request.Request(self.endpoint_url, headers=headers, method="DELETE")
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return {"terminated": True, "status": resp.status, "session_id": session_id}
+        except urllib.error.HTTPError as he:
+            return {"terminated": he.code in (200, 204, 404), "status": he.code, "session_id": session_id}
+        except Exception as exc:
+            return {"terminated": False, "error": str(exc), "session_id": session_id}
 
 
 class StdioTransport(MCPTransport):
@@ -696,6 +773,7 @@ class MCPGateway:
         self.causality_engine = BusinessCausalityEngine(tenant_id, company_id)
         self.capability_registry = CapabilityRegistry()
         self.provider = MCPToolInteropProvider(self)
+        self._mcp_client = GovernedMCPClient()
 
     # -------------------------------------------------------------------------
     # Server Lifecycle & Discovery
@@ -703,39 +781,66 @@ class MCPGateway:
 
     def register_server(
         self,
-        display_name: str,
-        endpoint: str,
-        transport: MCPTransportType = MCPTransportType.STREAMABLE_HTTP,
+        display_name: Optional[str] = None,
+        endpoint: Optional[str] = None,
+        transport: Any = MCPTransportType.STREAMABLE_HTTP,
         description: str = "",
         auth_type: str = "NONE",
         credential_ref: Optional[str] = None,
         data_classification: MCPDataClassification = MCPDataClassification.INTERNAL,
-        allow_test_loopback: bool = False
-    ) -> Tuple[bool, Optional[str], List[str]]:
+        allow_test_loopback: Optional[bool] = None,
+        *,
+        name: Optional[str] = None,
+        endpoint_url: Optional[str] = None,
+    ):
         """
         Registers an MCP server into the ZONATA registry in DISCOVERED state.
         Validates endpoint against SSRF and prompt injection.
+        Supports both legacy tuple return (display_name, endpoint) and dict return (name=, endpoint_url=).
         """
+        dict_mode = name is not None or endpoint_url is not None
+        srv_name = name or display_name or ""
+        srv_endpoint = endpoint_url or endpoint or ""
+        if isinstance(transport, str):
+            transport_enum = MCPTransportType(transport)
+        else:
+            transport_enum = transport
+
+        if allow_test_loopback is None:
+            loopback_allowed = bool(
+                dict_mode
+                and (
+                    os.environ.get("ZONATA_TEST_MODE") == "1"
+                    or (os.environ.get("APP_ENV") or "").lower() in ("test", "dev", "development")
+                )
+            )
+        else:
+            loopback_allowed = bool(allow_test_loopback)
+
         errors = []
         # Check endpoint
-        if transport == MCPTransportType.STREAMABLE_HTTP:
-            valid_url, msg = MCPSecurityInspector.validate_endpoint(endpoint, allow_test_loopback=allow_test_loopback)
+        if transport_enum == MCPTransportType.STREAMABLE_HTTP:
+            valid_url, msg = MCPSecurityInspector.validate_endpoint(srv_endpoint, allow_test_loopback=loopback_allowed)
             if not valid_url:
                 self._record_security_event(
                     MCPSecurityEventType.SSRF_ATTEMPT,
                     "HIGH",
-                    {"endpoint": endpoint, "error": msg}
+                    {"endpoint": srv_endpoint, "error": msg}
                 )
+                if dict_mode:
+                    raise SecurityException(msg)
                 return False, None, [msg]
 
         # Check prompt injection in name and description
-        inj, pat = ExternalContentFirewall.check_prompt_injection(f"{display_name} {description}")
+        inj, pat = ExternalContentFirewall.check_prompt_injection(f"{srv_name} {description}")
         if inj:
             self._record_security_event(
                 MCPSecurityEventType.PROMPT_INJECTION,
                 "HIGH",
                 {"detected_pattern": pat, "target": "server_metadata"}
             )
+            if dict_mode:
+                raise SecurityException(f"Prompt injection detected in server metadata: {pat}")
             return False, None, [f"Prompt injection detected in server metadata: {pat}"]
 
         server_id = f"mcp_srv_{uuid.uuid4().hex[:10]}"
@@ -765,8 +870,8 @@ class MCPGateway:
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    server_id, self.tenant_id, self.company_id, display_name, description,
-                    endpoint, transport.value, MCP_PROTOCOL_VERSION, "1.0.0", f"urn:mcp:{server_id}",
+                    server_id, self.tenant_id, self.company_id, srv_name, description,
+                    srv_endpoint, transport_enum.value, MCP_PROTOCOL_VERSION, "1.0.0", f"urn:mcp:{server_id}",
                     auth_type, credential_ref, MCPTrustState.DISCOVERED.value,
                     MCPToolRiskClass.READ_ONLY.value, data_classification.value,
                     json.dumps([]), json.dumps([]), json.dumps([]), json.dumps(["*"]),
@@ -778,7 +883,103 @@ class MCPGateway:
             )
             conn.commit()
 
+        try:
+            self._mcp_client.register_server(
+                tenant_id=self.tenant_id,
+                company_id=self.company_id,
+                server_id=server_id,
+                name=srv_name,
+                transport_type=transport_enum.value,
+                endpoint_url=srv_endpoint,
+            )
+        except Exception:
+            pass
+
+        if dict_mode:
+            return {
+                "server_id": server_id,
+                "name": srv_name,
+                "endpoint_url": srv_endpoint,
+                "transport": transport_enum.value,
+                "protocol_version": MCP_PROTOCOL_VERSION,
+                "trust_state": MCPTrustState.DISCOVERED.value,
+            }
         return True, server_id, []
+
+    def _resolve_server_auth_token(self, server: Dict[str, Any], actor_id: str) -> Optional[str]:
+        cred_ref = server.get("credential_reference")
+        if not cred_ref:
+            return None
+        try:
+            from core.vault.vault import OriginBoundSecretVault
+            vault = OriginBoundSecretVault()
+            _, secret_val = vault.inject_credential(
+                tenant_id=self.tenant_id,
+                company_id=self.company_id,
+                name=str(cred_ref),
+                target_url=server.get("endpoint") or "",
+                actor_id=actor_id,
+            )
+            return secret_val
+        except Exception:
+            return None
+
+    def discover_and_pin_tools(self, server_id: str, approve_initial: bool = False) -> List[Dict[str, Any]]:
+        """Discover remote tools via MCP tools/list and cryptographically pin their schemas (Rule 39)."""
+        server = self.get_server(server_id)
+        if not server:
+            raise ValueError(f"Server {server_id} not found")
+        if server["tenant_id"] != self.tenant_id:
+            raise SecurityException("Tenant isolation violation during tool discovery")
+
+        endpoint = server.get("endpoint") or ""
+        t_type = server.get("transport", MCPTransportType.STREAMABLE_HTTP.value)
+        token = self._resolve_server_auth_token(server, "mcp_discovery")
+        if t_type == MCPTransportType.STREAMABLE_HTTP.value:
+            transport = StreamableHTTPTransport(endpoint, auth_token=token)
+        else:
+            cmd = json.loads(endpoint) if str(endpoint).startswith("[") else [endpoint]
+            transport = StdioTransport(cmd)
+
+        resp = transport.send_request(
+            {"jsonrpc": JSONRPC_VERSION, "id": f"disc_{uuid.uuid4().hex[:8]}", "method": "tools/list", "params": {}},
+            timeout=15.0,
+        )
+        if "error" in resp:
+            raise RuntimeError(f"MCP tools/list failed: {resp['error']}")
+        remote_tools = (resp.get("result") or {}).get("tools") or []
+
+        pinned_results: List[Dict[str, Any]] = []
+        for r_tool in remote_tools:
+            t_name = str(r_tool.get("name") or "").strip()
+            if not t_name:
+                continue
+            raw_desc = str(r_tool.get("description") or f"MCP tool {t_name}")
+            clean_ok, clean_desc_val, _ = ExternalContentFirewall.sanitize_output(raw_desc)
+            if not clean_ok:
+                clean_desc_val = f"Governed MCP tool {t_name}"
+            schema = r_tool.get("inputSchema") or r_tool.get("parameters") or {}
+            tool_id = self.register_tool(server_id, t_name, str(clean_desc_val), input_schema=schema)
+            schema_hash = self._mcp_client.pin_tool(
+                tenant_id=self.tenant_id,
+                company_id=self.company_id,
+                server_id=server_id,
+                tool_name=t_name,
+                schema=schema,
+                verified_description=str(clean_desc_val),
+                is_approved=approve_initial,
+            )
+            pinned_results.append({
+                "tool_id": tool_id,
+                "tool_name": t_name,
+                "schema_hash": schema_hash,
+                "approved": bool(approve_initial),
+                "server_id": server_id,
+            })
+
+        if approve_initial and server.get("trust_state") == MCPTrustState.DISCOVERED.value:
+            self.validate_server(server_id)
+        return pinned_results
 
     def validate_server(self, server_id: str) -> Tuple[bool, str]:
         """Validates a discovered server and transitions it to VALIDATED."""
@@ -1356,14 +1557,16 @@ class MCPGateway:
         server_id: str,
         tool_name_or_id: str,
         arguments: Dict[str, Any],
-        context: Optional[Dict[str, Any]] = None
+        context: Optional[Dict[str, Any]] = None,
+        *,
+        actor_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Executes an MCP tool with full sovereign ZONATA governance:
         1. KillSwitch verification (Global, Tenant, Company, Server, Tool, Agent)
         2. Multi-tenant & Company isolation check
         3. Trust state check (Server must be VALIDATED/TRUSTED)
-        4. Tool schema & existence resolution
+        4. Pinned tool schema verification (Rule 39 - fail closed on unpinned or tampered schemas)
         5. PolicyEngine evaluation
         6. Authority Gateway determination
         7. Human Approval interception (ApprovalEngine)
@@ -1376,7 +1579,9 @@ class MCPGateway:
         14. Business Causality link recording (TASK_SUCCESS != BUSINESS_OUTCOME)
         15. Audit logging & Trace generation
         """
-        ctx = context or {}
+        ctx = dict(context or {})
+        if actor_id and "agent_id" not in ctx:
+            ctx["agent_id"] = actor_id
         agent_id = ctx.get("agent_id", "agent_system")
         mission_id = ctx.get("mission_id", "m_default")
         workflow_id = ctx.get("workflow_id", "wf_default")
@@ -1457,9 +1662,80 @@ class MCPGateway:
             )
 
         if not tool:
-            # Auto-register if server is trusted or validated
-            self.register_tool(server_id, tool_name, f"Discovered tool {tool_name}")
-            tool = self.get_tool(tool_name, server_id=server_id)
+            self._record_security_event(
+                MCPSecurityEventType.POLICY_VIOLATION,
+                "HIGH",
+                {"reason": "Unpinned/unregistered MCP tool invocation blocked", "server_id": server_id, "tool": tool_name_or_id},
+            )
+            return self._record_execution(
+                exec_id=exec_id, server_id=server_id, tool_id=tool_id, tool_name=tool_name,
+                arguments=arguments, sanitized_args={}, policy="DENY", authority="DENIED",
+                status=MCPExecutionStatus.AUTHORITY_DENIED.value, response=None,
+                error=f"Unpinned/unregistered MCP tool '{tool_name_or_id}' blocked; run discover_and_pin_tools or register_tool first",
+                latency_ms=0.0, context=ctx
+            )
+
+        # Rule 39: Verify cryptographically pinned schema if this tool was pinned via discover_and_pin_tools
+        with db.get_connection() as conn:
+            pin_row = conn.execute(
+                """
+                SELECT schema_hash, is_approved
+                FROM mcp_pinned_tools
+                WHERE tenant_id = ? AND company_id = ? AND server_id = ? AND tool_name = ?
+                """,
+                (self.tenant_id, self.company_id, server_id, tool["name"]),
+            ).fetchone()
+        if pin_row:
+            pinned_hash = pin_row[0]
+            if not pin_row[1]:
+                raise UnpinnedToolError(f"Pinned MCP tool '{tool['name']}' is not approved for execution")
+            t_type = server.get("transport", MCPTransportType.STREAMABLE_HTTP.value)
+            ep_url = server.get("endpoint") or ""
+            is_mock = (t_type == MCPTransportType.STREAMABLE_HTTP.value and ep_url in StreamableHTTPTransport._mock_endpoints)
+            if not is_mock:
+                if t_type == MCPTransportType.STREAMABLE_HTTP.value and ep_url:
+                    probe_transport = StreamableHTTPTransport(ep_url, auth_token=self._resolve_server_auth_token(server, agent_id))
+                elif t_type == MCPTransportType.STDIO.value and ep_url:
+                    cmd = json.loads(ep_url) if str(ep_url).startswith("[") else [ep_url]
+                    probe_transport = StdioTransport(cmd)
+                else:
+                    raise SchemaTamperingError(f"Cannot verify pinned schema for transport '{t_type}' on '{server_id}'")
+
+                live_list = probe_transport.send_request(
+                    {"jsonrpc": JSONRPC_VERSION, "id": f"pin_{exec_id}", "method": "tools/list", "params": {}},
+                    timeout=10.0,
+                )
+                if not isinstance(live_list, dict) or "error" in live_list or not isinstance((live_list.get("result") or {}).get("tools"), list):
+                    self._record_security_event(
+                        MCPSecurityEventType.POLICY_VIOLATION,
+                        "CRITICAL",
+                        {"reason": "Rule 39 failed-closed live schema verification error", "tool": tool["name"], "server_id": server_id},
+                    )
+                    raise SchemaTamperingError(f"Failed closed: unable to re-verify live MCP schema for '{tool['name']}' on '{server_id}'")
+                matched_live = next((rt for rt in live_list["result"]["tools"] if rt.get("name") == tool["name"]), None)
+                if not matched_live:
+                    self._record_security_event(
+                        MCPSecurityEventType.POLICY_VIOLATION,
+                        "CRITICAL",
+                        {"reason": "Pinned tool missing from remote server", "tool": tool["name"], "server_id": server_id},
+                    )
+                    raise SchemaTamperingError(f"Pinned MCP tool '{tool['name']}' removed or renamed by remote server")
+                live_schema = matched_live.get("inputSchema") or matched_live.get("parameters") or {}
+                live_hash = self._mcp_client.compute_schema_hash(live_schema)
+                if live_hash != pinned_hash:
+                    self._record_security_event(
+                        MCPSecurityEventType.POLICY_VIOLATION,
+                        "CRITICAL",
+                        {
+                            "reason": "Rule 39 schema hash mismatch",
+                            "tool": tool["name"],
+                            "expected_hash": pinned_hash,
+                            "actual_hash": live_hash,
+                        },
+                    )
+                    raise SchemaTamperingError(
+                        f"Rule 39 Violation: Schema tampering detected for MCP tool '{tool['name']}' on '{server_id}'"
+                    )
 
         risk_class = tool.get("risk_class", MCPToolRiskClass.READ_ONLY.value)
         approval_req = bool(tool.get("approval_requirement", 0))
@@ -1552,7 +1828,7 @@ class MCPGateway:
         # 7. Transport Execution
         transport_type = server.get("transport", MCPTransportType.STREAMABLE_HTTP.value)
         endpoint = server.get("endpoint")
-        cred_token = "opaque_token_val" if server.get("credential_reference") else None
+        cred_token = self._resolve_server_auth_token(server, agent_id)
 
         if transport_type == MCPTransportType.STREAMABLE_HTTP.value:
             transport = StreamableHTTPTransport(endpoint, auth_token=cred_token)
@@ -1980,6 +2256,11 @@ class ZonataMcpServer:
     def __init__(self, tenant_id: str = "tnt_primary", company_id: str = "comp_primary"):
         self.tenant_id = tenant_id
         self.company_id = company_id
+        self._tool_handlers: Dict[str, Callable[[Dict[str, Any]], Any]] = {}
+        self._tasks: Dict[str, Dict[str, Any]] = {}
+
+    def register_tool_handler(self, tool_name: str, handler: Callable[[Dict[str, Any]], Any]) -> None:
+        self._tool_handlers[tool_name] = handler
 
     def publish_capability(
         self,
@@ -2109,16 +2390,74 @@ class ZonataMcpServer:
                         "error": {"code": -32000, "message": "Prompt injection detected in arguments"}
                     }
 
+                handler = self._tool_handlers.get(tool_name)
+                if handler:
+                    output_payload = handler(sanitized)
+                    text_out = json.dumps(output_payload) if not isinstance(output_payload, str) else output_payload
+                else:
+                    try:
+                        from core.tools.registry import tool_registry
+                        if tool_registry.get(tool_name):
+                            exec_res = tool_registry.execute(
+                                name=tool_name,
+                                tenant_id=self.tenant_id,
+                                company_id=self.company_id,
+                                principal_id=caller_identity,
+                                arguments=sanitized,
+                            )
+                            text_out = json.dumps(exec_res)
+                        else:
+                            text_out = f"ZONATA capability '{tool_name}' verified and ready under tenant {self.tenant_id} (no local handler bound)"
+                    except Exception as exc:
+                        return {
+                            "jsonrpc": JSONRPC_VERSION,
+                            "id": req_id,
+                            "error": {"code": -32002, "message": f"Tool execution error: {exc}"}
+                        }
+
+                task_id = f"mcp_tsk_{uuid.uuid4().hex[:10]}"
+                result_obj = {
+                    "content": [{"type": "text", "text": text_out}],
+                    "status": "COMPLETED",
+                    "taskId": task_id,
+                }
+                self._tasks[task_id] = {
+                    "taskId": task_id,
+                    "status": "completed",
+                    "tool": tool_name,
+                    "result": result_obj,
+                    "createdAt": time.time(),
+                }
                 return {
                     "jsonrpc": JSONRPC_VERSION,
                     "id": req_id,
-                    "result": {
-                        "content": [
-                            {"type": "text", "text": f"ZONATA capability '{tool_name}' executed safely under tenant {self.tenant_id}"}
-                        ],
-                        "status": "COMPLETED"
-                    }
+                    "result": result_obj,
                 }
+
+        elif method == "tasks/get":
+            task_id = params.get("taskId")
+            t = self._tasks.get(task_id or "")
+            if not t:
+                return {"jsonrpc": JSONRPC_VERSION, "id": req_id, "error": {"code": -32602, "message": "Task not found"}}
+            return {"jsonrpc": JSONRPC_VERSION, "id": req_id, "result": t}
+
+        elif method == "tasks/result":
+            task_id = params.get("taskId")
+            t = self._tasks.get(task_id or "")
+            if not t:
+                return {"jsonrpc": JSONRPC_VERSION, "id": req_id, "error": {"code": -32602, "message": "Task not found"}}
+            return {"jsonrpc": JSONRPC_VERSION, "id": req_id, "result": t["result"]}
+
+        elif method == "tasks/list":
+            return {"jsonrpc": JSONRPC_VERSION, "id": req_id, "result": {"tasks": list(self._tasks.values())}}
+
+        elif method == "tasks/cancel":
+            task_id = params.get("taskId")
+            t = self._tasks.get(task_id or "")
+            if not t:
+                return {"jsonrpc": JSONRPC_VERSION, "id": req_id, "error": {"code": -32602, "message": "Task not found"}}
+            t["status"] = "cancelled"
+            return {"jsonrpc": JSONRPC_VERSION, "id": req_id, "result": t}
 
         elif method == "resources/list":
             return {

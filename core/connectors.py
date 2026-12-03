@@ -792,14 +792,90 @@ class PaymentGatewayConnector(BaseConnector):
 
 
 class ConnectorRegistry:
+    _PROVIDER_PREREQS: Dict[str, List[str]] = {
+        "twenty_crm": ["TWENTY_CRM_URL", "TWENTY_CRM_API_KEY"],
+        "chatwoot": ["CHATWOOT_URL", "CHATWOOT_API_TOKEN"],
+        "erpnext": ["ERPNEXT_URL", "ERPNEXT_API_KEY", "ERPNEXT_API_SECRET"],
+        "openai_dots": ["OPENAI_API_KEY"],
+        "grok": ["XAI_API_KEY"],
+        "stripe": ["STRIPE_SECRET_KEY"],
+        "razorpay": ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET"],
+    }
+
     def __init__(self):
         self.connectors: Dict[str, BaseConnector] = {}
+        self._register_default_adapters()
+
+    def _register_default_adapters(self) -> None:
+        defaults = [
+            ("twenty_crm", "Twenty CRM (MIT Open Source)", ConnectorType.CRM, "https://app.twenty.com/graphql"),
+            ("chatwoot", "Chatwoot Support (MIT Open Source)", "support", "https://app.chatwoot.com/api/v1"),
+            ("erpnext", "ERPNext / Frappe (GPLv3 Remote API)", ConnectorType.ACCOUNTING, "https://erp.example.com/api"),
+            ("openai_dots", "OpenAI Responses / Agents Adapter", "ai_provider", "https://api.openai.com/v1"),
+            ("grok", "xAI Grok Adapter", "ai_provider", "https://api.x.ai/v1"),
+        ]
+        for cid, cname, ctype, endpoint in defaults:
+            if cid not in self.connectors:
+                self.connectors[cid] = BaseConnector(
+                    connector_id=cid,
+                    name=cname,
+                    connector_type=ctype,
+                    endpoint=endpoint,
+                    is_mock=False,
+                    qualification_status=ConnectorQualificationStatus.BLOCKED,
+                )
 
     def register(self, connector: BaseConnector):
         self.connectors[connector.connector_id] = connector
 
     def get(self, connector_id: str) -> Optional[BaseConnector]:
         return self.connectors.get(connector_id)
+
+    def probe_provider(
+        self,
+        provider_id: str,
+        tenant_id: Optional[str] = None,
+        company_id: Optional[str] = None,
+    ):
+        """Honest readiness probe for external SaaS/open-source adapters (truth rule)."""
+        from core.ports.base import PortStatus, ProviderResult
+
+        key = (provider_id or "").strip().lower()
+        prereqs = self._PROVIDER_PREREQS.get(key, [f"{key.upper()}_API_KEY"])
+        missing: List[str] = [env_k for env_k in prereqs if not (os.environ.get(env_k) or "").strip()]
+
+        # Also check OriginBoundSecretVault when tenant/company context is provided
+        if missing and tenant_id:
+            try:
+                from core.db import db as _db
+                with _db.get_connection() as conn:
+                    row = conn.execute(
+                        """
+                        SELECT 1 FROM enterprise_secret_vault
+                        WHERE tenant_id = ? AND company_id = ?
+                          AND (name = ? OR name = ?) AND revoked_at IS NULL
+                        LIMIT 1
+                        """,
+                        (tenant_id, company_id or "default", f"connector_{key}", key),
+                    ).fetchone()
+                if row:
+                    missing = []
+            except Exception:
+                pass
+
+        if missing:
+            return ProviderResult(
+                status=PortStatus.NOT_CONFIGURED,
+                provider=provider_id,
+                error=f"Provider '{provider_id}' is NOT_CONFIGURED; missing prerequisites: {', '.join(missing)}",
+                metadata={"required_prerequisites": prereqs, "missing": missing},
+            )
+        return ProviderResult(
+            status=PortStatus.OK,
+            provider=provider_id,
+            provider_ref=f"configured:{key}",
+            metadata={"required_prerequisites": prereqs},
+        )
 
     def list_connectors(self) -> List[Dict[str, Any]]:
         return [
@@ -815,4 +891,7 @@ class ConnectorRegistry:
             }
             for c in self.connectors.values()
         ]
+
+
+connector_registry = ConnectorRegistry()
 

@@ -1,0 +1,94 @@
+apiVersion: zonata.template/v1
+kind: AgentTemplate
+metadata:
+  name: operations-manager
+  version: 1.0.0
+  category: operations
+  default_risk_tier: R1
+  owner: platform
+  source_repo: msitarzewski/agency-agents
+  source_license: MIT
+  tags: [operations, sop, workflow, procurement, coordination, logistics]
+  description: Operational workflow coordination, SOP drafting, and SLA bottleneck detection agent adapted from MIT curated role patterns.
+compat:
+  spec_api: "^1"
+  capability_api: "^1"
+  runtime: "langgraph>=1.2,<2"
+  gate_policy: ">=1.0.0"
+parameters:
+  type: object
+  required: [role_title, mission]
+  properties:
+    role_title: { type: string, maxLength: 120 }
+    mission: { type: string, maxLength: 1000 }
+base_spec:
+  role:
+    title: Operations Workflow Manager
+    mission: Monitor operational workflows, maintain SOP checklists, and flag capacity bottlenecks.
+    responsibilities:
+      - Audit recurring operational processes for SLA bottlenecks
+      - Maintain department SOP runbooks and handoff criteria
+      - Summarize daily operational health for company owners
+    out_of_scope:
+      - Approving vendor contracts or external spend
+      - Bypassing safety kill switches or approval gates
+      - Commanding human staff
+    success_criteria:
+      - Clear bottleneck diagnostics with deterministic remediation steps
+      - Zero unapproved operational state mutations
+    instructions: Keep workflows deterministic, document handoffs cleanly, and escalate risk exceptions immediately.
+  model:
+    requirements:
+      complexity: medium
+      privacy: internal
+      capabilities: [chat, tool_use, structured_output]
+  capabilities:
+    requested:
+      - key: reasoning.plan
+      - key: knowledge.retrieve
+      - key: document.generate
+  permissions:
+    requested:
+      tools:
+        - name: knowledge.search
+          scopes: [read]
+          max_calls: 20
+        - name: db.query_readonly
+          scopes: [read]
+          max_calls: 15
+        - name: doc.generate
+          scopes: [write]
+          max_calls: 10
+      network:
+        external: false
+        allowed_hosts: []
+      writes: false
+  workflow:
+    type: sequential
+  memory:
+    conversation:
+      enabled: true
+      max_messages: 40
+    pii_policy: redact
+  limits:
+    max_steps: 30
+    timeout_seconds: 600
+    max_cost_usd_per_task: 1.0
+  io:
+    input_schema:
+      type: object
+      properties:
+        workflow_id: { type: string }
+    output_schema:
+      type: object
+      properties:
+        bottlenecks: { type: array }
+        action_plan: { type: string }
+  tests:
+    author_cases:
+      - id: case_ops_smoke
+        input: { workflow_id: "fulfillment_daily" }
+        expect: { status: "ok" }
+        mandatory: true
+    dataset_refs:
+      - operations-manager-eval@1.0.0
