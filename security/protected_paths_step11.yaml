@@ -25,3 +25,17 @@ allowed_step11_paths:
   - tests/step11_*
   - tests/test_step11*
   - .github/workflows/ci-step11.yml
+  # Phase 5: company runs itself
+  - core/goals/
+  - core/cockpit/
+  - core/autonomy_ladder.py
+  - migrations/common/0042_*
+  - migrations/pg/0042_*
+  # Phase 6: self-improvement and governed releases
+  - core/evolution/release_manager.py
+  - core/evolution/loop.py
+  - migrations/common/0043_*
+  - migrations/pg/0043_*
+  # Phase 7: prove it
+  - migrations/common/0044_*
+  - migrations/pg/0044_*
