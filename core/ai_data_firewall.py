@@ -32,12 +32,15 @@ class AIDataFirewall:
     Classify -> Redact -> Check Model Eligibility -> Authorize -> Record Digest
     """
 
-    # Model eligibility tiers
+    # Model eligibility tiers (central catalog; env-overridable)
+    import core.model_catalog as _model_catalog
+
     APPROVED_ENTERPRISE_MODELS = {
-        "claude-3-5-sonnet": {"max_classification": DataClassification.RESTRICTED_FINANCIAL, "allows_pii": False},
-        "gemini-1.5-pro": {"max_classification": DataClassification.RESTRICTED_FINANCIAL, "allows_pii": False},
-        "gpt-4o": {"max_classification": DataClassification.CONFIDENTIAL_BUSINESS, "allows_pii": False},
-        "local-sovereign-llm": {"max_classification": DataClassification.RESTRICTED_FINANCIAL, "allows_pii": True}
+        _name: {
+            "max_classification": getattr(DataClassification, _config["max_classification"]),
+            "allows_pii": bool(_config["allows_pii"]),
+        }
+        for _name, _config in _model_catalog.approved_enterprise_models().items()
     }
 
     # Redaction patterns

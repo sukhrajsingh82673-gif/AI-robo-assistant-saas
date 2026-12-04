@@ -22,18 +22,10 @@ from dataclasses import dataclass, field, asdict
 
 logger = logging.getLogger("zonata.ai.langfuse")
 
-# Industry standard pricing per 1M tokens in USD
-MODEL_PRICING_PER_1M = {
-    "gpt-4o": {"input": 2.50, "output": 10.00},
-    "gpt-4o-mini": {"input": 0.15, "output": 0.60},
-    "claude-3-5-sonnet": {"input": 3.00, "output": 15.00},
-    "claude-3-haiku": {"input": 0.25, "output": 1.25},
-    "gemini-1.5-pro": {"input": 3.50, "output": 10.50},
-    "gemini-1.5-flash": {"input": 0.075, "output": 0.30},
-    "deepseek-chat": {"input": 0.14, "output": 0.28},
-    "hermes-3-llama-3.1": {"input": 0.0, "output": 0.0},
-    "local-model": {"input": 0.0, "output": 0.0}
-}
+from core.model_catalog import model_pricing as _model_pricing
+
+# Model pricing per 1M tokens in USD (central catalog; env-overridable)
+MODEL_PRICING_PER_1M = _model_pricing()
 
 @dataclass
 class LangfuseGeneration:

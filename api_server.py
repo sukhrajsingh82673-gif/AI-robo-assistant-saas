@@ -1234,7 +1234,9 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     rows = conn.execute("SELECT tenant_id, org_name, status, registered_at FROM pilot_organizations WHERE status = 'ACTIVE'").fetchall()
                     self._send_json({"pilot_organizations": [dict(r) for r in rows], "count": len(rows)})
             except Exception as e:
-                self._send_json({"error": str(e)}, status=500)
+                corr_id = uuid.uuid4().hex[:12]
+                logger.warning("pilot organizations query failed [%s]: %s", corr_id, e)
+                self._send_json({"error": "Internal server error", "correlation_id": corr_id}, status=500)
             return
 
         # Enforce IP-level rate limiting for public unauthenticated endpoints (healthz/readyz exempt above)
@@ -1761,9 +1763,11 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 ctx = self._get_auth_context()
                 self._send_json({"authenticated": True, "context": ctx})
             except AuthExceptions.AuthenticationError as e:
-                self._send_json({"authenticated": False, "error": str(e)}, status=401)
+                logger.info("auth/me authentication failed: %s", e)
+                self._send_json({"authenticated": False, "error": "Unauthorized"}, status=401)
             except AuthExceptions.AuthorizationError as e:
-                self._send_json({"authenticated": False, "error": str(e)}, status=403)
+                logger.info("auth/me authorization failed: %s", e)
+                self._send_json({"authenticated": False, "error": "Forbidden"}, status=403)
             return
 
         if path == "/api/auth/sessions":
@@ -1908,11 +1912,12 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 import traceback
                 tb = traceback.format_exc()
-                logger.error(f"Failed to retrieve overview snapshot for tenant {tenant_id}: {e}\n{tb}", exc_info=True)
+                corr_id = uuid.uuid4().hex[:12]
+                logger.error(f"Failed to retrieve overview snapshot for tenant {tenant_id} [{corr_id}]: {e}\n{tb}", exc_info=True)
                 self._send_json({
                     "error": "Internal Server Error",
-                    "detail": f"Failed to retrieve overview snapshot: {type(e).__name__}: {str(e)}",
-                    "traceback": tb.splitlines()[-5:]
+                    "detail": "Failed to retrieve overview snapshot",
+                    "correlation_id": corr_id,
                 }, status=500)
             return
 
@@ -3973,7 +3978,8 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 task_data = _a2a(tenant_id, company_id).client_adapter.get_task(task_id)
                 self._send_json({"task": task_data})
             except Exception as e:
-                self._send_json({"error": str(e)}, status=404)
+                logger.info("a2a task lookup failed: %s", e)
+                self._send_json({"error": "Task not found"}, status=404)
             return
 
         elif path == "/api/a2a/approvals":

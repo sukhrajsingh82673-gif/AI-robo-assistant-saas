@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from core.telemetry.context import CorrelationContext
 from core.telemetry.tracer import ZonataTracer, SpanKind, StatusCode
 from core.telemetry.sanitizer import TelemetrySanitizer, TelemetryLeakageError, SENSITIVE_VALUE_PATTERNS
+from core.model_catalog import CANARY_MODEL_NAME
 
 logger = logging.getLogger("zonata.telemetry.canary")
 
@@ -120,7 +121,7 @@ class TelemetryCanaryProbe:
         child_span = self.tracer.start_span("canary_llm_inference", parent=root_span)
         child_span.set_genai_attributes(
             system="anthropic",
-            model="claude-3-5-sonnet",
+            model=CANARY_MODEL_NAME,
             prompt_tokens=150,
             completion_tokens=42,
             prompt_body=f"Translate this secret: {canary_secret}",

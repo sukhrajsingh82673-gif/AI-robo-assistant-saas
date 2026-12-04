@@ -225,6 +225,12 @@ remediated_step5_paths:
 - core/operating_skills.py
 - core/webhooks/standard_webhooks.py
 - web/integrations_workspace.js
+- core/ai_data_firewall.py
+- core/langfuse_engine.py
+- core/model_catalog.py
+- core/telemetry/canary.py
+- core/workforce_orchestrator.py
+- core/workforce_runtime.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

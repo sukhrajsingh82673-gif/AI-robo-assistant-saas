@@ -181,3 +181,9 @@ remediated_step10_paths:
 - core/operating_skills.py
 - core/webhooks/standard_webhooks.py
 - web/integrations_workspace.js
+- core/ai_data_firewall.py
+- core/langfuse_engine.py
+- core/model_catalog.py
+- core/telemetry/canary.py
+- core/workforce_orchestrator.py
+- core/workforce_runtime.py

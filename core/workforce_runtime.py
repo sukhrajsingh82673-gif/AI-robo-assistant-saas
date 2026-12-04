@@ -17,6 +17,8 @@ import uuid
 import time
 import hashlib
 
+from core.model_catalog import default_model_policy
+
 class SpecialistStatus(str, Enum):
     PROPOSED = "PROPOSED"
     APPROVED = "APPROVED"
@@ -304,7 +306,7 @@ class SwarmWorkforceRuntime(WorkforceRuntime):
             capabilities=role_definition.get("capabilities", []),
             allowed_tools=role_definition.get("allowed_tools", []),
             forbidden_tools=role_definition.get("forbidden_tools", ["destructive_fs", "raw_secrets", "direct_sql"]),
-            model_policy=role_definition.get("model_policy", {"provider": "gemini", "model": "gemini-1.5-flash"}),
+            model_policy=role_definition.get("model_policy", default_model_policy()),
             context_scope=role_definition.get("context_scope", {"tenant_id": wf["tenant_id"], "company_id": wf["company_id"]}),
             authority_scope=role_definition.get("authority_scope", "SANDBOXED_READ_ONLY"),
             budget=role_definition.get("budget", 50.0),

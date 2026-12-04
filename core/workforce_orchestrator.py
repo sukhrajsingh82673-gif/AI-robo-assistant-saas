@@ -18,6 +18,7 @@ import json
 import time
 import uuid
 
+from core.model_catalog import default_model_policy
 from core.workforce_runtime import (
     SwarmWorkforceRuntime,
     WorkforceRuntime,
@@ -530,7 +531,7 @@ class DynamicWorkforcePlanner:
                 capabilities=template.get("capabilities", []),
                 allowed_tools=template.get("allowed_tools", ["DATA_QUERY_SCOPED"]),
                 forbidden_tools=template.get("forbidden_tools", ["destructive_fs", "raw_secrets"]),
-                model_policy={"provider": "gemini", "model": "gemini-1.5-flash"},
+                model_policy=template.get("model_policy", default_model_policy()),
                 context_scope={"tenant_id": tenant_id, "company_id": company_id, "mission_id": mission_id},
                 authority_scope=template.get("authority_scope", "SANDBOXED_READ_ONLY"),
                 budget=template.get("budget", 50.0),
