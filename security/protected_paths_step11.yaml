@@ -37,5 +37,6 @@ allowed_step11_paths:
   - migrations/common/0043_*
   - migrations/pg/0043_*
   # Phase 7: prove it
+  - core/phase7/
   - migrations/common/0044_*
   - migrations/pg/0044_*

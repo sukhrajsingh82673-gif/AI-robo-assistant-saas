@@ -1,0 +1,11 @@
+{
+  "cycles": 2,
+  "errors": 0,
+  "final_memory_kb": 96996,
+  "full_7_day_completed": false,
+  "initial_memory_kb": 83612,
+  "memory_drift_pct": 16.01,
+  "mode": "SHORT_SAMPLE",
+  "observed_duration_seconds": 0.804,
+  "status": "PASS"
+}
