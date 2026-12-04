@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import os
 import pathlib
+import shutil
+import tempfile
 import time
 from typing import Any, Dict
 
@@ -28,6 +31,10 @@ def _load_harness_module():
 
 def run_soak(duration_hours: float = 0.0002, interval_seconds: float = 0.01) -> Dict[str, Any]:
     module = _load_harness_module()
+    # Keep the coworker autonomy sidecar out of the tracked storage/ directory.
+    scratch = tempfile.mkdtemp(prefix="zonata_soak_")
+    previous_sidecar = os.environ.get("ZONATA_AUTONOMY_STATE_DB")
+    os.environ["ZONATA_AUTONOMY_STATE_DB"] = os.path.join(scratch, "autonomy_state.db")
     harness = module.SoakHarness(duration_hours=duration_hours, interval_seconds=interval_seconds)
     exit_code = 0
     started = time.time()
@@ -35,6 +42,12 @@ def run_soak(duration_hours: float = 0.0002, interval_seconds: float = 0.01) -> 
         harness.run()
     except SystemExit as exc:  # the harness exits with 0/1 at the end
         exit_code = int(exc.code or 0)
+    finally:
+        if previous_sidecar is None:
+            os.environ.pop("ZONATA_AUTONOMY_STATE_DB", None)
+        else:
+            os.environ["ZONATA_AUTONOMY_STATE_DB"] = previous_sidecar
+        shutil.rmtree(scratch, ignore_errors=True)
     elapsed = time.time() - (harness.start_time or started)
     final_memory_kb = harness.get_memory_usage_kb()
     initial_memory_kb = harness.initial_memory_kb or final_memory_kb

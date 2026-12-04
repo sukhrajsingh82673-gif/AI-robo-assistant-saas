@@ -496,8 +496,15 @@ process.exit(0);
         from core.ura_assistant_service import URAAssistantService
 
         RateLimiter._records.clear()
+        from core.tenant_fairness import tenant_fairness_engine
+
+        tenant_fairness_engine._memory_records.clear()
         with db.get_connection() as conn:
             conn.execute("DELETE FROM auth_rate_limits")
+            try:
+                conn.execute("DELETE FROM tenant_rate_limits")
+            except Exception:
+                pass
             conn.commit()
 
         old_ga = os.environ.get("ZONATA_PUBLIC_GA_MODE")

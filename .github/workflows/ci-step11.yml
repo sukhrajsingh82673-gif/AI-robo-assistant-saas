@@ -101,6 +101,11 @@ jobs:
             tests/test_step11_p0_phase0.py \
             tests/test_step11_p1_auth_people.py \
             tests/test_step11_p2_brain_factory.py \
+            tests/test_step11_p3_hands_coworker.py \
+            tests/test_step11_p4_skills_connectors_a2a.py \
+            tests/test_step11_p5_company_runs_itself.py \
+            tests/test_step11_p6_self_improvement.py \
+            tests/test_step11_p7_prove_it.py \
             tests/test_step7b_platform.py \
             tests/test_coworker_reality_audit.py \
             tests/test_universal_execution_fabric.py \
