@@ -187,3 +187,9 @@ remediated_step10_paths:
 - core/telemetry/canary.py
 - core/workforce_orchestrator.py
 - core/workforce_runtime.py
+- core/readiness/launch_gate.py
+- tests/test_step12_p0_reports.py
+- .github/workflows/ci-step12.yml
+- scripts/check_generated_reports_fresh.py
+- docs/OWNER_DECISION_LICENSE.md
+- docs/reports/STEP12_BASELINE.md

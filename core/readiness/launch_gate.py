@@ -177,7 +177,7 @@ def evaluate_launch_gate(repo_root: pathlib.Path) -> Dict[str, Any]:
 
 def render_launch_report(result: Dict[str, Any]) -> str:
     lines = [
-        "# Step 10 Launch Readiness Report",
+        "# Step 12 Launch Readiness Report",
         "",
         f"> Evaluated: `{result['evaluated_at']}`  ",
         f"> Status: **{result['status']}**  ",

@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `17` | **Structurally Complete:** `17` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `22` | **Structurally Complete:** `22` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -22,3 +22,8 @@
 | `fix-015` | Step 11 Phase 3 Unified Floating Co-worker UI, Sourced Memory/Undo, All-Tool Company Permission Gate & Host/Terminal HTTP API Hardening | `core/ura_assistant_service.py`, `web/ura_assistant.js`, `web/ura_screens.js`, `api_server.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-016` | Step 11 Phase 4A–4B — Open Agent Skills Registry, Vetted Anthropic Apache-2.0 Skills & Curated MIT Agent Factory Templates | `core/operating_skills.py`, `core/agent_import/sandbox_runner.py`, `core/agent_import/license_gate.py`, `core/agent_import/scanner.py`, `agent_factory/templates/loader.py`, `agent_factory/roles/requirement_analyst.py`, `agent_factory/api/routes.py`, `agent_factory/spec/validator.py`, `agent_factory/adapters/zonata/__init__.py`, `THIRD_PARTY_LICENSES.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-017` | Step 11 Phase 4C–4D — MCP 2026-07-28 Schema Pinning, Self-Service Connectors, Signed A2A 1.0 & Hardened HTTP/UI | `core/mcp_interoperability_runtime.py`, `core/automation_fabric/connector_registry.py`, `core/connectors.py`, `core/llm_runtime.py`, `core/a2a_interoperability_runtime.py`, `core/webhooks/standard_webhooks.py`, `core/approvals.py`, `web/integrations_workspace.js`, `api_server.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-018` | Seed parent tenant/company before persisting a governed executive mission | `core/executive_missions.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-019` | Align the OSS register with pinned runtime dependency versions | `docs/reports/OSS_REGISTER.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-020` | Step 11 — DEF11-009 Sanitize Client-Facing Exception Leaks in api_server.py | `api_server.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-021` | Step 11 — DEF11-010 Central Model Catalog (Remove Hardcoded Model IDs/Pricing) | `core/model_catalog.py`, `core/ai_data_firewall.py`, `core/langfuse_engine.py`, `core/telemetry/canary.py`, `core/workforce_orchestrator.py`, `core/workforce_runtime.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-022` | Step 12 Phase 0 — Launch-gate retitle and generated-report freshness gate | `core/readiness/launch_gate.py`, `tests/test_step12_p0_reports.py`, `scripts/check_generated_reports_fresh.py`, `.github/workflows/ci-step12.yml`, `docs/OWNER_DECISION_LICENSE.md`, `docs/reports/STEP12_BASELINE.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |

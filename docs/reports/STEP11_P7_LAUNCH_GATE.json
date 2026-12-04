@@ -85,7 +85,11 @@
     "10B-FIX: fix-018: OpenCode review is PENDING_EXTERNAL_OPENCODE_REVIEW",
     "10B-FIX: fix-018: owner signature missing",
     "10B-FIX: fix-019: OpenCode review is PENDING_EXTERNAL_OPENCODE_REVIEW",
-    "10B-FIX: fix-019: owner signature missing"
+    "10B-FIX: fix-019: owner signature missing",
+    "10B-FIX: fix-020: OpenCode review is PENDING_EXTERNAL_OPENCODE_REVIEW",
+    "10B-FIX: fix-020: owner signature missing",
+    "10B-FIX: fix-021: OpenCode review is PENDING_EXTERNAL_OPENCODE_REVIEW",
+    "10B-FIX: fix-021: owner signature missing"
   ],
   "checks": [
     {
@@ -221,15 +225,19 @@
         "fix-018: OpenCode review is PENDING_EXTERNAL_OPENCODE_REVIEW",
         "fix-018: owner signature missing",
         "fix-019: OpenCode review is PENDING_EXTERNAL_OPENCODE_REVIEW",
-        "fix-019: owner signature missing"
+        "fix-019: owner signature missing",
+        "fix-020: OpenCode review is PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "fix-020: owner signature missing",
+        "fix-021: OpenCode review is PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "fix-021: owner signature missing"
       ],
-      "detail": "19 requests",
+      "detail": "21 requests",
       "id": "10B-FIX",
       "name": "Rule 85 fix lane",
       "status": "FAIL"
     }
   ],
-  "evaluated_at": "2026-12-04T03:56:24.806747+00:00",
+  "evaluated_at": "2026-12-04T12:52:17.291359+00:00",
   "go_emitted": false,
   "owner_decision_required": true,
   "status": "NOT_READY"
