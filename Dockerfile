@@ -19,8 +19,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Install pinned production dependencies
-COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+COPY requirements/core-pydantic2.txt /app/requirements/core-pydantic2.txt
+RUN pip install --no-cache-dir --require-hashes -r /app/requirements/core-pydantic2.txt
 
 # Create unprivileged zonata user and group
 RUN groupadd -g 10001 zonata && \

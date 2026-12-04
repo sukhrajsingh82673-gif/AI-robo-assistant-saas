@@ -11,7 +11,7 @@ services:
     dockerfilePath: ./Dockerfile
     plan: free
     region: oregon
-    branch: ui-redesign
+    branch: main
     healthCheckPath: /readyz
     autoDeploy: true
     envVars:

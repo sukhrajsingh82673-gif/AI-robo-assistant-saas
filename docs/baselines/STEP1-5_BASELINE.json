@@ -67,8 +67,8 @@
     },
     "Dockerfile": {
       "is_symlink": false,
-      "sha256": "b05325a905f01be7b2e30146a644b2d21ca2d98834a8d3453698778ebb6c51bd",
-      "size": 1282
+      "sha256": "d0665f24ad8f79a44884151cb761f0c1a56e7b06618bad76829d9d0c5aba3d91",
+      "size": 1344
     },
     "GEMINI.md": {
       "is_symlink": false,
@@ -692,8 +692,8 @@
     },
     "core/baseline/health.py": {
       "is_symlink": false,
-      "sha256": "520ea81bae7b4842d7f3d02db5a7db701bc48c7645069f3260f37f66f22c5c4b",
-      "size": 5674
+      "sha256": "29a2695c0972505446263ef4091d2f5dccac07ccd0f881c739917fa2d39b6d52",
+      "size": 7129
     },
     "core/baseline/outbox.py": {
       "is_symlink": false,
@@ -3782,8 +3782,8 @@
     },
     "docker/Dockerfile.api": {
       "is_symlink": false,
-      "sha256": "cd582d28a747f8fb069b6a659cdd5e15c9cab296e23c6c9372484cb15308b53c",
-      "size": 1248
+      "sha256": "385366321bc25fd7f1c7f0512a4f1f2d2ac37999df2cdfb3f28d8d907ab2c1e9",
+      "size": 1310
     },
     "docker/Dockerfile.migration": {
       "is_symlink": false,
@@ -7657,8 +7657,8 @@
     },
     "render.yaml": {
       "is_symlink": false,
-      "sha256": "87dde87e0f29f357e9d45c1aa67fcc9329c566f96abb794c215edaba16631826",
-      "size": 1995
+      "sha256": "386a765aade08fd55268c203f535c11de6509d76e3753a1e3ccd3e1cdb7a801b",
+      "size": 1988
     },
     "requirements.txt": {
       "is_symlink": false,

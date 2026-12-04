@@ -193,3 +193,12 @@ remediated_step10_paths:
 - scripts/check_generated_reports_fresh.py
 - docs/OWNER_DECISION_LICENSE.md
 - docs/reports/STEP12_BASELINE.md
+- Dockerfile
+- core/baseline/health.py
+- docs/DEPLOYMENT_IMAGES.md
+- tests/test_step11_p0_phase0.py
+- tests/test_step12_p1_health.py
+- docker/Dockerfile.api
+- render.yaml
+- docs/reviews/step12-p0-handoff.md
+- docs/reviews/step12-p1-handoff.md

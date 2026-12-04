@@ -104,34 +104,34 @@ class TestStep11Phase0Deliverables:
         script = REPO_ROOT / "scripts" / "check_deploy_drift.py"
         assert script.exists(), "scripts/check_deploy_drift.py missing"
 
-        # Current render.yaml still points at ui-redesign (must stay unmodified until owner approves & MUST fail check)
+        # Step 12 Phase 1: render.yaml now points at the release branch (main) and the gate must pass.
         render_cfg = yaml.safe_load((REPO_ROOT / "render.yaml").read_text(encoding="utf-8"))
-        assert render_cfg["services"][0]["branch"] == "ui-redesign"
+        assert render_cfg["services"][0]["branch"] == "main"
 
-        fail_proc = subprocess.run(
+        pass_proc = subprocess.run(
             [sys.executable, str(script)],
             cwd=str(REPO_ROOT),
             capture_output=True,
             text=True,
             timeout=30,
         )
-        assert fail_proc.returncode == 1, f"Expected drift failure for ui-redesign, got {fail_proc.returncode}: {fail_proc.stdout}"
-        assert "behind" in fail_proc.stdout.lower()
+        assert pass_proc.returncode == 0, f"Expected PASS when aligned to main: {pass_proc.stdout} {pass_proc.stderr}"
 
-        # Passing check when render.yaml points to main
+        # The gate must still fail closed when a service points at a stale branch.
         with tempfile.TemporaryDirectory() as tmp:
             tmp_render = pathlib.Path(tmp) / "render.yaml"
             patched = yaml.safe_load((REPO_ROOT / "render.yaml").read_text(encoding="utf-8"))
-            patched["services"][0]["branch"] = "main"
+            patched["services"][0]["branch"] = "ui-redesign"
             tmp_render.write_text(yaml.safe_dump(patched, sort_keys=False), encoding="utf-8")
-            pass_proc = subprocess.run(
+            fail_proc = subprocess.run(
                 [sys.executable, str(script), "--render-file", str(tmp_render)],
                 cwd=str(REPO_ROOT),
                 capture_output=True,
                 text=True,
                 timeout=30,
             )
-            assert pass_proc.returncode == 0, f"Expected PASS when aligned to main: {pass_proc.stdout} {pass_proc.stderr}"
+            assert fail_proc.returncode == 1, f"Expected drift failure for ui-redesign, got {fail_proc.returncode}: {fail_proc.stdout}"
+            assert "behind" in fail_proc.stdout.lower()
 
     def test_05_third_party_licenses_records_step11_pinned_packages(self):
         lic_doc = (REPO_ROOT / "THIRD_PARTY_LICENSES.md").read_text(encoding="utf-8")

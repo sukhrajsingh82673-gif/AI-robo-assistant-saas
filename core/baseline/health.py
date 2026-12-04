@@ -38,6 +38,26 @@ def check_liveness() -> Tuple[int, Dict[str, Any]]:
     }
 
 
+def _probe_worker(url_env: str) -> Dict[str, Any]:
+    """Probe a configured worker's /healthz. Unset = NOT_CONFIGURED, never healthy."""
+    url = (os.environ.get(url_env) or "").strip()
+    if not url:
+        return {"status": "NOT_CONFIGURED", "url_env": url_env}
+    target = url.rstrip("/") + "/healthz"
+    try:
+        import urllib.request
+
+        with urllib.request.urlopen(target, timeout=1.5) as response:
+            status = getattr(response, "status", response.getcode())
+            return {
+                "status": "REACHABLE" if 200 <= int(status) < 300 else "UNREACHABLE",
+                "http_status": int(status),
+                "url": url,
+            }
+    except Exception as exc:
+        return {"status": "UNREACHABLE", "url": url, "error": str(exc)[:120]}
+
+
 def check_readiness() -> Tuple[int, Dict[str, Any]]:
     """Readiness probe (/readyz): deep qualification.
     
@@ -144,6 +164,22 @@ def check_readiness() -> Tuple[int, Dict[str, Any]]:
         is_ready = False
         checks["migrations"] = {"status": "FAILED", "error": str(e)}
         failure_reasons.append(f"Migration verification failed: {e}")
+
+    # 5. Worker Reachability (missing worker is NOT_CONFIGURED, never healthy)
+    workers = {
+        "agent_worker": _probe_worker("ZONATA_AGENT_WORKER_URL"),
+        "browser_worker": _probe_worker("ZONATA_BROWSER_WORKER_URL"),
+        "embedded_worker": {
+            "status": "EMBEDDED"
+            if os.environ.get("ZONATA_EMBEDDED_WORKER") == "1"
+            else "NOT_CONFIGURED"
+        },
+    }
+    checks["workers"] = workers
+    for worker_name, worker_state in workers.items():
+        if worker_state["status"] == "UNREACHABLE":
+            is_ready = False
+            failure_reasons.append(f"Worker '{worker_name}' configured but unreachable")
 
     status_code = 200 if is_ready else 503
     payload = {
