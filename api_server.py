@@ -2769,6 +2769,11 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         elif path == "/api/companies":
+            from core.company_tenancy import company_state
+            with db.get_connection() as conn:
+                tenancy = company_state(conn, tenant_id)
+                conn.commit()
+            primary_id = tenancy["primary_company_id"]
             comps = []
             for c in get_portfolio(tenant_id).list_companies():
                 comps.append({
@@ -2783,9 +2788,14 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     "workforce_count": len(c.workforce),
                     "missions_count": len(c.missions),
                     "rules": c.operating_rules,
-                    "baseline_summary": c.baseline_summary
+                    "baseline_summary": c.baseline_summary,
+                    "is_primary": c.company_id == primary_id
                 })
-            self._send_json({"companies": comps})
+            self._send_json({
+                "companies": comps,
+                "primary_company_id": primary_id,
+                "can_create_company": tenancy["can_create_company"],
+            })
             return
 
         elif path.startswith("/api/companies/") and path.endswith("/draft"):
@@ -6585,6 +6595,17 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 }, status=400)
                 return
             c_type = "EXISTING" if draft_data.get("mode") == "existing" or req_data.get("is_existing") else "NEW"
+            from core.company_tenancy import company_state
+            with db.get_connection() as conn:
+                tenancy = company_state(conn, tenant_id)
+                conn.commit()
+            if not tenancy["can_create_company"]:
+                self._send_json({
+                    "error": "This login already owns a company",
+                    "code": "ONE_COMPANY_PER_LOGIN",
+                    "detail": {"company_id": tenancy["primary_company_id"]},
+                }, status=409)
+                return
             new_comp = get_portfolio(tenant_id).onboard_company(
                 name=c_name,
                 country=c_country,
@@ -6592,6 +6613,10 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 company_type=c_type
             )
             new_comp.status = "OPERATIONAL"
+            from core.company_tenancy import ensure_primary_company
+            with db.get_connection() as conn:
+                ensure_primary_company(conn, tenant_id)
+                conn.commit()
             self._send_json({"success": True, "status": "OPERATIONAL", "company": {"company_id": new_comp.company_id, "name": new_comp.name}})
             return
 

@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `35` | **Structurally Complete:** `35` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `37` | **Structurally Complete:** `37` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -40,3 +40,5 @@
 | `fix-033` | Final P0 — Accept registered tools in spec validation | `agent_factory/spec/validator.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-034` | Final P0 — Step 4 scenario uses the registered document_search tool | `scripts/step4_scenario.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-035` | Final P0 — Baseline report, cold-start CI, and handoff | `.github/workflows/ci-final.yml`, `scripts/cold_start_smoke.py`, `docs/reports/FINAL_BASELINE.md`, `docs/reviews/final-p0-handoff.md`, `tests/test_final_p0_docs.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-036` | Final P1 — One login owns exactly one company | `core/company_tenancy.py`, `core/company_setup/service.py`, `api_server.py`, `tests/test_final_p1_one_company.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-037` | Final P1 — Company menu (details, export, delete) | `web/company_setup_overview.js`, `web/i18n.js`, `tests/test_final_p1_menu.py`, `docs/reviews/final-p1-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |

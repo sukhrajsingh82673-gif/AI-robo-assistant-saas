@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "c7b30fecbbfb8f762c4e611abda7e534520caea6aa7cae0ae5cccdfd0c002f11",
-      "size": 577918
+      "sha256": "f4eaccf52a95b069aedb8045783c95be79abbb71319313a786aac2b5978ec200",
+      "size": 579103
     },
     "cli.py": {
       "is_symlink": false,
@@ -982,8 +982,8 @@
     },
     "core/company_setup/service.py": {
       "is_symlink": false,
-      "sha256": "4c643808bf6c4e7f33716feef5740e5478775fa46c25a5b0c7f032918deefdeb",
-      "size": 132956
+      "sha256": "e7e6e54fed14abfd9bfecf9be0f992183d8d24464b4cd8c392edea755ffeea40",
+      "size": 133712
     },
     "core/company_setup/sources.py": {
       "is_symlink": false,
@@ -9377,8 +9377,8 @@
     },
     "web/company_setup_overview.js": {
       "is_symlink": false,
-      "sha256": "d838f851c005b113bab84b99170ec588e3e4fcb2b87b891b0bd991f4164397b2",
-      "size": 29436
+      "sha256": "5de3b719a552385af219a2ecfdc2604df78a545e035be859d9b2b4d09ae5c772",
+      "size": 30031
     },
     "web/company_setup_progress.js": {
       "is_symlink": false,
@@ -9447,8 +9447,8 @@
     },
     "web/i18n.js": {
       "is_symlink": false,
-      "sha256": "e1315a5af19f955156eec948fb86f27d10b31e07851772d9510486e88081a200",
-      "size": 116229
+      "sha256": "f493eb944976f7a9b397ddf03aa3668202b9d1f5f8e6255433cc592cfa6d2989",
+      "size": 116457
     },
     "web/icons.js": {
       "is_symlink": false,

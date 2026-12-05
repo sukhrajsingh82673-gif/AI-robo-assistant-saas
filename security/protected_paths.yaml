@@ -275,6 +275,13 @@ remediated_step5_paths:
 - scripts/step4_scenario.py
 - tests/test_final_p0_docs.py
 - tests/test_final_p0_stability.py
+- core/company_setup/service.py
+- core/company_tenancy.py
+- docs/reviews/final-p1-handoff.md
+- tests/test_final_p1_menu.py
+- tests/test_final_p1_one_company.py
+- web/company_setup_overview.js
+- web/i18n.js
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

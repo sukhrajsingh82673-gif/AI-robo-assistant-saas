@@ -317,7 +317,8 @@
                   <span aria-hidden="true">⋯</span>
                 </button>
                 <div class="zc-menu" id="zcOverviewMenu" role="menu" hidden>
-                  ${permissions.edit ? `<button type="button" class="zc-menu-item" role="menuitem" data-overview-action="edit">${escapeHtml(t('company.overview.edit'))}</button>` : ''}
+                  ${permissions.edit ? `<button type="button" class="zc-menu-item" role="menuitem" data-overview-action="details">${escapeHtml(t('company.overview.details'))}</button>` : ''}
+                  <button type="button" class="zc-menu-item" role="menuitem" data-overview-action="export">${escapeHtml(t('company.overview.export'))}</button>
                   ${permissions.delete ? `<button type="button" class="zc-menu-item zc-menu-item-danger" role="menuitem" data-overview-action="delete">${escapeHtml(t('company.overview.delete'))}</button>` : ''}
                 </div>
               </div>
@@ -628,8 +629,19 @@
 
     _action(action) {
       this._closeMenu();
-      if (action === 'edit') {
+      if (action === 'details' || action === 'edit') {
         this._go(`/company/${encodeURIComponent(this.companyId)}/edit`);
+        return;
+      }
+      if (action === 'export') {
+        if (window.CompanySetupDelete && window.CompanySetupDelete.open) {
+          window.CompanySetupDelete.open({
+            companyId: this.companyId,
+            companyName: this.company ? this.company.name : '',
+            startAt: 'export',
+            onDone: () => this.render(this.containerId, this.companyId)
+          });
+        }
         return;
       }
       if (action === 'build') {

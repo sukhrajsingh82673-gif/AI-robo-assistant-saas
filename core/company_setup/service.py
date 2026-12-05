@@ -44,6 +44,7 @@ from core.company_setup.status import (
     validate_transition,
 )
 from core.db import db
+from core.company_tenancy import company_state, ensure_primary_company, rollback_primary
 
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 URL_RE = re.compile(r"^https?://[^\s<>\"']{3,2048}$", re.IGNORECASE)
@@ -690,6 +691,19 @@ class CompanySetupService:
 
     def create_company(self, principal: Principal, payload: Dict[str, Any]) -> Dict[str, Any]:
         assert_can_create(principal, self.tenant_id)
+        with db.get_connection() as conn:
+            state = company_state(conn, self.tenant_id)
+            conn.commit()
+        if not state["can_create_company"]:
+            raise CompanySetupError(
+                "ONE_COMPANY_PER_LOGIN",
+                "This login already owns a company. One login can own exactly one company.",
+                status=409,
+                detail={
+                    "company_id": state["primary_company_id"],
+                    "company_count": state["count"],
+                },
+            )
         company_type = str(payload.get("type") or payload.get("company_type") or "NEW").upper()
         if company_type not in COMPANY_TYPES:
             raise CompanySetupError("INVALID_COMPANY_TYPE", "Company type must be NEW or EXISTING")
@@ -765,6 +779,10 @@ class CompanySetupService:
                     _json_dump(values.get("assets") or []),
                 ),
             )
+            conn.commit()
+
+        with db.get_connection() as conn:
+            ensure_primary_company(conn, self.tenant_id)
             conn.commit()
 
         audit.record_event(
