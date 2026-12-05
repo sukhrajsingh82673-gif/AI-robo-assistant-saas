@@ -240,3 +240,5 @@ remediated_step10_paths:
 - tests/test_final_p1_one_company.py
 - web/company_setup_overview.js
 - web/i18n.js
+- tests/test_company_onboarding.py
+- tests/test_company_setup.py

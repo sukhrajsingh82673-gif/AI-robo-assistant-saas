@@ -96,6 +96,19 @@ class CompanySetupTestBase(unittest.TestCase):
         payload.update(overrides)
         return self.service.create_company(self.owner_principal(), payload)
 
+    def seed_company(self, name):
+        """Seed a legacy company row directly; bypasses the one-company rule."""
+        company_id = f"comp_seed_{uuid.uuid4().hex[:10]}"
+        with db.get_connection() as conn:
+            conn.execute(
+                "INSERT INTO companies (company_id, tenant_id, name, country, industry, "
+                "company_type, status, currency, timezone, created_at) "
+                "VALUES (?, ?, ?, 'IN', 'Software', 'NEW', 'DRAFT', 'INR', 'UTC', ?)",
+                (company_id, self.tenant_id, name, time.time()),
+            )
+            conn.commit()
+        return company_id
+
     def complete_existing_payload(self, **overrides):
         payload = {
             "type": "EXISTING",
@@ -124,23 +137,27 @@ class TestCompanyRecord(CompanySetupTestBase):
         self.assertTrue(company["permissions"]["delete"])
 
     def test_duplicate_name_conflicts_unless_allowed(self):
-        first = self.make_company(name="Duplicate Holdings")
+        # A login now owns one company, so the duplicate-name guard is exercised
+        # through a rename against a seeded legacy company.
+        company = self.make_company()
+        self.seed_company("Duplicate Holdings")
         with self.assertRaises(CompanySetupError) as ctx:
-            self.service.create_company(
-                self.owner_principal(), dict(BASE_PAYLOAD, name="duplicate holdings")
+            self.service.update_company(
+                self.owner_principal(), company["id"], {"name": "duplicate holdings"}
             )
         self.assertEqual(ctx.exception.code, "DUPLICATE_COMPANY_NAME")
         self.assertEqual(ctx.exception.status, 409)
 
-        second = self.service.create_company(
+        renamed = self.service.update_company(
             self.owner_principal(),
-            dict(BASE_PAYLOAD, name="Duplicate Holdings", allow_duplicate=True),
+            company["id"],
+            {"name": "Duplicate Holdings", "allow_duplicate": True},
         )
-        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual(renamed["name"], "Duplicate Holdings")
 
     def test_list_is_paginated_and_searchable(self):
         for i in range(5):
-            self.make_company(name=f"Paged Company {i} {uuid.uuid4().hex[:4]}")
+            self.seed_company(f"Paged Company {i} {uuid.uuid4().hex[:4]}")
         page = self.service.list_companies(page=1, page_size=2)
         self.assertEqual(len(page["companies"]), 2)
         self.assertEqual(page["page_size"], 2)
@@ -224,6 +241,12 @@ class TestStatusMachine(CompanySetupTestBase):
         with self.assertRaises(CompanySetupError) as ctx:
             self.service.submit_company(self.owner_principal(), company["id"])
         self.assertEqual(ctx.exception.code, "VALIDATION_FAILED")
+
+        # Retire the incomplete draft so the one-company rule allows the next one.
+        with db.get_connection() as conn:
+            conn.execute("UPDATE companies SET status = 'DELETED' WHERE company_id = ?", (company["id"],))
+            conn.execute("DELETE FROM tenant_primary_company WHERE tenant_id = ?", (self.tenant_id,))
+            conn.commit()
 
         fixed = self.make_company(**self.complete_existing_payload())
         result = self.service.submit_company(self.owner_principal(), fixed["id"])

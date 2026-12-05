@@ -8372,8 +8372,8 @@
     },
     "tests/test_company_onboarding.py": {
       "is_symlink": false,
-      "sha256": "413ea09b0d1d976e217b83e1d0addf76b4355909794a313e7c5b3fc91a65ddf2",
-      "size": 14427
+      "sha256": "55e991864897c5abf30a17462b8c504848935a9e3f62d7d7c5f5077d943b6553",
+      "size": 14414
     },
     "tests/test_company_os.py": {
       "is_symlink": false,
@@ -8382,8 +8382,8 @@
     },
     "tests/test_company_setup.py": {
       "is_symlink": false,
-      "sha256": "80f7dac3240dc01b9a380e861cfa94184d88783c5d9a9b9cd73142d18e1bb639",
-      "size": 30324
+      "sha256": "8c5c359db24e19336845904f324d09bf8f07c5d5c530431f73449a6dc50b307d",
+      "size": 31494
     },
     "tests/test_company_setup_abuse.py": {
       "is_symlink": false,

@@ -56,17 +56,16 @@ EXISTING_PAYLOAD = {
 
 
 class OnboardingTestBase(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
+    def setUp(self):
         suffix = uuid.uuid4().hex[:8]
-        cls.tenant = TenantManager.create_tenant(f"Onboarding Tenant {suffix}")
-        cls.tenant_id = cls.tenant["tenant_id"]
-        cls.owner = UserManager.create_user(
-            cls.tenant_id, f"owner_{suffix}@onboarding.test", "Owner", UserRole.OWNER
+        self.tenant = TenantManager.create_tenant(f"Onboarding Tenant {suffix}")
+        self.tenant_id = self.tenant["tenant_id"]
+        self.owner = UserManager.create_user(
+            self.tenant_id, f"owner_{suffix}@onboarding.test", "Owner", UserRole.OWNER
         )
-        cls.other_tenant = TenantManager.create_tenant(f"Onboarding Other {suffix}")
-        cls.other_owner = UserManager.create_user(
-            cls.other_tenant["tenant_id"], f"other_{suffix}@onboarding.test", "Other", UserRole.OWNER
+        self.other_tenant = TenantManager.create_tenant(f"Onboarding Other {suffix}")
+        self.other_owner = UserManager.create_user(
+            self.other_tenant["tenant_id"], f"other_{suffix}@onboarding.test", "Other", UserRole.OWNER
         )
 
     def owner_principal(self):

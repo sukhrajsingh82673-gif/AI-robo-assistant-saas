@@ -28,16 +28,25 @@ After:
 4 passed
 ```
 
+## Preservation
+The one-company rule invalidated 11 legacy fixtures that created two or more
+companies from the same login. `tests/test_company_setup.py` now seeds legacy
+rows directly for duplicate/list/submit fixtures, and
+`tests/test_company_onboarding.py` gives every test its own tenant. Assertions
+are unchanged; `95 passed` across the company suites.
+
 ## Still open in Phase 1 (not claimed done)
+- Account export and account deletion for the login (company export/delete
+  already exist and are tested).
 - Full company-details page fields (legal name, registration numbers, plan,
   usage, data class) — the menu opens the existing edit/details route.
 - Export archive verification (tree mirror + hashes + expiring download) and
   the complete delete flow (typed name, re-auth, durable purge, signed
   certificate, vendor token revocation) against the new tenancy rule.
+- Hide or simplify the company switcher when the login has one company.
 - Playwright browser test for the three-dot menu and cross-tenant browser test.
   These need a browser runner; CI will execute them, locally they are
   `UNVERIFIED`.
-- Account export/deletion for the login.
 
 ## Rollback
 `git revert` this commit. The tenancy marker can be removed per tenant with

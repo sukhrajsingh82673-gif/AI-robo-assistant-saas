@@ -282,6 +282,8 @@ remediated_step5_paths:
 - tests/test_final_p1_one_company.py
 - web/company_setup_overview.js
 - web/i18n.js
+- tests/test_company_onboarding.py
+- tests/test_company_setup.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true
