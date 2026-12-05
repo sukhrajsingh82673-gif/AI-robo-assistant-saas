@@ -23,6 +23,8 @@ import subprocess
 import urllib.request
 import urllib.error
 from typing import Dict, List, Optional, Any, Tuple
+
+from core.model_catalog import HERMES_MODEL_NAME
 from dataclasses import dataclass, field
 
 from .contracts_v3 import HermesSessionContext
@@ -162,7 +164,7 @@ class HermesInferenceGateway:
         self.local_adapter = LocalInferenceAdapter()
         self.endpoint = (endpoint or os.environ.get("HERMES_API_ENDPOINT") or os.environ.get("HERMES_ENDPOINT") or "").rstrip("/")
         self.api_key = api_key or os.environ.get("HERMES_API_KEY") or ""
-        self.default_model = "hermes-3-llama-3.1-8b"
+        self.default_model = HERMES_MODEL_NAME
         self.allow_rule_router = allow_rule_router
 
     def check_connection(self, timeout: float = 2.0) -> Dict[str, Any]:
@@ -678,7 +680,7 @@ class HermesProcessManager:
         else:
             self.active_session = HermesSessionContext(
                 session_id=sid,
-                model="hermes-3-llama-3.1-8b",
+                model=HERMES_MODEL_NAME,
                 tool_registry=[t["function"]["name"] for t in self.dispatcher.get_hermes_tool_specs()]
             )
         self.is_running = True

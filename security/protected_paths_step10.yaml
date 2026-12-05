@@ -202,3 +202,10 @@ remediated_step10_paths:
 - render.yaml
 - docs/reviews/step12-p0-handoff.md
 - docs/reviews/step12-p1-handoff.md
+- core/coworker/contracts_v3.py
+- core/coworker/hermes_agent_v3.py
+- core/llm/live_probe.py
+- scripts/live_llm_probe.py
+- tests/test_step12_p2_models.py
+- docs/reports/LIVE_LLM_PROOF.json
+- docs/reviews/step12-p2-handoff.md

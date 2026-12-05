@@ -19,6 +19,8 @@ from enum import Enum
 from typing import Dict, List, Optional, Any
 from dataclasses import dataclass, field
 
+from core.model_catalog import HERMES_MODEL_NAME
+
 from .contracts_v2 import (
     TaskLifecycleState, LeaseStatus, CoworkerExecutionLease,
     PatrolSeverity, SecurityPatrolFinding
@@ -33,7 +35,7 @@ from .contracts_v2 import (
 class HermesSessionContext:
     session_id: str
     tenant_id: str = "tnt_primary"
-    model: str = "hermes-3-llama-3.1-8b"
+    model: str = HERMES_MODEL_NAME
     memory_store: Dict[str, Any] = field(default_factory=dict)
     active_skills: List[str] = field(default_factory=list)
     tool_registry: List[str] = field(default_factory=list)
@@ -59,7 +61,7 @@ class HermesSessionContext:
         return cls(
             session_id=data["session_id"],
             tenant_id=data.get("tenant_id", "tnt_primary"),
-            model=data.get("model", "hermes-3-llama-3.1-8b"),
+            model=data.get("model", HERMES_MODEL_NAME),
             memory_store=data.get("memory_store", {}),
             active_skills=data.get("active_skills", []),
             tool_registry=data.get("tool_registry", []),

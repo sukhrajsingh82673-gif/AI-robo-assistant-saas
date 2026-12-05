@@ -1,0 +1,9 @@
+{
+  "checked_at": "2026-12-04T15:54:05.497370+00:00",
+  "latency_ms": null,
+  "model": "gemini-1.5-flash",
+  "prompt": "Reply with the single word: pong",
+  "provider": "gemini",
+  "reason": "no API key or endpoint configured for provider",
+  "status": "UNVERIFIED"
+}

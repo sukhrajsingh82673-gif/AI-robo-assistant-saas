@@ -1665,6 +1665,11 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             })
             return
 
+        if path == "/api/models":
+            from core.model_catalog import registry_snapshot
+            self._send_json({"status": "OK", **registry_snapshot()})
+            return
+
         # Settings View: HTML page showing truth table in plain language to owners
         if path in ("/settings/capabilities", "/api/system/capabilities/view"):
             role = str(auth_context.get("role") or "").lower()

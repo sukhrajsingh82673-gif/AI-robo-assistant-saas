@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "917d1c55859cc36f188ab7a4b681571c1131376d5d95c056cccf77ecf9d880d5",
-      "size": 571450
+      "sha256": "cccebb28afaf771955245b40968c2a443db89d0c430408cdae42649dd2c65a72",
+      "size": 571634
     },
     "cli.py": {
       "is_symlink": false,
@@ -1122,8 +1122,8 @@
     },
     "core/coworker/contracts_v3.py": {
       "is_symlink": false,
-      "sha256": "ebcb0e0ca329b363c5635894d2443dece19df1acac97a8fa786cb97087a8c252",
-      "size": 12415
+      "sha256": "950af698846b245c5621d0a37def60dd48f851afd61ebe24b6eba71c395b0a63",
+      "size": 12453
     },
     "core/coworker/controllers/__init__.py": {
       "is_symlink": false,
@@ -1317,8 +1317,8 @@
     },
     "core/coworker/hermes_agent_v3.py": {
       "is_symlink": false,
-      "sha256": "3596e2b6c578b6d0bcc976eedc61629e8192bd602cb55fa086b9a666597560d3",
-      "size": 34001
+      "sha256": "12faecdb1ad8b62eaf3787c5ad41634702457a8cf5f23ba05e8c2f1be900eef4",
+      "size": 34039
     },
     "core/coworker/human_takeover.py": {
       "is_symlink": false,

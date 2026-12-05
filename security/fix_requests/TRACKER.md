@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `23` | **Structurally Complete:** `23` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `24` | **Structurally Complete:** `24` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -28,3 +28,4 @@
 | `fix-021` | Step 11 — DEF11-010 Central Model Catalog (Remove Hardcoded Model IDs/Pricing) | `core/model_catalog.py`, `core/ai_data_firewall.py`, `core/langfuse_engine.py`, `core/telemetry/canary.py`, `core/workforce_orchestrator.py`, `core/workforce_runtime.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-022` | Step 12 Phase 0 — Launch-gate retitle and generated-report freshness gate | `core/readiness/launch_gate.py`, `tests/test_step12_p0_reports.py`, `scripts/check_generated_reports_fresh.py`, `.github/workflows/ci-step12.yml`, `docs/OWNER_DECISION_LICENSE.md`, `docs/reports/STEP12_BASELINE.md`, `docs/reviews/step12-p0-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-023` | Step 12 Phase 1 — Release-branch deploy truth, Pydantic 2 images, worker-aware readiness | `Dockerfile`, `docker/Dockerfile.api`, `render.yaml`, `core/baseline/health.py`, `tests/test_step11_p0_phase0.py`, `tests/test_step12_p1_health.py`, `docs/DEPLOYMENT_IMAGES.md`, `docs/reviews/step12-p1-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-024` | Step 12 Phase 2 — Single model registry, authenticated registry endpoint, live LLM proof | `api_server.py`, `core/model_catalog.py`, `.github/workflows/ci-step12.yml`, `core/coworker/contracts_v3.py`, `core/coworker/hermes_agent_v3.py`, `core/llm/live_probe.py`, `scripts/live_llm_probe.py`, `tests/test_step12_p2_models.py`, `docs/reports/LIVE_LLM_PROOF.json`, `docs/reviews/step12-p2-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |

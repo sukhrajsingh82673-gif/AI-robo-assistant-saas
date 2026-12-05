@@ -46,3 +46,44 @@ jobs:
             tests/test_preservation_step10.py \
             tests/test_step10a_gap_register.py \
             tests/test_step10b_fix_lane.py
+
+  phase2-model-registry-and-live-probe:
+    name: Phase 2 model registry and live LLM probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install core-pydantic2 group
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes -r requirements/core-pydantic2.txt
+          pip install pytest pyyaml
+
+      - name: Model registry and probe contracts
+        env:
+          ZONATA_TEST_MODE: "1"
+          ZONATA_DB_DIALECT: sqlite
+        run: |
+          python3 -m pytest -q \
+            tests/test_step12_p2_models.py \
+            tests/test_coworker_runtimes_hermes_openclaw.py \
+            tests/test_step11_p2_brain_factory.py \
+            tests/test_capability_truth_and_planner.py
+
+      - name: Live LLM probe (UNVERIFIED when no provider secret)
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python3 scripts/live_llm_probe.py --out /tmp/live_llm_proof.json
+
