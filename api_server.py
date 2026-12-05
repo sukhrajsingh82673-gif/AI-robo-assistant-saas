@@ -1731,6 +1731,15 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             self._send_json({"status": "OK", "connectors": connectors})
             return
 
+        if path == "/api/pilot/readiness":
+            role = str(auth_context.get("role") or "").lower()
+            if role not in {"owner", "admin", "global_admin", "executive"}:
+                self._send_json({"error": "Forbidden"}, status=403)
+                return
+            from core.pilot_readiness import pilot_readiness
+            self._send_json({"status": "OK", **pilot_readiness()})
+            return
+
         # Settings View: HTML page showing truth table in plain language to owners
         if path in ("/settings/capabilities", "/api/system/capabilities/view"):
             role = str(auth_context.get("role") or "").lower()

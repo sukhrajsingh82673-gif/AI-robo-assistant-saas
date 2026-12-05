@@ -1,8 +1,8 @@
 # ZONATA Authoritative Launch Gap Register (Rule 88)
 
 **Generated From Repository Data Sources Only (Deterministic Build — Never Hand-Edited)**  
-**Total Open / Non-Live Items:** `152` (`77` launch-blocking, `75` non-blocking)  
-**Summary by Domain:** `capability`: 18, `connector`: 23, `department`: 13, `external_audit`: 4, `fix_lane`: 26, `industry_overlay`: 21, `jurisdiction`: 30, `operations_soak`: 2, `security_exposure`: 3, `step_report`: 12
+**Total Open / Non-Live Items:** `153` (`78` launch-blocking, `75` non-blocking)  
+**Summary by Domain:** `capability`: 18, `connector`: 23, `department`: 13, `external_audit`: 4, `fix_lane`: 27, `industry_overlay`: 21, `jurisdiction`: 30, `operations_soak`: 2, `security_exposure`: 3, `step_report`: 12
 
 ## Open & Non-Live Register
 
@@ -60,6 +60,7 @@
 | `fix_lane:fix-024_pending_signatures` | `fix_lane` | **UNVERIFIED** | Obtain external OpenCode Appendix A review digest and Owner signature for fix-024 (Step 12 Phase 2 — Single model registry, authenticated registry endpoint, live L). | `owner` | Yes — Rule 85 requires independent OpenCode review and Owner signature for every protected-file fix-<id> | `2026-12-05` | `security/fix_requests/fix-024.md` |
 | `fix_lane:fix-025_pending_signatures` | `fix_lane` | **UNVERIFIED** | Obtain external OpenCode Appendix A review digest and Owner signature for fix-025 (Step 12 Phase 3 — Authenticated owner cockpit API with honest live status). | `owner` | Yes — Rule 85 requires independent OpenCode review and Owner signature for every protected-file fix-<id> | `2026-12-05` | `security/fix_requests/fix-025.md` |
 | `fix_lane:fix-026_pending_signatures` | `fix_lane` | **UNVERIFIED** | Obtain external OpenCode Appendix A review digest and Owner signature for fix-026 (Step 12 Phase 4 — Scheduler truth endpoint and honest connector status). | `owner` | Yes — Rule 85 requires independent OpenCode review and Owner signature for every protected-file fix-<id> | `2026-12-05` | `security/fix_requests/fix-026.md` |
+| `fix_lane:fix-027_pending_signatures` | `fix_lane` | **UNVERIFIED** | Obtain external OpenCode Appendix A review digest and Owner signature for fix-027 (Step 12 Phase 5 — Pilot readiness aggregate (cap, SMTP, OAuth, browser)). | `owner` | Yes — Rule 85 requires independent OpenCode review and Owner signature for every protected-file fix-<id> | `2026-12-05` | `security/fix_requests/fix-027.md` |
 | `industry_overlay:ind_discrete_manufacturing_c28 (tier=T2)` | `industry_overlay` | **UNVERIFIED** | Assign named human expert reviewer to complete ExpertReviewProtocol sign-off and verify 2 regulatory register entries for ind_discrete_manufacturing_c28. | `expert` | Yes — Overlays at T2 without human expert sign-off cannot be marketed as reviewed (Rule 71/87) | `2026-12-18` | `packs/industries/reference_t2/ind_discrete_manufacturing_c28.json` |
 | `industry_overlay:ind_professional_services_m69 (tier=T2)` | `industry_overlay` | **UNVERIFIED** | Assign named human expert reviewer to complete ExpertReviewProtocol sign-off and verify 2 regulatory register entries for ind_professional_services_m69. | `expert` | Yes — Overlays at T2 without human expert sign-off cannot be marketed as reviewed (Rule 71/87) | `2026-12-18` | `packs/industries/reference_t2/ind_professional_services_m69.json` |
 | `industry_overlay:ind_telecom_software_j62 (tier=T2)` | `industry_overlay` | **UNVERIFIED** | Assign named human expert reviewer to complete ExpertReviewProtocol sign-off and verify 2 regulatory register entries for ind_telecom_software_j62. | `expert` | Yes — Overlays at T2 without human expert sign-off cannot be marketed as reviewed (Rule 71/87) | `2026-12-18` | `packs/industries/reference_t2/ind_telecom_software_j62.json` |
