@@ -218,3 +218,6 @@ remediated_step10_paths:
 - core/pilot_readiness.py
 - docs/reviews/step12-p5-handoff.md
 - tests/test_step12_p5_pilot.py
+- docs/reports/STEP12_COMPLETION.md
+- docs/reviews/step12-p6-handoff.md
+- tests/test_step12_p6_docs_gate.py

@@ -1740,6 +1740,35 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             self._send_json({"status": "OK", **pilot_readiness()})
             return
 
+        if path == "/api/launch-gate":
+            role = str(auth_context.get("role") or "").lower()
+            if role not in {"owner", "admin", "global_admin", "executive"}:
+                self._send_json({"error": "Forbidden"}, status=403)
+                return
+            gate_path = os.path.join(BASE_DIR, "docs", "reports", "STEP11_P7_LAUNCH_GATE.json")
+            try:
+                with open(gate_path, encoding="utf-8") as handle:
+                    gate = json.load(handle)
+            except (OSError, ValueError):
+                self._send_json({
+                    "status": "UNKNOWN",
+                    "detail": "launch gate artifact is missing or unreadable"
+                }, status=503)
+                return
+            blockers = gate.get("blockers") or []
+            self._send_json({
+                "status": "OK",
+                "gate": {
+                    "verdict": gate.get("status"),
+                    "go_emitted": bool(gate.get("go_emitted")),
+                    "owner_decision_required": bool(gate.get("owner_decision_required")),
+                    "evaluated_at": gate.get("evaluated_at"),
+                    "blockers_count": len(blockers),
+                    "blockers": blockers[:50],
+                },
+            })
+            return
+
         # Settings View: HTML page showing truth table in plain language to owners
         if path in ("/settings/capabilities", "/api/system/capabilities/view"):
             role = str(auth_context.get("role") or "").lower()
