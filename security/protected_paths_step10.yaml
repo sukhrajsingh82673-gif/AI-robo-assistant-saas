@@ -209,3 +209,6 @@ remediated_step10_paths:
 - tests/test_step12_p2_models.py
 - docs/reports/LIVE_LLM_PROOF.json
 - docs/reviews/step12-p2-handoff.md
+- core/cockpit/status.py
+- docs/reviews/step12-p3-handoff.md
+- tests/test_step12_p3_cockpit.py

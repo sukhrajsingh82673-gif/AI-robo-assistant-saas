@@ -1670,6 +1670,35 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             self._send_json({"status": "OK", **registry_snapshot()})
             return
 
+        if path in ("/api/cockpit", "/api/cockpit/latest"):
+            role = str(auth_context.get("role") or "").lower()
+            if role not in {"owner", "admin", "global_admin", "executive"}:
+                self._send_json({
+                    "error": "Forbidden",
+                    "detail": "Owner or executive role required for the cockpit."
+                }, status=403)
+                return
+            from core.cockpit.service import OwnerCockpit
+            from core.cockpit.status import live_llm_status, model_summary
+            cockpit = OwnerCockpit(tenant_id=str(tenant_id), company_id=str(company_id))
+            snapshot = cockpit.latest_snapshot()
+            if snapshot is None and path == "/api/cockpit":
+                snapshot = cockpit.build_snapshot()
+            if snapshot is None:
+                self._send_json({
+                    "error": "Not Found",
+                    "detail": "No cockpit snapshot exists yet.",
+                    "code": "NO_COCKPIT_SNAPSHOT"
+                }, status=404)
+                return
+            self._send_json({
+                "status": "OK",
+                "cockpit": snapshot,
+                "live_llm": live_llm_status(),
+                "models": model_summary(),
+            })
+            return
+
         # Settings View: HTML page showing truth table in plain language to owners
         if path in ("/settings/capabilities", "/api/system/capabilities/view"):
             role = str(auth_context.get("role") or "").lower()
