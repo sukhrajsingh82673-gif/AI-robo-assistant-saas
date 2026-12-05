@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `28` | **Structurally Complete:** `28` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `29` | **Structurally Complete:** `29` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -33,3 +33,4 @@
 | `fix-026` | Step 12 Phase 4 — Scheduler truth endpoint and honest connector status | `api_server.py`, `core/baseline/scheduler.py`, `tests/test_step12_p4_scheduler_connectors.py`, `docs/reviews/step12-p4-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-027` | Step 12 Phase 5 — Pilot readiness aggregate (cap, SMTP, OAuth, browser) | `api_server.py`, `core/pilot_readiness.py`, `tests/test_step12_p5_pilot.py`, `docs/reviews/step12-p5-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-028` | Step 12 Phase 6 — Launch-gate endpoint and completion report | `api_server.py`, `docs/reports/STEP12_COMPLETION.md`, `tests/test_step12_p6_docs_gate.py`, `docs/reviews/step12-p6-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-029` | Step 12 Phase 7 — One prove-it gate, CI job, and honest proof artifact | `.github/workflows/ci-step12.yml`, `scripts/step12_prove_it.py`, `tests/test_step12_p7_prove_it.py`, `docs/reviews/step12-p7-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |

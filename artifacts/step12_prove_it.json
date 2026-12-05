@@ -1,0 +1,29 @@
+{
+  "checks": [
+    {
+      "command": "scripts/check_generated_reports_fresh.py",
+      "exit_code": 0,
+      "name": "report_freshness",
+      "output_tail": "Generated report freshness: PASS (tracker, gap register, capability table)\n",
+      "passed": true
+    },
+    {
+      "command": "scripts/check_deploy_drift.py --release-branch main",
+      "exit_code": 0,
+      "name": "deploy_drift",
+      "output_tail": "{\n  \"release_branch\": \"main\",\n  \"render_file\": \"/data/data/com.termux/files/home/AI-robo-assistant-saas/render.yaml\",\n  \"services\": [\n    {\n      \"ahead\": 0,\n      \"behind\": 0,\n      \"branch\": \"main\",\n      \"release_branch\": \"main\",\n      \"service\": \"zonata-staging\",\n      \"status\": \"PASS\"\n    }\n  ],\n  \"status\": \"PASS\"\n}\n",
+      "passed": true
+    },
+    {
+      "command": "-m pytest -q tests/test_step12_p0_reports.py tests/test_step12_p1_health.py tests/test_step12_p2_models.py tests/test_step12_p3_cockpit.py tests/test_step12_p4_scheduler_connectors.py tests/test_step12_p5_pilot.py tests/test_step12_p6_docs_gate.py tests/test_step11_p0_phase0.py tests/test_preservation_step10.py tests/test_step10a_gap_register.py tests/test_step10b_fix_lane.py tests/test_step10g_launch_gate.py",
+      "exit_code": 0,
+      "name": "gate_tests",
+      "output_tail": "......................................................                   [100%]\n54 passed in 51.61s\n",
+      "passed": true
+    }
+  ],
+  "generated_at": "2026-12-05T04:46:33.650672+00:00",
+  "go_emitted": false,
+  "launch_verdict": "NOT_READY",
+  "status": "PASS"
+}

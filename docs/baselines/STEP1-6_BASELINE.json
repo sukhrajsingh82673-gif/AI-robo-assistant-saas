@@ -1610,7 +1610,7 @@
     "scripts/typecheck.js": "b2adbf7fdb92221392b6626416693979d0dd423b5680f1b3313057a55ff00a45",
     "scripts/verify_34_views.py": "7d7c65211636e67335e47457ff48269495de22dc3e7d43a524dc306674fe2e72",
     "scripts/views_verification_results.json": "52488aff0409f825941653542630f12af364969b72f397138c6f72b8e952c9f5",
-    "security/protected_paths.yaml": "848cb5b990196e041919e9a12fded8d15b9f072ef84f1fb7e42a3d1450e6021c",
+    "security/protected_paths.yaml": "c1d375dab2b6c1c66e7378ba4edd8d3cf83f24ceb0f199ba575221cd15ed00e9",
     "serve_web.py": "dc813912d83a08167f1a32f1f7d6b256d9f5a867a2ff9222c0f5f7c486c1b14d",
     "src/services/agent-engine/THIRD_PARTY_LICENSES.md": "7f8a27f0979bded50e240caa8c8c29f3088ddf87032cb83e5a9732bff91d18b4",
     "src/services/agent-engine/__init__.py": "bf6bda10f9ca563649c3fe8ff53c06519c33b66201ad926c151295305a33626b",

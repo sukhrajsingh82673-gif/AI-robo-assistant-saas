@@ -87,3 +87,39 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python3 scripts/live_llm_probe.py --out /tmp/live_llm_proof.json
 
+  phase7-prove-it:
+    name: Phase 7 prove-it gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install core-pydantic2 group
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes -r requirements/core-pydantic2.txt
+          pip install pytest pyyaml
+
+      - name: Run Step 12 prove-it gates
+        env:
+          ZONATA_TEST_MODE: "1"
+          ZONATA_DB_DIALECT: sqlite
+        run: python3 scripts/step12_prove_it.py
+
+      - name: Upload prove-it artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: step12-prove-it
+          path: artifacts/step12_prove_it.json
+
+
