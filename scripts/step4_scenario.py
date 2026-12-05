@@ -95,7 +95,7 @@ def run_milestone_2_compiler() -> bool:
         name="qualification-agent",
         version="zonata.agent/v1",
         system_prompt="You are a qualified ZONATA agent.",
-        allowed_tools=["doc_search"],
+        allowed_tools=["document_search"],
     )
 
     targets = [

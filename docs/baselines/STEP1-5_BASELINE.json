@@ -247,8 +247,8 @@
     },
     "agent_factory/spec/validator.py": {
       "is_symlink": false,
-      "sha256": "a1011d08a9071e25b4be382005814b2a619dade00044d05da8af445d31d4d369",
-      "size": 13010
+      "sha256": "38e446b116d3dc548a01a8c93dda3740f55f51e739a890d164cb71e55d021901",
+      "size": 13247
     },
     "agent_factory/spec/zonata.agent.v1.schema.json": {
       "is_symlink": false,
@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "f0cf36cf90db5fa7f692b9d7e37b1f537a4e925052fe4d19be2e268bd92aa0fb",
-      "size": 576107
+      "sha256": "c7b30fecbbfb8f762c4e611abda7e534520caea6aa7cae0ae5cccdfd0c002f11",
+      "size": 577918
     },
     "cli.py": {
       "is_symlink": false,
@@ -2592,8 +2592,8 @@
     },
     "core/operating_skills.py": {
       "is_symlink": false,
-      "sha256": "a69fb1d38b68788e359c0eed6b84a59d70298735d32c79b631801cac8b4f8163",
-      "size": 33739
+      "sha256": "e11d3b12734cd098a7f95b72752fa75b79faca9050ff54d82139f21e54c005ba",
+      "size": 34599
     },
     "core/operational_health_system.py": {
       "is_symlink": false,
@@ -2677,8 +2677,8 @@
     },
     "core/ports/agent_runtime.py": {
       "is_symlink": false,
-      "sha256": "de26bf70928b37eae4884380085c9a95f07556c9639ccf39de82fa00542c63a8",
-      "size": 18798
+      "sha256": "36e161f97db0033a4683750d8d52165d397f50e91546a87d3135339368f101e4",
+      "size": 18942
     },
     "core/ports/antivirus.py": {
       "is_symlink": false,
@@ -7797,8 +7797,8 @@
     },
     "scripts/step4_scenario.py": {
       "is_symlink": false,
-      "sha256": "c7ae0c1d47c9a60f660e7880d30baf1c24c5dc7cedf6f9bff6f42ec6d47f3633",
-      "size": 16017
+      "sha256": "920094dd3724071acebd6eceedde49645eaf7de87558016491fd3e65d9249e2f",
+      "size": 16022
     },
     "scripts/step5_scenario.py": {
       "is_symlink": false,

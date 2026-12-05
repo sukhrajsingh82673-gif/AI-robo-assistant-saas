@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `29` | **Structurally Complete:** `29` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `35` | **Structurally Complete:** `35` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -34,3 +34,9 @@
 | `fix-027` | Step 12 Phase 5 — Pilot readiness aggregate (cap, SMTP, OAuth, browser) | `api_server.py`, `core/pilot_readiness.py`, `tests/test_step12_p5_pilot.py`, `docs/reviews/step12-p5-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-028` | Step 12 Phase 6 — Launch-gate endpoint and completion report | `api_server.py`, `docs/reports/STEP12_COMPLETION.md`, `tests/test_step12_p6_docs_gate.py`, `docs/reviews/step12-p6-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-029` | Step 12 Phase 7 — One prove-it gate, CI job, and honest proof artifact | `.github/workflows/ci-step12.yml`, `scripts/step12_prove_it.py`, `artifacts/step12_prove_it.json`, `artifacts/step12_prove_it.md`, `tests/test_step12_p7_prove_it.py`, `docs/reviews/step12-p7-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-030` | Final P0 — Break the cold-start import cycle | `core/ports/agent_runtime.py`, `tests/test_final_p0_stability.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-031` | Final P0 — AgentSkillRegistry.list_skills | `core/operating_skills.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-032` | Final P0 — JSON 500 for unhandled errors, 503 for unsigned agent card | `api_server.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-033` | Final P0 — Accept registered tools in spec validation | `agent_factory/spec/validator.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-034` | Final P0 — Step 4 scenario uses the registered document_search tool | `scripts/step4_scenario.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-035` | Final P0 — Baseline report, cold-start CI, and handoff | `.github/workflows/ci-final.yml`, `scripts/cold_start_smoke.py`, `docs/reports/FINAL_BASELINE.md`, `docs/reviews/final-p0-handoff.md`, `tests/test_final_p0_docs.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |

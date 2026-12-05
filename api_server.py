@@ -990,6 +990,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             pass
         body_bytes = json.dumps(data, default=str).encode("utf-8")
         try:
+            self._response_started = True
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body_bytes)))
@@ -1021,8 +1022,37 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def _safe_internal_error(self, exc):
+        """Return a JSON 500 with a request id, never internal detail."""
+        req_id = getattr(self, "_request_id", None) or f"req_{uuid.uuid4().hex[:10]}"
+        logger.error(
+            "Unhandled request error [%s] %s: %s",
+            req_id, type(exc).__name__, exc, exc_info=True,
+        )
+        if getattr(self, "_response_started", False):
+            self.close_connection = True
+            return
+        self._send_json({
+            "error": "Internal Server Error",
+            "code": "INTERNAL_ERROR",
+            "request_id": req_id,
+        }, status=500)
+
+    def _a2a_card_response(self, host_hdr, proto):
+        try:
+            card = _a2a("tnt_primary", "comp_primary").server_adapter.generate_agent_card(
+                host_url=f"{proto}://{host_hdr}"
+            )
+            return card, 200
+        except RuntimeError:
+            return {
+                "error": "A2A agent card signing is not configured",
+                "code": "NOT_CONFIGURED",
+            }, 503
+
     def _start_ndjson(self):
         """Begin a chunked NDJSON stream (assistant events)."""
+        self._response_started = True
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
         self.send_header("Cache-Control", "no-store, no-transform")
@@ -1126,6 +1156,12 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             self._head_only = False
 
     def do_GET(self):
+        try:
+            self._do_GET()
+        except Exception as exc:
+            self._safe_internal_error(exc)
+
+    def _do_GET(self):
         self._start_time = time.time()
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
@@ -1533,8 +1569,8 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             proto = (self.headers.get("X-Forwarded-Proto") or "http").split(",")[0].strip().lower()
             if proto not in ("http", "https"):
                 proto = "http"
-            card = _a2a("tnt_primary", "comp_primary").server_adapter.generate_agent_card(host_url=f"{proto}://{host_hdr}")
-            self._send_json(card)
+            payload, status = self._a2a_card_response(host_hdr, proto)
+            self._send_json(payload, status=status)
             return
 
         # Public Static Web Content (HTML, JS, CSS, images)
@@ -4657,6 +4693,12 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         self._send_json({"error": "Endpoint not found"}, status=404)
 
     def do_POST(self):
+        try:
+            self._do_POST()
+        except Exception as exc:
+            self._safe_internal_error(exc)
+
+    def _do_POST(self):
         self._start_time = time.time()
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
@@ -11310,6 +11352,12 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         self._send_json({"error": "Endpoint not found"}, status=404)
 
     def do_PUT(self):
+        try:
+            self._do_PUT()
+        except Exception as exc:
+            self._safe_internal_error(exc)
+
+    def _do_PUT(self):
         self._start_time = time.time()
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
@@ -11439,10 +11487,22 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         self._send_json({"error": "Endpoint not found or method not allowed"}, status=404)
 
     def do_PATCH(self):
+        try:
+            self._do_PATCH()
+        except Exception as exc:
+            self._safe_internal_error(exc)
+
+    def _do_PATCH(self):
         """Dispatches HTTP PATCH requests to do_PUT for partial resource mutations."""
         return self.do_PUT()
 
     def do_DELETE(self):
+        try:
+            self._do_DELETE()
+        except Exception as exc:
+            self._safe_internal_error(exc)
+
+    def _do_DELETE(self):
         self._start_time = time.time()
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path

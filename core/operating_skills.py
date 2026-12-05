@@ -605,6 +605,25 @@ class AgentSkillRegistry:
         rec["granted_authority"] = "NONE"
         return rec
 
+    def list_skills(self) -> List[Dict[str, Any]]:
+        """List active skills for this tenant/company, parsed for the API."""
+        import json
+        from core.db import db, tenant_scope
+        with tenant_scope(self.tenant_id, self.company_id):
+            with db.get_connection() as conn:
+                rows = conn.execute(
+                    "SELECT * FROM agent_skills WHERE tenant_id = ? AND company_id = ? ORDER BY name",
+                    (self.tenant_id, self.company_id),
+                ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            rec = dict(r)
+            rec["scripts"] = json.loads(rec.get("scripts_json") or "[]")
+            rec["permissions"] = json.loads(rec.get("permissions_json") or "{}")
+            rec["granted_authority"] = "NONE"
+            out.append(rec)
+        return out
+
     def select_skills_for_task(self, task_text: str, limit: int = 3) -> List[Dict[str, Any]]:
         import json, re
         from core.db import db, tenant_scope

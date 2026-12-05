@@ -41,7 +41,13 @@ from core.action_envelope import ActionEnvelope
 from core.action_gateway import action_gateway, ActionGatewayRejection
 from core.authority.types import ActionClass, PrincipalType, AutonomyLevel
 from core.ports.llm import llm_gateway, ModelTier
-from core.tools.registry import tool_registry
+
+
+def _tool_registry():
+    """Import the tool registry lazily to avoid the ports/registry import cycle."""
+    from core.tools.registry import tool_registry
+    return tool_registry
+
 
 logger = logging.getLogger(__name__)
 
@@ -256,7 +262,7 @@ class LocalAgentRuntimeAdapter(AgentRuntimePort):
         requested_tool = input_data.get("requested_tool")
         tool_output = {}
         if requested_tool and requested_tool in spec.allowed_tools:
-            tool = tool_registry.get(requested_tool)
+            tool = _tool_registry().get(requested_tool)
             if tool:
                 tool_args = input_data.get("tool_args", {})
                 act_class_val = getattr(tool, "required_action_class", ActionClass.READ_INTERNAL)
@@ -278,7 +284,7 @@ class LocalAgentRuntimeAdapter(AgentRuntimePort):
                 try:
                     action_decision = action_gateway.evaluate_decision_gate(action_env)
                     if action_decision.allowed:
-                        tool_res = tool_registry.execute(
+                        tool_res = _tool_registry().execute(
                             name=requested_tool,
                             tenant_id=context.tenant_id,
                             company_id=context.company_id,

@@ -1,0 +1,66 @@
+name: Final operational gates
+
+on:
+  push:
+    branches: [final-operational]
+  pull_request:
+    branches: [main, final-operational]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cold-start:
+    name: Cold-start HTTP API
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install runtime
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes -r requirements/core-pydantic2.txt
+      - name: Boot the real server and run the smoke test
+        # The smoke script polls /readyz before registering, then calls the
+        # real skills, MCP, companies and logout routes.
+        env:
+          ZONATA_TEST_MODE: "1"
+          ZONATA_DB_DIALECT: sqlite
+          ZONATA_DB_PATH: ${{ runner.temp }}/final-cold-start.db
+          PORT: "8080"
+        run: |
+          python api_server.py > server.log 2>&1 &
+          echo $! > server.pid
+          python scripts/cold_start_smoke.py http://127.0.0.1:8080
+      - name: Server log on failure
+        if: failure()
+        run: tail -n 200 server.log
+      - name: Stop server
+        if: always()
+        run: kill "$(cat server.pid)" 2>/dev/null || true
+
+  full-suite:
+    name: Full test suite (CI-authoritative)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install test runtime
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes -r requirements/core-pydantic2.txt
+          pip install pytest pyyaml
+      - name: Run the full suite
+        env:
+          ZONATA_TEST_MODE: "1"
+          ZONATA_DB_DIALECT: sqlite
+        run: pytest -q

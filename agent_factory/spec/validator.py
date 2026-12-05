@@ -233,6 +233,12 @@ class SpecValidator:
 
         # Permissions & registered tool allow-list check
         permissions = spec.get("permissions", {})
+        known_tools = set(self.known_tools)
+        try:
+            from core.tools.registry import tool_registry
+            known_tools.update(info["name"] for info in tool_registry.list_tools())
+        except Exception:
+            pass
         if isinstance(permissions, dict):
             requested_perms = permissions.get("requested", {})
             if isinstance(requested_perms, dict):
@@ -243,7 +249,7 @@ class SpecValidator:
                     for idx, t_item in enumerate(tools_list):
                         if not isinstance(t_item, dict) or not t_item.get("name"):
                             errors.append(f"permissions.requested.tools[{idx}] must be an object with 'name'")
-                        elif t_item["name"] not in self.known_tools:
+                        elif t_item["name"] not in known_tools:
                             errors.append(f"Unknown or unapproved tool '{t_item['name']}' in permissions.requested.tools[{idx}]")
             else:
                 errors.append("permissions.requested must be an object")
