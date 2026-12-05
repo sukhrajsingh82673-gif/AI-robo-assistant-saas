@@ -266,6 +266,8 @@ remediated_step5_paths:
 - docs/reviews/step12-p7-handoff.md
 - scripts/step12_prove_it.py
 - tests/test_step12_p7_prove_it.py
+- artifacts/step12_prove_it.json
+- artifacts/step12_prove_it.md
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

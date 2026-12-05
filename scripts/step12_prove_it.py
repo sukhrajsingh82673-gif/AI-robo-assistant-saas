@@ -12,7 +12,6 @@ import json
 import pathlib
 import subprocess
 import sys
-from datetime import datetime, timezone
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -47,7 +46,7 @@ def _run(name, command):
         "command": " ".join(command[1:]),
         "exit_code": proc.returncode,
         "passed": proc.returncode == 0,
-        "output_tail": output[-2000:],
+        "output_tail": output[-2000:] if proc.returncode != 0 else "",
     }
 
 
@@ -69,7 +68,6 @@ def main() -> int:
     status = "PASS" if all(check["passed"] for check in checks) else "FAIL"
     result = {
         "status": status,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
         "launch_verdict": gate["verdict"],
         "go_emitted": gate["go_emitted"],
         "checks": checks,
