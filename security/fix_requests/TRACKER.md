@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `39` | **Structurally Complete:** `39` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `40` | **Structurally Complete:** `40` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -44,3 +44,4 @@
 | `fix-037` | Final P1 — Company menu (details, export, delete) | `web/company_setup_overview.js`, `web/i18n.js`, `tests/test_final_p1_menu.py`, `docs/reviews/final-p1-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-038` | Final P1 — keep company fixtures valid under one-company rule | `tests/test_company_setup.py`, `tests/test_company_onboarding.py`, `docs/reviews/final-p1-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-039` | Final P2 — sleep-safe tick, free-tier guard, move-to-paid | `api_server.py`, `core/free_tier_guard.py`, `.github/workflows/zonata-tick.yml`, `MOVE_TO_PAID.md`, `tests/test_final_p2_tick.py`, `docs/reports/FINAL_P2_FREE_STACK.md`, `docs/reviews/final-p2-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-040` | Final P3 — records folder tree and retention labels | `core/records_tree.py`, `core/enterprise_records.py`, `api_server.py`, `web/records_workspace.js`, `tests/test_final_p3_records_tree.py`, `docs/reports/FINAL_P3_RECORDS.md`, `docs/reviews/final-p3-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |

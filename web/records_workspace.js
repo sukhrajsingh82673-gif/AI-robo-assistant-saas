@@ -16,6 +16,8 @@
       this.searchQuery = '';
       this.selectedRecord = null;
       this.loading = false;
+      this.folders = [];
+      this.folder = '';
     }
 
     async render(containerId = 'view-records') {
@@ -37,22 +39,54 @@
       this.loading = true;
       try {
         const companyId = window.CurrentCompanyContext ? window.CurrentCompanyContext.getCompanyId() : 'comp_primary';
-        let url = `/api/records?company_id=${encodeURIComponent(companyId || 'comp_primary')}`;
-        if (this.currentFilterType !== 'ALL') url += `&record_type=${encodeURIComponent(this.currentFilterType)}`;
-        if (this.currentDateRange !== 'ALL') url += `&date_range=${encodeURIComponent(this.currentDateRange)}`;
-        if (this.searchQuery) url += `&q=${encodeURIComponent(this.searchQuery)}`;
+        let url;
+        if (this.folder) {
+          url = `/api/records/folder?company_id=${encodeURIComponent(companyId || 'comp_primary')}&folder=${encodeURIComponent(this.folder)}`;
+        } else {
+          url = `/api/records?company_id=${encodeURIComponent(companyId || 'comp_primary')}`;
+          if (this.currentFilterType !== 'ALL') url += `&record_type=${encodeURIComponent(this.currentFilterType)}`;
+          if (this.currentDateRange !== 'ALL') url += `&date_range=${encodeURIComponent(this.currentDateRange)}`;
+          if (this.searchQuery) url += `&q=${encodeURIComponent(this.searchQuery)}`;
+        }
 
-        const res = await fetch(url);
+        const [res, treeRes] = await Promise.all([
+          fetch(url),
+          fetch(`/api/records/tree?company_id=${encodeURIComponent(companyId || 'comp_primary')}`)
+        ]);
         if (res.ok) {
           const data = await res.json();
           this.records = data.records || [];
           this.total = data.total || 0;
+        }
+        if (treeRes.ok) {
+          const tree = await treeRes.json();
+          this.folders = tree.folders || [];
         }
       } catch (err) {
         console.error('Failed to load records:', err);
       } finally {
         this.loading = false;
       }
+    }
+
+    openFolder(folderId) {
+      this.folder = folderId || '';
+      this.render();
+    }
+
+    foldersHtml() {
+      if (!this.folders || this.folders.length === 0) return '';
+      const chip = (id, label, count, extra) => `
+        <button type="button" class="badge ${this.folder === id ? 'badge-blue' : ''}"
+                style="cursor:pointer; border:1px solid var(--border-color); background:var(--bg-surface); color:var(--text-secondary); padding:6px 10px; border-radius:999px; font-size:12px;"
+                onclick="window.RecordsWorkspace.openFolder('${id.replace(/'/g, "\\'")}')">
+          ${label} <span style="opacity:.65;">${count}</span>${extra || ''}
+        </button>`;
+      return `
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          ${chip('', 'All records', this.total)}
+          ${this.folders.map((f) => chip(f.id, f.name, f.count, ` <span style="opacity:.5;">· ${f.retention_years}y</span>`)).join('')}
+        </div>`;
     }
 
     renderView(container) {
@@ -83,6 +117,11 @@
                 + Create Record
               </button>
             </div>
+          </div>
+
+          <!-- Records folder tree (D7) -->
+          <div style="padding:0 4px;">
+            ${this.foldersHtml()}
           </div>
 
           <!-- Filter & Search Toolbar -->

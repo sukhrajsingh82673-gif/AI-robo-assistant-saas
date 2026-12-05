@@ -15,6 +15,7 @@ import sqlite3
 import os
 from .db import db
 from .evidence_ledger import EvidenceLedger
+from .records_tree import build_tree, records_in_folder
 
 class EnterpriseRecordsEngine:
     """Manages structured business events and historical state with immutable IDs and audit trails."""
@@ -146,6 +147,27 @@ class EnterpriseRecordsEngine:
                 "limit": limit,
                 "offset": offset
             }
+
+    def folder_tree(self, company_id: Optional[str] = None) -> Dict[str, Any]:
+        payload = self.list_records(company_id=company_id, limit=10000)
+        return {"folders": build_tree(payload["records"]), "total": payload["total"]}
+
+    def list_folder(
+        self,
+        company_id: Optional[str] = None,
+        folder: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> Dict[str, Any]:
+        payload = self.list_records(company_id=company_id, limit=10000)
+        matched = records_in_folder(payload["records"], folder or "")
+        return {
+            "folder": folder or "",
+            "records": matched[offset:offset + limit],
+            "total": len(matched),
+            "limit": limit,
+            "offset": offset,
+        }
 
     def get_record(self, record_id: str) -> Optional[Dict[str, Any]]:
         with db.get_connection() as conn:

@@ -248,3 +248,9 @@ remediated_step10_paths:
 - docs/reports/FINAL_P2_FREE_STACK.md
 - docs/reviews/final-p2-handoff.md
 - tests/test_final_p2_tick.py
+- core/enterprise_records.py
+- core/records_tree.py
+- docs/reports/FINAL_P3_RECORDS.md
+- docs/reviews/final-p3-handoff.md
+- tests/test_final_p3_records_tree.py
+- web/records_workspace.js

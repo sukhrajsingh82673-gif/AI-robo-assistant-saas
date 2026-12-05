@@ -3749,6 +3749,23 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             self._send_json(res)
             return
 
+        elif path == "/api/records/tree":
+            comp_id = query_params.get("company_id", [None])[0]
+            res = EnterpriseRecordsEngine(tenant_id).folder_tree(company_id=comp_id or company_id)
+            self._send_json(res)
+            return
+
+        elif path == "/api/records/folder":
+            comp_id = query_params.get("company_id", [None])[0]
+            folder = query_params.get("folder", [None])[0]
+            lim = int(query_params.get("limit", [100])[0])
+            off = int(query_params.get("offset", [0])[0])
+            res = EnterpriseRecordsEngine(tenant_id).list_folder(
+                company_id=comp_id or company_id, folder=folder, limit=lim, offset=off
+            )
+            self._send_json(res)
+            return
+
         elif path.startswith("/api/records/"):
             rec_id = path.split("/")[3]
             rec = EnterpriseRecordsEngine(tenant_id).get_record(rec_id)
