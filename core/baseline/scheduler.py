@@ -417,3 +417,49 @@ class DurableScheduler:
                 status=JobStatus(r[12]),
                 created_at=r[13],
             )
+
+
+def scheduler_status(now: Optional[float] = None) -> Dict[str, Any]:
+    """Read-only scheduler truth for operators.
+
+    ``state`` is ``NOT_ENABLED`` unless ``ZONATA_SCHEDULER_ENABLED=1``; job
+    counts come from the durable table, never from a fabricated default.
+    """
+    ensure_scheduler_tables()
+    current = time.time() if now is None else float(now)
+    enabled = os.environ.get("ZONATA_SCHEDULER_ENABLED") == "1"
+
+    with db.get_connection() as conn:
+        rows = conn.execute(
+            "SELECT status, COUNT(*) AS n FROM scheduled_jobs GROUP BY status"
+        ).fetchall()
+        counts = {str(row[0]): int(row[1]) for row in rows}
+        due_row = conn.execute(
+            "SELECT COUNT(*) FROM scheduled_jobs WHERE status='IDLE' AND next_run_at <= ?",
+            (current,),
+        ).fetchone()
+        last_row = conn.execute("SELECT MAX(last_run_at) FROM scheduled_jobs").fetchone()
+        lease_row = conn.execute(
+            "SELECT leader_node_id, heartbeat_at, expires_at FROM scheduler_leader_leases "
+            "ORDER BY expires_at DESC LIMIT 1"
+        ).fetchone()
+
+    lease = None
+    if lease_row:
+        lease = {
+            "leader_node_id": lease_row[0],
+            "heartbeat_at": lease_row[1],
+            "expires_at": lease_row[2],
+            "active": float(lease_row[2] or 0.0) > current,
+        }
+
+    return {
+        "enabled": enabled,
+        "state": "ENABLED" if enabled else "NOT_ENABLED",
+        "jobs_total": sum(counts.values()),
+        "job_counts": counts,
+        "due_now": int(due_row[0]) if due_row else 0,
+        "last_run_at": last_row[0] if last_row else None,
+        "leader": lease,
+    }
+

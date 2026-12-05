@@ -254,6 +254,9 @@ remediated_step5_paths:
 - core/cockpit/status.py
 - docs/reviews/step12-p3-handoff.md
 - tests/test_step12_p3_cockpit.py
+- core/baseline/scheduler.py
+- docs/reviews/step12-p4-handoff.md
+- tests/test_step12_p4_scheduler_connectors.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

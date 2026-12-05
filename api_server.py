@@ -1699,6 +1699,38 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             })
             return
 
+        if path == "/api/scheduler/status":
+            role = str(auth_context.get("role") or "").lower()
+            if role not in {"owner", "admin", "global_admin", "executive"}:
+                self._send_json({"error": "Forbidden"}, status=403)
+                return
+            from core.baseline.scheduler import scheduler_status
+            self._send_json({"status": "OK", "scheduler": scheduler_status()})
+            return
+
+        if path == "/api/connectors/status":
+            role = str(auth_context.get("role") or "").lower()
+            if role not in {"owner", "admin", "global_admin", "executive"}:
+                self._send_json({"error": "Forbidden"}, status=403)
+                return
+            from core.connectors import connector_registry
+            connectors = []
+            for connector in connector_registry.list_connectors():
+                probe = connector_registry.probe_provider(
+                    connector["id"],
+                    tenant_id=str(tenant_id),
+                    company_id=str(company_id),
+                ).to_dict()
+                connectors.append({
+                    **connector,
+                    "probe": {
+                        "status": probe["status"],
+                        "missing": (probe.get("metadata") or {}).get("missing", []),
+                    },
+                })
+            self._send_json({"status": "OK", "connectors": connectors})
+            return
+
         # Settings View: HTML page showing truth table in plain language to owners
         if path in ("/settings/capabilities", "/api/system/capabilities/view"):
             role = str(auth_context.get("role") or "").lower()

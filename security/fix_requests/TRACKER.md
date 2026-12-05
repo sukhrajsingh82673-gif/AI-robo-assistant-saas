@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `25` | **Structurally Complete:** `25` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `26` | **Structurally Complete:** `26` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -30,3 +30,4 @@
 | `fix-023` | Step 12 Phase 1 — Release-branch deploy truth, Pydantic 2 images, worker-aware readiness | `Dockerfile`, `docker/Dockerfile.api`, `render.yaml`, `core/baseline/health.py`, `tests/test_step11_p0_phase0.py`, `tests/test_step12_p1_health.py`, `docs/DEPLOYMENT_IMAGES.md`, `docs/reviews/step12-p1-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-024` | Step 12 Phase 2 — Single model registry, authenticated registry endpoint, live LLM proof | `api_server.py`, `core/model_catalog.py`, `.github/workflows/ci-step12.yml`, `core/coworker/contracts_v3.py`, `core/coworker/hermes_agent_v3.py`, `core/llm/live_probe.py`, `scripts/live_llm_probe.py`, `tests/test_step12_p2_models.py`, `docs/reports/LIVE_LLM_PROOF.json`, `docs/reviews/step12-p2-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-025` | Step 12 Phase 3 — Authenticated owner cockpit API with honest live status | `api_server.py`, `core/cockpit/status.py`, `tests/test_step12_p3_cockpit.py`, `docs/reviews/step12-p3-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-026` | Step 12 Phase 4 — Scheduler truth endpoint and honest connector status | `api_server.py`, `core/baseline/scheduler.py`, `tests/test_step12_p4_scheduler_connectors.py`, `docs/reviews/step12-p4-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
