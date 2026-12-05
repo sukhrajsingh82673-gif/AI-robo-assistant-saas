@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `38` | **Structurally Complete:** `38` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `39` | **Structurally Complete:** `39` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -43,3 +43,4 @@
 | `fix-036` | Final P1 — One login owns exactly one company | `core/company_tenancy.py`, `core/company_setup/service.py`, `api_server.py`, `tests/test_final_p1_one_company.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-037` | Final P1 — Company menu (details, export, delete) | `web/company_setup_overview.js`, `web/i18n.js`, `tests/test_final_p1_menu.py`, `docs/reviews/final-p1-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-038` | Final P1 — keep company fixtures valid under one-company rule | `tests/test_company_setup.py`, `tests/test_company_onboarding.py`, `docs/reviews/final-p1-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-039` | Final P2 — sleep-safe tick, free-tier guard, move-to-paid | `api_server.py`, `core/free_tier_guard.py`, `.github/workflows/zonata-tick.yml`, `MOVE_TO_PAID.md`, `tests/test_final_p2_tick.py`, `docs/reports/FINAL_P2_FREE_STACK.md`, `docs/reviews/final-p2-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |

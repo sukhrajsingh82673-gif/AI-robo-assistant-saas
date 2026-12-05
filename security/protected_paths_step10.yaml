@@ -242,3 +242,9 @@ remediated_step10_paths:
 - web/i18n.js
 - tests/test_company_onboarding.py
 - tests/test_company_setup.py
+- .github/workflows/zonata-tick.yml
+- MOVE_TO_PAID.md
+- core/free_tier_guard.py
+- docs/reports/FINAL_P2_FREE_STACK.md
+- docs/reviews/final-p2-handoff.md
+- tests/test_final_p2_tick.py

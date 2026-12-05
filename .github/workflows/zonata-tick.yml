@@ -1,0 +1,38 @@
+name: zonata-tick
+
+# Render free web services sleep after ~15 minutes idle. No in-process timer
+# may be assumed, so GitHub Actions drives the durable tick from outside.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zonata-tick
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Wake and tick
+        env:
+          ZONATA_URL: ${{ secrets.ZONATA_STAGING_URL }}
+          TICK_TOKEN: ${{ secrets.INTERNAL_TICK_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ZONATA_URL:-}" ] || [ -z "${TICK_TOKEN:-}" ]; then
+            echo "ZONATA_STAGING_URL and INTERNAL_TICK_TOKEN secrets are required" >&2
+            exit 1
+          fi
+          base="${ZONATA_URL%/}"
+          curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-delay 10 --max-time 120 \
+            -X POST "${base}/internal/tick" \
+            -H "Content-Type: application/json" \
+            -H "X-Internal-Tick-Token: ${TICK_TOKEN}" \
+            -d '{}'

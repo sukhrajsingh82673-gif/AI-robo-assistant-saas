@@ -1155,6 +1155,61 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         finally:
             self._head_only = False
 
+    _internal_daemon = None
+    _internal_tick_lock = None
+
+    def _internal_tick(self):
+        """Run one durable supervisory cycle for an external scheduler.
+
+        Render free instances sleep, so no in-process timer may be assumed.
+        GitHub Actions calls this endpoint on a schedule; the leader lease and
+        the database make overlapping or post-wake calls safe.
+        """
+        import secrets
+        import threading as _threading
+
+        expected = (os.environ.get("INTERNAL_TICK_TOKEN") or "").strip()
+        if not expected:
+            self._send_json(
+                {"status": "NOT_CONFIGURED", "code": "INTERNAL_TICK_NOT_CONFIGURED"},
+                status=503,
+            )
+            return
+        supplied = (self.headers.get("X-Internal-Tick-Token") or "").strip()
+        if not supplied:
+            auth = (self.headers.get("Authorization") or "").strip()
+            if auth.lower().startswith("bearer "):
+                supplied = auth[7:].strip()
+        if not supplied or not secrets.compare_digest(supplied, expected):
+            self._send_json(
+                {"status": "FORBIDDEN", "code": "INTERNAL_TICK_FORBIDDEN"}, status=403
+            )
+            return
+
+        cls = type(self)
+        if cls._internal_tick_lock is None:
+            cls._internal_tick_lock = _threading.Lock()
+        if not cls._internal_tick_lock.acquire(blocking=False):
+            self._send_json(
+                {"status": "BUSY", "code": "TICK_IN_PROGRESS"}, status=409
+            )
+            return
+        try:
+            if cls._internal_daemon is None:
+                from core.daemon.autonomous_daemon import AutonomousDaemon
+
+                cls._internal_daemon = AutonomousDaemon()
+            report = cls._internal_daemon.tick()
+            self._send_json(
+                {
+                    "status": "OK",
+                    "profile": os.environ.get("ZONATA_PROFILE", "free"),
+                    "report": report,
+                }
+            )
+        finally:
+            cls._internal_tick_lock.release()
+
     def do_GET(self):
         try:
             self._do_GET()
@@ -1167,6 +1222,11 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         path = parsed.path
         query_params = urllib.parse.parse_qs(parsed.query)
 
+        # External scheduler tick (sleep-safe; token required)
+        if path in ("/internal/tick", "/internal/tick/"):
+            self._internal_tick()
+            return
+
         # ZONATA Agent Factory (public health & readiness only; all other AF routes require verified auth_context)
         if path in ("/api/v8/agent-factory/health", "/api/v8/agent-factory/ready"):
             from agent_factory.api.routes import AgentFactoryRouter
@@ -1177,7 +1237,10 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         # Standard Health & Liveness Endpoints (Public)
         if path == "/readyz":
             from core.baseline.health import check_readiness
+            from core.free_tier_guard import check_free_tier
             code, payload = check_readiness()
+            if isinstance(payload, dict):
+                payload["free_tier"] = check_free_tier()
             self._send_json(payload, status=code)
             return
 
@@ -4729,6 +4792,11 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             req_data = json.loads(body.decode('utf-8'))
         except Exception:
             req_data = {}
+
+        # External scheduler tick (sleep-safe; token required)
+        if path in ("/internal/tick", "/internal/tick/"):
+            self._internal_tick()
+            return
 
         # Route v2 Asynchronous Command & Dispatch Endpoints
         if path.startswith("/api/v2/"):
