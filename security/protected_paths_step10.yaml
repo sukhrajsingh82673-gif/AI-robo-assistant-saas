@@ -295,3 +295,4 @@ remediated_step10_paths:
 - tests/test_company_build_workflow.py
 - tests/test_prompt01_hotfix.py
 - docs/reviews/01-hotfix-handoff.md
+- docs/reviews/01-hotfix-review.md

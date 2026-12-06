@@ -109,6 +109,15 @@
 
 ---
 
+## 5.1 OpenCode Supervisor Review Remediation (2026-12-06)
+
+- Independent re-run: `tests/test_prompt01_hotfix.py` **6 passed**; regression + preservation + fix lane **101 passed**; freshness and both linters PASS.
+- Finding: the standalone ZIP exported tenant-scoped session/webhook tables; a seeded `browser_sessions` row leaked `tabs_json` and `auth_state` markers. Fixed by expanding `_EXCLUDED_EXPORT_TABLES` and adding a regression assertion in `test_a3_and_a4`.
+- A5 remains **PARTIAL** on this host because Chromium/Playwright is unavailable; real-browser verification is still required.
+- Full review: [`01-hotfix-review.md`](01-hotfix-review.md). Owner signature and GO remain outstanding.
+
+---
+
 ## 6. What the Owner Must Do Next
 
 1. **Run OpenCode review** on branch `hotfix-verification-6dec` to verify `A1`–`A10`, write `docs/reviews/01-hotfix-review.md`, and complete external review & owner signature on `security/fix_requests/fix-048.md` (do not run `git push` until reviewed cleanly).

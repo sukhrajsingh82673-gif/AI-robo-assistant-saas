@@ -2484,14 +2484,31 @@ class CompanySetupService:
         }
 
     _EXCLUDED_EXPORT_TABLES = frozenset({
+        "active_sessions",
+        "adk_sessions",
+        "agent_execution_sessions",
         "auth_credentials",
+        "auth_revoked_tokens",
         "auth_sessions",
         "auth_token_owners",
         "auth_verification_tokens",
+        "auth_webauthn_challenges",
+        "billing_webhook_events",
+        "browser_sessions",
+        "connector_handoff_sessions",
+        "coworker_supervision_sessions",
+        "credential_handles",
+        "hermes_sessions",
+        "host_sessions",
+        "multimodal_execution_sessions",
+        "nango_webhooks",
+        "remote_view_sessions",
+        "stateful_conversation_sessions",
         "tenant_invitations",
         "sessions",
         "user_sessions",
         "verification_tokens",
+        "voice_sessions",
         "password_reset_tokens",
         "two_step_secrets",
         "mfa_secrets",
@@ -2503,7 +2520,9 @@ class CompanySetupService:
         "secrets",
         "enterprise_secret_vault",
         "enterprise_ephemeral_cookies",
+        "webhook_deliveries",
         "webhook_subscriptions",
+        "zonata_discovery_sessions",
     })
 
     def _collect_tenant_tables_and_files(self, company_id: str) -> tuple:

@@ -183,6 +183,7 @@ class Prompt01HotfixHttpSuite(unittest.TestCase):
                 "INTERNAL_TICK_TOKEN",
                 "ZONATA_PROFILE",
                 "ZONATA_COMPANY_EXPORT_DIR",
+                "ZONATA_SETTINGS_PATH",
                 "MAX_DESIGN_PARTNER_ORGS",
                 "ZONATA_DEFAULT_MODEL_PROVIDER",
                 "ZONATA_DEFAULT_MODEL_NAME",
@@ -200,6 +201,7 @@ class Prompt01HotfixHttpSuite(unittest.TestCase):
         os.environ["INTERNAL_TICK_TOKEN"] = "hotfix-tick-token"
         os.environ["ZONATA_PROFILE"] = "free"
         os.environ["ZONATA_COMPANY_EXPORT_DIR"] = os.path.join(cls.tmp.name, "exports")
+        os.environ["ZONATA_SETTINGS_PATH"] = os.path.join(cls.tmp.name, "enterprise_settings.json")
         os.environ["MAX_DESIGN_PARTNER_ORGS"] = "50"
         for k in (
             "ZONATA_DEFAULT_MODEL_PROVIDER",
@@ -419,6 +421,28 @@ class Prompt01HotfixHttpSuite(unittest.TestCase):
             actor_role="OWNER",
         )
 
+        # Seed ephemeral session state; export must not include session tables or their contents.
+        with db.get_connection() as conn:
+            conn.execute(
+                "INSERT INTO browser_sessions "
+                "(session_id, tenant_id, company_id, agent_id, runtime_id, status, tabs_json, auth_state, "
+                "created_at, expires_at, last_activity) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    f"bs_{uuid.uuid4().hex[:8]}",
+                    owner_a["tenant"]["tenant_id"],
+                    cid,
+                    "agent_export_probe",
+                    "runtime_export_probe",
+                    "ACTIVE",
+                    json.dumps({"url": "https://example.test", "note": "SECRET_BROWSER_TAB_LEAK"}),
+                    "SECRET_BROWSER_AUTH_STATE_LEAK",
+                    time.time(),
+                    time.time() + 3600,
+                    time.time(),
+                ),
+            )
+            conn.commit()
+
         # Start standalone export
         ex_status, _, ex_body = _http(
             self.base, "POST", f"/api/v1/companies/{cid}/export", {}, headers=owner_a["headers"]
@@ -480,8 +504,11 @@ class Prompt01HotfixHttpSuite(unittest.TestCase):
             self.assertNotIn('"password_hash"', all_text)
             self.assertNotIn("should-never-export-token", all_text)
             self.assertNotIn("zonata_dev_secret_987654", all_text)
+            self.assertNotIn("SECRET_BROWSER_TAB_LEAK", all_text)
+            self.assertNotIn("SECRET_BROWSER_AUTH_STATE_LEAK", all_text)
             self.assertNotIn("RoboAssistantRequestHandler", all_text)
             self.assertFalse(any(n == "tables/enterprise_secret_vault.json" for n in names))
+            self.assertFalse(any(n == "tables/browser_sessions.json" for n in names))
 
         # Company stays active (not moved to PENDING_DELETION or DELETED)
         c_status, _, c_body = _http(self.base, "GET", f"/api/v1/companies/{cid}", headers=owner_a["headers"])

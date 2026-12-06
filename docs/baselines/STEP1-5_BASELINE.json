@@ -982,8 +982,8 @@
     },
     "core/company_setup/service.py": {
       "is_symlink": false,
-      "sha256": "84f109dc95d9c2820af6262fcc9ae75eb578088036d7fb1ffd2c8d62826c43c7",
-      "size": 149373
+      "sha256": "f18dedf89c10257143c5d3f2ed8a1d62df7c72550153ab405bc0622eeea49a0b",
+      "size": 149984
     },
     "core/company_setup/sources.py": {
       "is_symlink": false,
