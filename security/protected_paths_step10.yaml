@@ -273,3 +273,7 @@ remediated_step10_paths:
 - docs/reports/FINAL_P8_SELF_IMPROVEMENT.md
 - docs/reviews/final-p8-handoff.md
 - tests/test_final_p8_daily.py
+- docs/reports/FINAL_P5_COWORKER.md
+- docs/reports/FINAL_P9_OPERATIONAL.md
+- docs/reviews/final-p5-handoff.md
+- docs/reviews/final-p9-handoff.md

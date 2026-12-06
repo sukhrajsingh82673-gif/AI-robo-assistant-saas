@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `44` | **Structurally Complete:** `44` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `45` | **Structurally Complete:** `45` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -49,3 +49,4 @@
 | `fix-042` | Final P6 — skill licence radar and mailbox port | `core/skill_radar.py`, `core/mailbox_port.py`, `tests/test_final_p6_skills_mailbox.py`, `docs/reports/FINAL_P6_INTEGRATIONS.md`, `docs/reviews/final-p6-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-043` | Final P7 — owner cockpit cash, decisions and autonomy views | `core/cockpit/service.py`, `api_server.py`, `web/app.js`, `web/index.html`, `web/owner_cockpit_workspace.js`, `tests/test_final_p7_owner_api.py`, `docs/reports/FINAL_P7_OWNER_COCKPIT.md`, `docs/reviews/final-p7-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-044` | Final P8 — one governed self-improvement run per day | `core/evolution/daily.py`, `tests/test_final_p8_daily.py`, `docs/reports/FINAL_P8_SELF_IMPROVEMENT.md`, `docs/reviews/final-p8-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-045` | Final P5 and P9 reports registered in the fix lane | `docs/reports/FINAL_P5_COWORKER.md`, `docs/reports/FINAL_P9_OPERATIONAL.md`, `docs/reviews/final-p5-handoff.md`, `docs/reviews/final-p9-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
