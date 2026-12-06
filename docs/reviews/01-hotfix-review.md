@@ -3,7 +3,7 @@
 - **Branch:** `hotfix-verification-6dec` (base `main` at `df8a9a2`, Antigravity commit `e4fbe0e`)
 - **Reviewer:** OpenCode supervisor (independent re-run, not the owner)
 - **Date:** 2026-12-06
-- **Verdict:** PASS after one remediation (session-table export leak)
+- **Verdict:** PASS after two remediations (session-table export leak; test settings isolation)
 - **Owner signature:** NOT PROVIDED; launch gate remains `NOT_READY`; no GO emitted.
 
 ## Acceptance Re-run (independent)
@@ -30,7 +30,7 @@ python3 -m pytest tests/test_company_build_workflow.py tests/test_final_p2_tick.
   tests/test_company_deletion_export.py tests/test_company_setup.py \
   tests/test_final_p7_owner_api.py tests/test_preservation_step10.py \
   tests/test_step10b_fix_lane.py -q
-# 101 passed
+# 107 passed
 
 python3 scripts/check_generated_reports_fresh.py   # PASS
 python3 scripts/anti_bypass_linter.py              # PASS
