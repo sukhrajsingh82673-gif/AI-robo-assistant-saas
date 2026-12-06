@@ -10,6 +10,7 @@ import uuid
 import json
 import hashlib
 import os
+import re
 from .db import db
 
 class EnterpriseFilesEngine:
@@ -129,7 +130,20 @@ class EnterpriseFilesEngine:
         size = int(data.get("size_bytes", 1024))
         content_str = data.get("content", name)
         sha = hashlib.sha256(content_str.encode("utf-8")).hexdigest()
-        storage_path = data.get("storage_path") or f"storage/files/{dept.lower()}/{fid}_{name}"
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", str(name or "untitled_document.pdf")).strip("._") or "document"
+        safe_company = re.sub(r"[^A-Za-z0-9._-]+", "_", str(data.get("company_id", "comp_primary"))).strip("._") or "comp_primary"
+        safe_tenant = re.sub(r"[^A-Za-z0-9._-]+", "_", str(self.tenant_id or "default")).strip("._") or "default"
+        safe_dept = re.sub(r"[^A-Za-z0-9._-]+", "_", str(dept or "corporate")).strip("._").lower() or "corporate"
+        tenant_rel_prefix = f"storage/files/{safe_tenant}/{safe_company}/"
+        supplied_path = str(data.get("storage_path") or "").replace("\\", "/").lstrip("/")
+        if (
+            supplied_path
+            and ".." not in supplied_path.split("/")
+            and supplied_path.startswith(tenant_rel_prefix)
+        ):
+            storage_path = supplied_path
+        else:
+            storage_path = f"{tenant_rel_prefix}{safe_dept}/{fid}_{safe_name}"
 
         with db.get_connection() as conn:
             conn.execute("""

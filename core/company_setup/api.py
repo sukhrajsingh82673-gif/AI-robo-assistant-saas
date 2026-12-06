@@ -258,8 +258,16 @@ class CompanySetupAPI:
                 return 200, service.purge_now(principal, company_id)
             return 404, {"error": "Unknown delete step", "code": "NOT_FOUND"}
 
-        if action == "export" and method == "GET":
-            return 200, service.download_export_file(principal, company_id)
+        if action == "export":
+            if method == "POST" and third is None:
+                return 202, service.start_export(principal, company_id)
+            if method == "GET" and third is None:
+                return 200, service.download_export_file(principal, company_id)
+            if method == "GET" and third and fourth is None:
+                return 200, service.get_export_job(principal, company_id, third)
+            if method == "GET" and third and fourth == "download":
+                return 200, service.download_export_job(principal, company_id, third)
+            return 405, {"error": "Method not allowed", "code": "METHOD_NOT_ALLOWED"}
 
         if action == "legal" and method == "GET":
             return 200, {"legal_items": service.list_legal_items(principal, company_id)}

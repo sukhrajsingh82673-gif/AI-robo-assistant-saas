@@ -497,7 +497,74 @@ def _sections(data: Dict[str, Any], writer: NativePdfWriter) -> None:
         writer.body(f"Characters replaced in this PDF: {writer.replaced}.")
 
 
-def _manifest(data: Dict[str, Any], files: List[Dict[str, Any]], parts: int) -> Dict[str, Any]:
+_SENSITIVE_FIELD_MARKERS = (
+    "password",
+    "passcode",
+    "secret",
+    "salt",
+    "hash",
+    "credential",
+    "passkey",
+    "signing_key",
+    "encrypted",
+    "token",
+    "api_key",
+    "apikey",
+    "authorization",
+    "cookie",
+    "private_key",
+    "ciphertext",
+    "nonce",
+    "two_step_code",
+    "otp",
+    "totp",
+)
+
+
+def is_sensitive_key(key: str) -> bool:
+    low = str(key or "").lower()
+    return any(marker in low for marker in _SENSITIVE_FIELD_MARKERS)
+
+
+def scrub_sensitive_value(value: Any, depth: int = 0) -> Any:
+    """Strip secrets, credentials, ciphertext and password hashes from exported rows."""
+    if depth > 6:
+        return "[truncated]"
+    if isinstance(value, str):
+        stripped = value.strip()
+        if len(stripped) >= 2 and stripped[0] in "{[":
+            try:
+                parsed = json.loads(stripped)
+                if isinstance(parsed, (dict, list)):
+                    return json.dumps(scrub_sensitive_value(parsed, depth + 1), ensure_ascii=False, default=str)
+            except Exception:
+                pass
+        return value
+    if isinstance(value, dict):
+        cleaned: Dict[str, Any] = {}
+        for k, v in value.items():
+            if is_sensitive_key(str(k)):
+                continue
+            cleaned[str(k)] = scrub_sensitive_value(v, depth + 1)
+        return cleaned
+    if isinstance(value, list):
+        return [scrub_sensitive_value(item, depth + 1) for item in value]
+    return value
+
+
+def _safe_member_name(name: str, fallback: str = "record") -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", str(name or "")).strip(".-")
+    return (cleaned or fallback)[:96]
+
+
+def _manifest(
+    data: Dict[str, Any],
+    files: List[Dict[str, Any]],
+    parts: int,
+    *,
+    tables: Optional[List[Dict[str, Any]]] = None,
+    records: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     company = data.get("company") or {}
     return {
         "export_type": "ZONATA company export",
@@ -511,6 +578,8 @@ def _manifest(data: Dict[str, Any], files: List[Dict[str, Any]], parts: int) -> 
         "request_id": data.get("request_id"),
         "parts": parts,
         "files": files,
+        "tables": tables or [],
+        "records": records or [],
     }
 
 
@@ -520,16 +589,23 @@ def build_company_export(
     tenant_id: str,
     company_id: str,
     request_id: str,
+    *,
+    tenant_tables: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+    record_files: Optional[List[Dict[str, Any]]] = None,
+    always_zip: bool = True,
 ) -> Dict[str, Any]:
-    """Render the export and return file metadata.
+    """Render the export archive and return file metadata.
 
-    The caller owns the database transaction and the deletion state machine;
-    this function only writes files inside ``output_dir``.
+    The caller owns the database transaction and export job state; this
+    function builds the ZIP containing ``manifest.json``, ``tables/<table>.json``,
+    ``records/...``, ``company-export.json``, PDF summary part(s), and
+    ``SHA256SUMS``.
     """
-    company = data.get("company") or {}
+    safe_data = scrub_sensitive_value(data)
+    company = safe_data.get("company") or {}
     title = f"{company.get('name') or 'Company'} - company export"
     writer = NativePdfWriter(title, "ZONATA company export")
-    _sections(data, writer)
+    _sections(safe_data, writer)
 
     pages = writer.pages or [[]]
     chunks = [pages[i:i + MAX_PAGES_PER_PART] for i in range(0, len(pages), MAX_PAGES_PER_PART)]
@@ -566,37 +642,107 @@ def build_company_export(
             }
         )
 
-    needs_zip = part_total > 1 or writer.replaced > 0
+    needs_zip = bool(always_zip or part_total > 1 or writer.replaced > 0 or tenant_tables or record_files)
+    table_count = 0
+    record_file_count = 0
     if needs_zip:
-        json_bytes = json.dumps(data, ensure_ascii=False, indent=2, default=str).encode("utf-8")
-        manifest = _manifest(data, written, part_total)
+        archive_entries: Dict[str, bytes] = {}
+        for item in written:
+            with open(item["path"], "rb") as pdf_handle:
+                archive_entries[item["filename"]] = pdf_handle.read()
+
+        json_bytes = json.dumps(safe_data, ensure_ascii=False, indent=2, default=str).encode("utf-8")
+        archive_entries["company-export.json"] = json_bytes
+
+        table_entries_meta: List[Dict[str, Any]] = []
+        for tbl_name in sorted((tenant_tables or {}).keys()):
+            safe_tbl = re.sub(r"[^A-Za-z0-9_.-]+", "_", tbl_name)
+            rel_tbl = f"tables/{safe_tbl}.json"
+            rows = scrub_sensitive_value((tenant_tables or {}).get(tbl_name) or [])
+            tbl_bytes = json.dumps(rows, ensure_ascii=False, indent=2, default=str).encode("utf-8")
+            archive_entries[rel_tbl] = tbl_bytes
+            table_entries_meta.append(
+                {
+                    "table": tbl_name,
+                    "path": rel_tbl,
+                    "row_count": len(rows),
+                    "sha256": hashlib.sha256(tbl_bytes).hexdigest(),
+                    "size_bytes": len(tbl_bytes),
+                }
+            )
+        table_count = len(table_entries_meta)
+
+        record_entries_meta: List[Dict[str, Any]] = []
+        used_record_paths = set()
+        for idx, rf in enumerate(record_files or [], start=1):
+            raw_content = rf.get("content_bytes")
+            if raw_content is None:
+                text_val = rf.get("content_text")
+                if text_val is None:
+                    text_val = json.dumps(scrub_sensitive_value(rf), ensure_ascii=False, indent=2, default=str)
+                raw_content = str(text_val).encode("utf-8")
+            member_base = _safe_member_name(rf.get("filename") or f"item-{idx}.json", f"item-{idx}")
+            rel_rec = f"records/{idx:04d}-{member_base}"
+            while rel_rec in used_record_paths:
+                rel_rec = f"records/{idx:04d}-{uuid_suffix(member_base)}"
+            used_record_paths.add(rel_rec)
+            archive_entries[rel_rec] = raw_content
+            record_entries_meta.append(
+                {
+                    "path": rel_rec,
+                    "source": rf.get("source") or "records",
+                    "record_id": rf.get("record_id"),
+                    "sha256": hashlib.sha256(raw_content).hexdigest(),
+                    "size_bytes": len(raw_content),
+                }
+            )
+        record_file_count = len(record_entries_meta)
+
+        manifest = _manifest(
+            safe_data,
+            written,
+            part_total,
+            tables=table_entries_meta,
+            records=record_entries_meta,
+        )
         manifest["encoding_replacements"] = writer.replaced
+        archive_entries["manifest.json"] = json.dumps(
+            manifest, ensure_ascii=False, indent=2, default=str
+        ).encode("utf-8")
+
         readme = (
             "ZONATA company export\n"
             "=====================\n\n"
             "This archive contains:\n"
-            "  - the PDF part(s) of the company export;\n"
-            "  - company-export.json with the exact original values;\n"
-            "  - manifest.json with SHA-256 hashes for every file.\n\n"
-            "The PDF uses a standard Latin font. Characters outside that range are\n"
-            "shown as '?' in the PDF; company-export.json preserves the original text.\n\n"
+            "  - the PDF summary part(s) of the company export;\n"
+            "  - tables/*.json with every tenant-scoped table for this company (secrets stripped);\n"
+            "  - records/* with every company/records file;\n"
+            "  - company-export.json with structured setup metadata;\n"
+            "  - manifest.json and SHA256SUMS for tamper verification.\n\n"
             f"Company: {company.get('name') or company_id}\n"
             f"Generated: {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}\n"
         ).encode("utf-8")
+        archive_entries["README.txt"] = readme
+
+        sha_lines = [
+            f"{hashlib.sha256(payload).hexdigest()}  {rel_name}"
+            for rel_name, payload in sorted(archive_entries.items(), key=lambda kv: kv[0])
+        ]
+        archive_entries["SHA256SUMS"] = ("\n".join(sha_lines) + "\n").encode("utf-8")
+
         zip_name = f"{base_name}.zip"
         zip_path = os.path.join(folder, zip_name)
-        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            for item in written:
-                archive.write(item["path"], item["filename"])
-            archive.writestr("company-export.json", json_bytes)
-            archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2, default=str))
-            archive.writestr("README.txt", readme)
+        zip_buf = io.BytesIO()
+        with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for rel_name, payload in sorted(archive_entries.items(), key=lambda kv: kv[0]):
+                archive.writestr(rel_name, payload)
+        zip_bytes = zip_buf.getvalue()
+        _atomic_write(zip_path, zip_bytes)
         for item in written:
             try:
                 os.remove(item["path"])
             except OSError:
                 pass
-        zip_bytes = open(zip_path, "rb").read()
         final_name = zip_name
         final_path = zip_path
         content_type = "application/zip"
@@ -622,6 +768,8 @@ def build_company_export(
         "pages": len(pages),
         "replaced_characters": writer.replaced,
         "archive": needs_zip,
+        "table_count": table_count,
+        "file_count": record_file_count,
         "files": [
             {
                 "filename": item["filename"],
@@ -632,6 +780,10 @@ def build_company_export(
             for item in written
         ],
     }
+
+
+def uuid_suffix(name: str) -> str:
+    return hashlib.sha1(f"{name}-{time.time()}".encode("utf-8")).hexdigest()[:6] + "-" + name
 
 
 def _atomic_write(path: str, content: bytes) -> None:

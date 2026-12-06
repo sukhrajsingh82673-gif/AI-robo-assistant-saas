@@ -15,6 +15,7 @@
     { id: 'overview', group: 'Workspace', label: 'Overview', icon: 'home', route: '/overview', section: 'view-overview' },
     { id: 'ask-ceo', group: 'Workspace', label: 'Ask CEO', icon: 'crown', route: '/ask-ceo', section: 'view-ceo' },
     { id: 'approvals', group: 'Workspace', label: 'Approvals', icon: 'check-circle', route: '/approvals', section: 'view-approvals' },
+    { id: 'owner', group: 'Workspace', label: 'Owner cockpit', icon: 'crown', route: '/owner', section: 'view-owner' },
     { id: 'operations', group: 'Departments', label: 'Operations (COO)', icon: 'flow', route: '/operations', section: 'view-operations' },
     { id: 'marketing', group: 'Departments', label: 'Marketing & Sales (CMO)', icon: 'megaphone', route: '/marketing', section: 'view-customers' },
     { id: 'technology', group: 'Departments', label: 'Technology (CTO)', icon: 'chip', route: '/technology', section: 'view-technology' },
@@ -26,6 +27,7 @@
     { id: 'tools', group: 'System', label: 'Tools & Integrations', icon: 'layers', route: '/tools', section: 'view-tools' },
     { id: 'security', group: 'System', label: 'Security', icon: 'shield', route: '/security', section: 'view-security' },
     { id: 'terminal', group: 'System', label: 'Terminal', icon: 'terminal', route: '/terminal', section: 'view-terminal' },
+    { id: 'records', group: 'System', label: 'Records', icon: 'file-text', route: '/records', section: 'view-records' },
     { id: 'reports', group: 'System', label: 'Reports', icon: 'chart', route: '/reports', section: 'view-reports' },
     { id: 'companies', group: 'System', label: 'Companies', icon: 'building', route: '/companies', section: 'view-company' }
   ];
@@ -39,6 +41,8 @@
     '/': 'overview', '/overview': 'overview', '/home': 'overview', '/dashboard': 'overview',
     '/ask-ceo': 'ask-ceo', '/ceo': 'ask-ceo', '/ai-ceo': 'ask-ceo', '/assistant': 'ask-ceo',
     '/approvals': 'approvals',
+    '/owner': 'owner', '/cockpit': 'owner',
+    '/records': 'records',
     '/operations': 'operations', '/missions': 'operations', '/work': 'operations', '/schedule': 'operations',
     '/marketing': 'marketing', '/sales': 'marketing', '/crm': 'marketing', '/customers': 'marketing',
     '/technology': 'technology', '/tech': 'technology',
@@ -939,11 +943,28 @@
       });
   }
 
+  function renderOwner(el) {
+    if (!window.OwnerCockpitWorkspace || !window.OwnerCockpitWorkspace.render) {
+      el.innerHTML = errorCard('The Owner cockpit workspace did not load.');
+      return;
+    }
+    window.OwnerCockpitWorkspace.render(el.id || 'view-owner');
+  }
+
+  function renderRecords(el) {
+    if (!window.RecordsWorkspace || !window.RecordsWorkspace.render) {
+      el.innerHTML = errorCard('The Records workspace did not load.');
+      return;
+    }
+    window.RecordsWorkspace.render(el.id || 'view-records');
+  }
+
   // ---------------------------------------------------------------------------
   // Router
   // ---------------------------------------------------------------------------
   var RENDERERS = {
     overview: renderOverview,
+    owner: renderOwner,
     'ask-ceo': renderAskCeo,
     approvals: renderApprovals,
     operations: renderOperations,
@@ -957,6 +978,7 @@
     tools: renderTools,
     security: renderSecurity,
     terminal: renderTerminal,
+    records: renderRecords,
     reports: renderReports,
     companies: renderCompanies,
     settings: renderSettings

@@ -287,3 +287,11 @@ remediated_step10_paths:
 - tests/test_final_p9_pg_privilege.py
 - .github/workflows/docker_staging_qualification.yml
 - docker/init-db-roles.sql
+- core/company_setup/api.py
+- core/company_setup/export.py
+- core/company_setup/schema.py
+- core/enterprise_files.py
+- tests/e2e/test_hotfix_menu.spec.ts
+- tests/test_company_build_workflow.py
+- tests/test_prompt01_hotfix.py
+- docs/reviews/01-hotfix-handoff.md

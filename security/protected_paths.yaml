@@ -325,6 +325,13 @@ remediated_step5_paths:
 - scripts/integration_migrate.py
 - tests/test_final_p9_pg_privilege.py
 - docker/init-db-roles.sql
+- core/company_setup/api.py
+- core/company_setup/export.py
+- core/company_setup/schema.py
+- tests/e2e/test_hotfix_menu.spec.ts
+- tests/test_company_build_workflow.py
+- tests/test_prompt01_hotfix.py
+- docs/reviews/01-hotfix-handoff.md
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

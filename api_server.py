@@ -1194,21 +1194,42 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 {"status": "BUSY", "code": "TICK_IN_PROGRESS"}, status=409
             )
             return
+        response_payload = None
         try:
+            from core.evolution.daily import DailySelfImprovement
+            from core.free_tier_guard import check_free_tier
+
+            body_bytes = self._read_body_bytes() if hasattr(self, "_read_body_bytes") else b""
+            tick_req = {}
+            if body_bytes:
+                try:
+                    tick_req = json.loads(body_bytes.decode("utf-8")) or {}
+                except Exception:
+                    tick_req = {}
+            tick_tenant = str(tick_req.get("tenant_id") or "default").strip() or "default"
+            tier_status = check_free_tier()
+
             if cls._internal_daemon is None:
                 from core.daemon.autonomous_daemon import AutonomousDaemon
 
                 cls._internal_daemon = AutonomousDaemon()
             report = cls._internal_daemon.tick()
-            self._send_json(
-                {
-                    "status": "OK",
-                    "profile": os.environ.get("ZONATA_PROFILE", "free"),
-                    "report": report,
-                }
+            daily_result = DailySelfImprovement().run(
+                [],
+                company_id=tick_req.get("company_id"),
+                tenant_id=tick_tenant,
+                check_model_config=True,
             )
+            response_payload = {
+                "status": "OK",
+                "profile": tier_status["profile"],
+                "free_tier": tier_status,
+                "report": report,
+                "daily_improvement": daily_result,
+            }
         finally:
             cls._internal_tick_lock.release()
+        self._send_json(response_payload)
 
     def do_GET(self):
         try:
@@ -1835,10 +1856,10 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             if role not in {"owner", "admin", "global_admin", "executive"}:
                 self._send_json({"error": "Forbidden"}, status=403)
                 return
-            from core.connectors import connector_registry
+            from core.connectors import connector_registry as status_connector_registry
             connectors = []
-            for connector in connector_registry.list_connectors():
-                probe = connector_registry.probe_provider(
+            for connector in status_connector_registry.list_connectors():
+                probe = status_connector_registry.probe_provider(
                     connector["id"],
                     tenant_id=str(tenant_id),
                     company_id=str(company_id),

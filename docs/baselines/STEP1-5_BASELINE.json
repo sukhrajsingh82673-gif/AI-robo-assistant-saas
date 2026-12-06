@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "753ab30df0f962b0df3c798ca81ee011a6608d057aa828946121fe5461d71f1c",
-      "size": 583453
+      "sha256": "072748285d2566cadcc46d2d198e3c77278e7872feffaed9dd9655df2ca63971",
+      "size": 584402
     },
     "cli.py": {
       "is_symlink": false,
@@ -927,8 +927,8 @@
     },
     "core/company_setup/api.py": {
       "is_symlink": false,
-      "sha256": "260bc7b9362ed6955ab8f86919885fe6ecc77e068f48cd7d1c73579cd37c0dc8",
-      "size": 12814
+      "sha256": "48be5df17257a3c517613cd7bfafa63ad0784610b1066e6524ce7fe340bc3070",
+      "size": 13352
     },
     "core/company_setup/audit.py": {
       "is_symlink": false,
@@ -952,8 +952,8 @@
     },
     "core/company_setup/export.py": {
       "is_symlink": false,
-      "sha256": "2699fdb802921408e48e4b32f4401eb0934060a189b9bc15047039a39bd01055",
-      "size": 25629
+      "sha256": "947c98fe023066e7e4cf4a3025704746d712f7b1d4776b96f91ce4042084f75c",
+      "size": 31018
     },
     "core/company_setup/ingestion.py": {
       "is_symlink": false,
@@ -977,13 +977,13 @@
     },
     "core/company_setup/schema.py": {
       "is_symlink": false,
-      "sha256": "d88ed4c9da6fe47bb555fde37533cfcb8b8faa1b09268c39270279d9a5476f36",
-      "size": 9834
+      "sha256": "f29721dabcf8f20c69aaf6da27bd790590c1d3f24a4fb1a529845e6a330a4bb8",
+      "size": 10643
     },
     "core/company_setup/service.py": {
       "is_symlink": false,
-      "sha256": "e7e6e54fed14abfd9bfecf9be0f992183d8d24464b4cd8c392edea755ffeea40",
-      "size": 133712
+      "sha256": "84f109dc95d9c2820af6262fcc9ae75eb578088036d7fb1ffd2c8d62826c43c7",
+      "size": 149373
     },
     "core/company_setup/sources.py": {
       "is_symlink": false,
@@ -1862,8 +1862,8 @@
     },
     "core/enterprise_files.py": {
       "is_symlink": false,
-      "sha256": "825429d2c8bd1b6a49fc8317c00071424af9ab0df10fd1c5da4b408baa7d4134",
-      "size": 14560
+      "sha256": "27f26ea02dd387ddc4c33d24cfbe82b50dd9d79f893784bee432a515263bb766",
+      "size": 15413
     },
     "core/enterprise_finance.py": {
       "is_symlink": false,
@@ -8362,8 +8362,8 @@
     },
     "tests/test_company_build_workflow.py": {
       "is_symlink": false,
-      "sha256": "373e3dccf34bb85a4b48710d8774c8836fb3b63fea8f34d1bee863cacc6815e0",
-      "size": 11127
+      "sha256": "4e297a843a12d6107ab773edbdb7441b1c9ca528b2193064bd8a5aed88c6a7db",
+      "size": 11114
     },
     "tests/test_company_deletion_export.py": {
       "is_symlink": false,
@@ -9377,8 +9377,8 @@
     },
     "web/company_setup_overview.js": {
       "is_symlink": false,
-      "sha256": "5de3b719a552385af219a2ecfdc2604df78a545e035be859d9b2b4d09ae5c772",
-      "size": 30031
+      "sha256": "2b16854b9979aab26538e9ea81fea1d421556f41b9da101da0d33d8779442474",
+      "size": 32685
     },
     "web/company_setup_progress.js": {
       "is_symlink": false,
@@ -9457,8 +9457,8 @@
     },
     "web/index.html": {
       "is_symlink": false,
-      "sha256": "fe3cb27e6a039ceaa60c4b28f3e55b24530929672c88313822c9ea1fb44b934a",
-      "size": 17468
+      "sha256": "55128681c177a3813edb8f5c399ea7cfef171718c289388a994a3720cf525fb1",
+      "size": 17535
     },
     "web/integrations_workspace.js": {
       "is_symlink": false,
@@ -9592,8 +9592,8 @@
     },
     "web/ura_screens.js": {
       "is_symlink": false,
-      "sha256": "2b337fbea341275fd71424f2090007068c4ba5415635c3fc780384bc0b858656",
-      "size": 59295
+      "sha256": "fa40f16555187c0c636d855e9ca6805cdae719850b2ca5ea7830b070b8994ec3",
+      "size": 60194
     },
     "web/ura_settings.js": {
       "is_symlink": false,
