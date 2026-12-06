@@ -43,6 +43,14 @@ def main() -> int:
     from core.baseline.outbox import ensure_outbox_tables
 
     ensure_outbox_tables()
+    # Remaining module-level DDL owners: create their tables once as the
+    # migrator so the DML-only API/worker roles never need schema CREATE.
+    from core.mcp.client import GovernedMCPClient
+
+    GovernedMCPClient()
+    from core.kaizen.metrics import KaizenMetricsStore
+
+    KaizenMetricsStore()
 
     print("integration schema migrated")
     return 0

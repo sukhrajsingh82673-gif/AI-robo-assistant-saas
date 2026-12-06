@@ -1622,8 +1622,8 @@
     },
     "core/cryptographic_approvals.py": {
       "is_symlink": false,
-      "sha256": "fae2ab41a26baa7c1924777cc83b1ecde7e31cb991e14d0d63d448b3150f11ef",
-      "size": 13932
+      "sha256": "3ffac69375f7f756604db8fd60c1b0450f466083e9d37e10224540908c013b00",
+      "size": 14104
     },
     "core/daemon/__init__.py": {
       "is_symlink": false,
@@ -1817,8 +1817,8 @@
     },
     "core/economic_governance.py": {
       "is_symlink": false,
-      "sha256": "b0d559a6e328b584178988189247520787a1769daef45ed982c1c7abd680794d",
-      "size": 27424
+      "sha256": "44889733a99807e61df787a660276d92ec8ab34e4377bf37a31c648a8cdbfb5d",
+      "size": 27623
     },
     "core/edge_security_gateway.py": {
       "is_symlink": false,
@@ -2277,8 +2277,8 @@
     },
     "core/kaizen/metrics.py": {
       "is_symlink": false,
-      "sha256": "aea0f6bbe8626630a7b1060ff4867a9b10623bedfb7f300bb035681257f3521d",
-      "size": 7660
+      "sha256": "f75fd6a46edaa1f94dad218c42b1e420823a2e5a168ff82a24469db2d8a11eb3",
+      "size": 7764
     },
     "core/kaizen/optimizer.py": {
       "is_symlink": false,
@@ -2447,8 +2447,8 @@
     },
     "core/mcp/client.py": {
       "is_symlink": false,
-      "sha256": "5c1aee759fa52018fe64669299d33228c7f794520183f34e4871527f55138796",
-      "size": 13709
+      "sha256": "d243ee4e85e49730489cb31051580ba0de376358a2e18fe2fff3ca10ef1a8de8",
+      "size": 13821
     },
     "core/mcp/server.py": {
       "is_symlink": false,
@@ -3777,8 +3777,8 @@
     },
     "docker-compose.prod.yml": {
       "is_symlink": false,
-      "sha256": "5cce4ab69f27b35dbbc8981cbd558dec35ae6c3ea6070e3a5f2aa67ffd06a5ef",
-      "size": 12703
+      "sha256": "da40a8bb82be2f19b70cd0298ef02116f5c3fc194357bdda0c7367bd91a19db5",
+      "size": 13448
     },
     "docker/Dockerfile.api": {
       "is_symlink": false,

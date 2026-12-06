@@ -62,6 +62,8 @@ class KaizenMetricsStore:
 
     def _ensure_tables(self):
         with self.db_conn_factory() as conn:
+            if db.pg_tables_ready(conn, "af_kaizen_metrics", "af_waste_events"):
+                return
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS af_kaizen_metrics (

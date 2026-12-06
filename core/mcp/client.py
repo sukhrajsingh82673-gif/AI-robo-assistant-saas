@@ -79,6 +79,8 @@ class GovernedMCPClient:
 
     def _ensure_tables(self):
         with db.get_connection() as conn:
+            if db.pg_tables_ready(conn, "mcp_server_registrations", "mcp_pinned_tools"):
+                return
             cur = conn.cursor()
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS mcp_server_registrations (

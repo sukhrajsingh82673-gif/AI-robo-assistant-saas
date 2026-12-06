@@ -278,3 +278,10 @@ remediated_step10_paths:
 - docs/reviews/final-p5-handoff.md
 - docs/reviews/final-p9-handoff.md
 - tests/test_step11_p1_auth_people.py
+- core/cryptographic_approvals.py
+- core/economic_governance.py
+- core/kaizen/metrics.py
+- core/mcp/client.py
+- docker-compose.prod.yml
+- scripts/integration_migrate.py
+- tests/test_final_p9_pg_privilege.py

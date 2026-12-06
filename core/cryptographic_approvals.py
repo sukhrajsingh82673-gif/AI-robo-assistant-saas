@@ -118,6 +118,9 @@ class CryptographicApprovalEngine:
             return
         try:
             with db.get_connection() as conn:
+                if db.pg_tables_ready(conn, "action_approval_nonces"):
+                    CryptographicApprovalEngine._table_initialized = True
+                    return
                 conn.execute("""
                 CREATE TABLE IF NOT EXISTS action_approval_nonces (
                     nonce TEXT PRIMARY KEY,

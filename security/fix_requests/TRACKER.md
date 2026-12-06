@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `46` | **Structurally Complete:** `46` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `47` | **Structurally Complete:** `47` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -51,3 +51,4 @@
 | `fix-044` | Final P8 — one governed self-improvement run per day | `core/evolution/daily.py`, `tests/test_final_p8_daily.py`, `docs/reports/FINAL_P8_SELF_IMPROVEMENT.md`, `docs/reviews/final-p8-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-045` | Final P5 and P9 reports registered in the fix lane | `docs/reports/FINAL_P5_COWORKER.md`, `docs/reports/FINAL_P9_OPERATIONAL.md`, `docs/reviews/final-p5-handoff.md`, `docs/reviews/final-p9-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-046` | Step 11 auth test compiles on Python 3.11 | `tests/test_step11_p1_auth_people.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-047` | PostgreSQL least-privilege bootstrap via migrator service | `docker-compose.prod.yml`, `scripts/integration_migrate.py`, `core/mcp/client.py`, `core/cryptographic_approvals.py`, `core/economic_governance.py`, `core/kaizen/metrics.py`, `tests/test_final_p9_pg_privilege.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |

@@ -37,6 +37,26 @@ services:
       zonata-api:
         condition: service_healthy
 
+  zonata-migrate:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+    image: zonata/api:1.0.0-GA
+    restart: "no"
+    entrypoint: ["python3", "scripts/integration_migrate.py"]
+    command: []
+    environment:
+      - APP_ENV=production
+      - ENVIRONMENT=production
+      - DATABASE_URL=postgresql://zonata_migrator:${DB_MIGRATOR_PASSWORD:-zonata_migrator_change_me_in_vault}@postgres:5432/${POSTGRES_DB:-zonata_production}
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - zonata-internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   zonata-api:
     build:
       context: .
@@ -92,6 +112,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      zonata-migrate:
+        condition: service_completed_successfully
       nats:
         condition: service_started
       temporal:
@@ -143,6 +165,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      zonata-migrate:
+        condition: service_completed_successfully
       nats:
         condition: service_started
       temporal:

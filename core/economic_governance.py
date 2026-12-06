@@ -126,6 +126,9 @@ class EconomicGovernanceEngine:
             return
         try:
             with db.get_connection() as conn:
+                if db.pg_tables_ready(conn, "enterprise_budgets", "enterprise_budget_reservations"):
+                    EconomicGovernanceEngine._table_initialized = True
+                    return
                 conn.execute("""
                 CREATE TABLE IF NOT EXISTS enterprise_budgets (
                     entity_id TEXT PRIMARY KEY,
