@@ -258,3 +258,8 @@ remediated_step10_paths:
 - docs/reports/FINAL_P4_AI_CEO.md
 - docs/reviews/final-p4-handoff.md
 - tests/test_final_p4_research.py
+- core/mailbox_port.py
+- core/skill_radar.py
+- docs/reports/FINAL_P6_INTEGRATIONS.md
+- docs/reviews/final-p6-handoff.md
+- tests/test_final_p6_skills_mailbox.py
