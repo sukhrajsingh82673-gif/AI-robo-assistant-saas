@@ -324,6 +324,7 @@ remediated_step5_paths:
 - core/kaizen/metrics.py
 - scripts/integration_migrate.py
 - tests/test_final_p9_pg_privilege.py
+- docker/init-db-roles.sql
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

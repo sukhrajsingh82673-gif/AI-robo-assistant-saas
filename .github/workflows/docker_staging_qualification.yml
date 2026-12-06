@@ -25,6 +25,7 @@ jobs:
       POSTGRES_DB: zonata_production
       DB_APP_PASSWORD: ci_staging_app_password_2026
       DB_WORKER_PASSWORD: ci_staging_worker_password_2026
+      DB_MIGRATOR_PASSWORD: ci_staging_migrator_password_2026
       S3_ACCESS_KEY: zonata_s3_admin
       S3_SECRET_KEY: ci_staging_seaweedfs_secret_2026
       GF_SECURITY_ADMIN_PASSWORD: ci_staging_grafana_password_2026
@@ -114,11 +115,11 @@ jobs:
 
           docker compose -f docker-compose.prod.yml exec -T postgres pg_isready -U zonata_admin -d zonata_production
           docker compose -f docker-compose.prod.yml exec -T postgres psql -U zonata_admin -d zonata_production -c "SELECT version();"
-          docker compose -f docker-compose.prod.yml exec -T postgres psql -U zonata_admin -d zonata_production -c "ALTER ROLE zonata_app WITH PASSWORD '${DB_APP_PASSWORD}'; ALTER ROLE zonata_worker WITH PASSWORD '${DB_WORKER_PASSWORD}';"
+          docker compose -f docker-compose.prod.yml exec -T postgres psql -U zonata_admin -d zonata_production -c "ALTER ROLE zonata_app WITH PASSWORD '${DB_APP_PASSWORD}'; ALTER ROLE zonata_worker WITH PASSWORD '${DB_WORKER_PASSWORD}'; ALTER ROLE zonata_migrator WITH PASSWORD '${DB_MIGRATOR_PASSWORD}';"
 
       - name: Apply Complete Schema DDL & Additive Controlled Migrations (Step 4.5 in Runbook)
         env:
-          DATABASE_URL: postgresql://zonata_admin:ci_staging_secure_pg_password_2026@localhost:5432/zonata_production
+          DATABASE_URL: postgresql://zonata_migrator:ci_staging_migrator_password_2026@localhost:5432/zonata_production
           APP_ENV: staging
         run: |
           echo "Applying full relational DDL and additive controlled migrations..."

@@ -53,7 +53,7 @@ REVOKE CREATE ON SCHEMA public FROM zonata_worker;
 REVOKE CREATE ON SCHEMA public FROM zonata_backup;
 
 -- 6. Grant DDL rights to Migration Role
-GRANT CONNECT ON DATABASE zonata_production TO zonata_migrator;
+GRANT CONNECT, CREATE ON DATABASE zonata_production TO zonata_migrator;
 GRANT USAGE, CREATE ON SCHEMA public TO zonata_migrator;
 ALTER DEFAULT PRIVILEGES FOR ROLE zonata_migrator IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO zonata_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE zonata_migrator IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO zonata_app;

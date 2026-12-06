@@ -285,3 +285,5 @@ remediated_step10_paths:
 - docker-compose.prod.yml
 - scripts/integration_migrate.py
 - tests/test_final_p9_pg_privilege.py
+- .github/workflows/docker_staging_qualification.yml
+- docker/init-db-roles.sql
