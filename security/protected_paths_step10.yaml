@@ -254,3 +254,7 @@ remediated_step10_paths:
 - docs/reviews/final-p3-handoff.md
 - tests/test_final_p3_records_tree.py
 - web/records_workspace.js
+- core/ceo_research.py
+- docs/reports/FINAL_P4_AI_CEO.md
+- docs/reviews/final-p4-handoff.md
+- tests/test_final_p4_research.py
