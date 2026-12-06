@@ -310,6 +310,10 @@ remediated_step5_paths:
 - tests/test_final_p7_owner_api.py
 - web/index.html
 - web/owner_cockpit_workspace.js
+- core/evolution/daily.py
+- docs/reports/FINAL_P8_SELF_IMPROVEMENT.md
+- docs/reviews/final-p8-handoff.md
+- tests/test_final_p8_daily.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true
