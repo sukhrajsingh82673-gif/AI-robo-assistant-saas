@@ -277,3 +277,4 @@ remediated_step10_paths:
 - docs/reports/FINAL_P9_OPERATIONAL.md
 - docs/reviews/final-p5-handoff.md
 - docs/reviews/final-p9-handoff.md
+- tests/test_step11_p1_auth_people.py

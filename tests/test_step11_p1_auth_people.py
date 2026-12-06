@@ -133,7 +133,8 @@ class Step11Phase1AuthTests(unittest.TestCase):
         os.environ["ZONATA_STRICT_IDENTITY"] = "1"
         try:
             unsigned_payload = _b64url_encode(json.dumps({"sub": "usr_evil", "exp": time.time() + 3600}).encode())
-            unsigned_jwt = f"{_b64url_encode(b'{\"alg\":\"none\"}')}.{unsigned_payload}."
+            unsigned_header = _b64url_encode(b'{"alg":"none"}')
+            unsigned_jwt = f"{unsigned_header}.{unsigned_payload}."
             idp = KeycloakIdPEngine()
             res = idp.authenticate_token(unsigned_jwt)
             self.assertFalse(res.authenticated, "Unsigned JWT must fail closed under strict identity mode")
