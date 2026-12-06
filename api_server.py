@@ -1798,6 +1798,29 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             })
             return
 
+        if path.startswith("/api/owner/"):
+            role = str(auth_context.get("role") or "").lower()
+            if role not in {"owner", "admin", "global_admin", "executive"}:
+                self._send_json({
+                    "error": "Forbidden",
+                    "detail": "Owner or executive role required for the owner cockpit."
+                }, status=403)
+                return
+            from core.cockpit.service import OwnerCockpit
+            view = path[len("/api/owner/"):]
+            cockpit = OwnerCockpit(tenant_id=str(tenant_id), company_id=str(company_id))
+            try:
+                payload = cockpit.owner_view(view)
+            except KeyError:
+                self._send_json({
+                    "error": "Not Found",
+                    "code": "UNKNOWN_OWNER_VIEW",
+                    "view": view,
+                }, status=404)
+                return
+            self._send_json({"status": "OK", "view": view, "data": payload})
+            return
+
         if path == "/api/scheduler/status":
             role = str(auth_context.get("role") or "").lower()
             if role not in {"owner", "admin", "global_admin", "executive"}:

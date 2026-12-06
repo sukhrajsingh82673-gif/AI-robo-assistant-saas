@@ -263,3 +263,9 @@ remediated_step10_paths:
 - docs/reports/FINAL_P6_INTEGRATIONS.md
 - docs/reviews/final-p6-handoff.md
 - tests/test_final_p6_skills_mailbox.py
+- core/cockpit/service.py
+- docs/reports/FINAL_P7_OWNER_COCKPIT.md
+- docs/reviews/final-p7-handoff.md
+- tests/test_final_p7_owner_api.py
+- web/index.html
+- web/owner_cockpit_workspace.js

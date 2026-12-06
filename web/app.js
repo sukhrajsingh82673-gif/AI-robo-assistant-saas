@@ -769,6 +769,8 @@ function handleRoute(path) {
     navKey = 'overview';
   } else if (cleanPath.startsWith('/company/ceo-records') || cleanPath.startsWith('/ceo-records')) {
     navKey = 'ceo-records';
+  } else if (cleanPath === '/owner' || cleanPath.startsWith('/owner/')) {
+    navKey = 'overview';
   } else if (cleanPath.startsWith('/workspace/ai-ceo') || cleanPath.startsWith('/workspace/ceo') || cleanPath.startsWith('/ceo') || cleanPath.startsWith('/ai-ceo')) {
     // The AI CEO chat was merged into the one URA Assistant. Legacy links open
     // the assistant instead of 404ing; the console itself lives at /ceo-records.
@@ -912,6 +914,8 @@ function handleRoute(path) {
       window.GovernanceWorkspace.render('view-governance');
     } else if (navKey === 'meeting' && window.MeetingRoomWorkspace) {
       window.MeetingRoomWorkspace.render('view-meeting');
+    } else if (navKey === 'overview' && (cleanPath === '/owner' || cleanPath.startsWith('/owner/')) && window.OwnerCockpitWorkspace) {
+      window.OwnerCockpitWorkspace.render('view-overview');
     } else if (navKey === 'plugins' && window.PluginsWorkspace) {
       window.PluginsWorkspace.render('view-plugins');
     } else if (navKey === 'company' && (cleanPath === '/company/add' || cleanPath === '/company/add/') && window.CompanySetupAdd) {
@@ -930,7 +934,11 @@ function handleRoute(path) {
       const editMatch = cleanPath.match(/^\/company\/([^/]+)\/edit\/?$/);
       window.CompanySetupEdit.render('view-company', decodeURIComponent(editMatch[1]));
     } else if (navKey === 'company' && window.CompanyWorkspace) {
-      if (window.CompanySetupProgress) window.CompanySetupProgress.destroy();
+  if ((route === '/owner' || route.startsWith('/owner/')) && window.OwnerCockpitWorkspace) {
+    window.OwnerCockpitWorkspace.render('view-overview');
+    return;
+  }
+  if (window.CompanySetupProgress) window.CompanySetupProgress.destroy();
       window.CompanyWorkspace.render(cleanPath);
     } else if (navKey === 'organization' && window.OrgWorkspace) {
       window.OrgWorkspace.render('view-organization', cleanPath);

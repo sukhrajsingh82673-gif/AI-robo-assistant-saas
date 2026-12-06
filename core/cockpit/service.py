@@ -184,6 +184,43 @@ class OwnerCockpit:
             "created_at": created_at,
         }
 
+    def owner_view(self, view: str = "cockpit") -> Dict[str, Any]:
+        """Owner-facing aliases used by /api/owner/*."""
+        snapshot = self.latest_snapshot() or self.build_snapshot()
+        view = (view or "cockpit").strip("/").lower()
+        if view in ("", "cockpit", "snapshot"):
+            return snapshot
+        if view == "cash":
+            return {
+                "snapshot_id": snapshot.get("snapshot_id"),
+                "currency": snapshot.get("currency", "USD"),
+                "cash": snapshot.get("cash", 0.0),
+                "revenue": snapshot.get("revenue", 0.0),
+                "expenses": snapshot.get("expenses", 0.0),
+                "profit": snapshot.get("profit", 0.0),
+                "forecast_next_30d": snapshot.get("forecast_next_30d", snapshot.get("forecast", 0.0)),
+                "created_at": snapshot.get("created_at"),
+            }
+        if view == "decisions":
+            return {
+                "snapshot_id": snapshot["snapshot_id"],
+                "decisions": snapshot.get("decisions", []),
+                "open_decisions": snapshot.get("kpis", {}).get("open_decisions", 0),
+            }
+        if view == "autonomy":
+            decisions = snapshot.get("decisions", [])
+            return {
+                "snapshot_id": snapshot["snapshot_id"],
+                "open_decisions": snapshot.get("kpis", {}).get("open_decisions", 0),
+                "decisions_requiring_owner": decisions,
+                "controls": {
+                    "spend_requires_owner": True,
+                    "irreversible_actions_require_owner": True,
+                    "human_takeover_available": True,
+                },
+            }
+        raise KeyError(view)
+
     def latest_snapshot(self) -> Optional[Dict[str, Any]]:
         with db.get_connection() as conn:
             row = conn.execute(

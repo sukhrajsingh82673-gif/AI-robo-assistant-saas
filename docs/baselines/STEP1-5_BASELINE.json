@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "8571d7b6ef7dbc563bfb8f173956f2d6bb1350858378e5cc1eb0b8f97dc84470",
-      "size": 582453
+      "sha256": "753ab30df0f962b0df3c798ca81ee011a6608d057aa828946121fe5461d71f1c",
+      "size": 583453
     },
     "cli.py": {
       "is_symlink": false,
@@ -9277,8 +9277,8 @@
     },
     "web/app.js": {
       "is_symlink": false,
-      "sha256": "520f17ac2f26e414ddeb4fec98edbffddd5786b1ed1698ada3ef80b79bb7ed50",
-      "size": 185915
+      "sha256": "1381bb7913a4652de4b43465d0e7b338e24ea625f13f4c6dbeeb455e0edd1bbb",
+      "size": 186372
     },
     "web/app_shell.css": {
       "is_symlink": false,
@@ -9457,8 +9457,8 @@
     },
     "web/index.html": {
       "is_symlink": false,
-      "sha256": "d2a00cbf0c47b31df333754180b9fddcbd745fbfbefd8e6b56651ceedc86fd10",
-      "size": 17415
+      "sha256": "fe3cb27e6a039ceaa60c4b28f3e55b24530929672c88313822c9ea1fb44b934a",
+      "size": 17468
     },
     "web/integrations_workspace.js": {
       "is_symlink": false,

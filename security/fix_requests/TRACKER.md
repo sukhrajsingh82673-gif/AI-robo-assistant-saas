@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `42` | **Structurally Complete:** `42` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `43` | **Structurally Complete:** `43` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -47,3 +47,4 @@
 | `fix-040` | Final P3 — records folder tree and retention labels | `core/records_tree.py`, `core/enterprise_records.py`, `api_server.py`, `web/records_workspace.js`, `tests/test_final_p3_records_tree.py`, `docs/reports/FINAL_P3_RECORDS.md`, `docs/reviews/final-p3-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-041` | Final P4 — citation-mandatory AI CEO research briefs | `core/ceo_research.py`, `tests/test_final_p4_research.py`, `docs/reports/FINAL_P4_AI_CEO.md`, `docs/reviews/final-p4-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-042` | Final P6 — skill licence radar and mailbox port | `core/skill_radar.py`, `core/mailbox_port.py`, `tests/test_final_p6_skills_mailbox.py`, `docs/reports/FINAL_P6_INTEGRATIONS.md`, `docs/reviews/final-p6-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-043` | Final P7 — owner cockpit cash, decisions and autonomy views | `core/cockpit/service.py`, `api_server.py`, `web/app.js`, `web/index.html`, `web/owner_cockpit_workspace.js`, `tests/test_final_p7_owner_api.py`, `docs/reports/FINAL_P7_OWNER_COCKPIT.md`, `docs/reviews/final-p7-handoff.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
