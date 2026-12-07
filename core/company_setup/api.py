@@ -280,6 +280,19 @@ class CompanySetupAPI:
                 offset=int(_q(query, "offset", "0") or 0),
             )
 
+        if action == "history" and method == "GET":
+            service.require_company(principal, company_id)
+            from core.company_setup.profile import list_profile_history
+            return 200, {"history": list_profile_history(principal.tenant_id, company_id, limit=int(_q(query, "limit", "100") or 100))}
+
+        if action == "ceo-events" and method == "GET":
+            service.require_company(principal, company_id)
+            from core.company_setup.profile import list_ceo_events
+            return 200, {"events": list_ceo_events(principal.tenant_id, company_id, limit=int(_q(query, "limit", "50") or 50))}
+
+        if action == "websites" and third == "check" and method == "POST":
+            return 200, service.check_website_url(principal, company_id, str(body.get("url") or ""))
+
         if action == "admins":
             if method == "GET":
                 return 200, {"admins": service.list_admins(principal, company_id)}

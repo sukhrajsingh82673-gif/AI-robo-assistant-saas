@@ -616,13 +616,15 @@ def build_company_export(
     safe_company = _safe_slug(company.get("name") or company_id)
     safe_request = _safe_slug(request_id, "export")
     base_name = f"zonata-company-{safe_company}-{safe_request}"
-    folder = os.path.join(
+    from core.path_safety import safe_tenant_join
+    folder_path = safe_tenant_join(
         os.path.abspath(output_dir),
         _safe_slug(tenant_id, "tenant"),
         _safe_slug(company_id, "company"),
         safe_request,
     )
-    os.makedirs(folder, exist_ok=True, mode=0o750)
+    folder_path.mkdir(parents=True, exist_ok=True, mode=0o750)
+    folder = str(folder_path)
 
     written: List[Dict[str, Any]] = []
     for index, chunk in enumerate(chunks, start=1):

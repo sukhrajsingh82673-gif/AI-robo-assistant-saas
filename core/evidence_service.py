@@ -135,6 +135,18 @@ class EvidenceServiceV2:
             except Exception:
                 pass
 
+        from core.records_workspace import auto_file_record
+        auto_file_record(
+            tenant_id=tenant_id,
+            company_id=company_id or "comp_primary",
+            system_folder_name="Evidence",
+            record_type="evidence",
+            title=f"Evidence: {event_type}",
+            payload={"event_id": event_id, "event_type": event_type, "action_id": action_id, "current_hash": current_hash},
+            filename=f"evidence_{event_id}.json",
+            created_by="agent",
+        )
+
         return {
             "event_id": event_id,
             "event_index": next_idx,

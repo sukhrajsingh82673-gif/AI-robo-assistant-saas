@@ -486,10 +486,12 @@ def _safe_company_key(company_id: str) -> str:
 
 
 def _draft_path(tenant_id: str, company_id: str) -> str:
-    """Tenant-isolated draft location (one directory per tenant)."""
+    """Tenant-isolated draft location routed through unified safe_tenant_join."""
+    from core.path_safety import safe_tenant_join
+
     key = _safe_company_key(company_id)
     tkey = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in tenant_id or "unknown")
-    return os.path.join(BASE_DIR, "storage", "drafts", tkey, f"{key}.json")
+    return str(safe_tenant_join(os.path.join(BASE_DIR, "storage", "drafts"), tkey, f"{key}.json"))
 
 
 _MERKLE_CACHE: Dict[str, Any] = {"ts": 0.0, "value": "UNVERIFIED", "lock": __import__("threading").Lock()}
@@ -1408,12 +1410,14 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         # Google OAuth / Enterprise SSO Public Endpoints
         if path == "/api/auth/oauth/google/config":
             client_id = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
-            configured = bool(client_id)
+            client_secret = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
+            configured = bool(client_id and client_secret)
             host_header = self.headers.get("Host", "localhost")
             proto = self.headers.get("X-Forwarded-Proto", "https" if "render.com" in host_header else "http")
             callback_uri = f"{proto}://{host_header}/api/auth/oauth/google/callback"
             self._send_json({
                 "configured": configured,
+                "status": "OK" if configured else "NOT_CONFIGURED",
                 "provider": "google",
                 "client_id": client_id if configured else "",
                 "redirect_uri": callback_uri,
@@ -1509,11 +1513,8 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     }, status=403)
                     return
 
-                with db.get_connection() as conn:
-                    existing_user = conn.execute(
-                        "SELECT user_id, tenant_id, role, principal_type FROM users WHERE email = ? AND status = 'ACTIVE'",
-                        (email,)
-                    ).fetchone()
+                from core.auth import UserManager
+                existing_user = UserManager.find_active_by_normalized_email(email)
 
                 if existing_user:
                     eu = dict(existing_user)
@@ -1544,6 +1545,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     user_id = user["user_id"]
                     role = UserRole.OWNER
                     now = time.time()
+                    from core.company_tenancy import acquire_company_lock
                     with db.get_connection() as conn:
                         conn.execute(
                             """
@@ -1556,7 +1558,16 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                             """,
                             (company_id, tenant_id, f"{name} Enterprise", now)
                         )
+                        try:
+                            acquire_company_lock(conn, tenant_id, company_id)
+                        except Exception:
+                            pass
                         conn.commit()
+                    try:
+                        from core.records_workspace import RecordFolderService
+                        RecordFolderService(tenant_id, company_id).ensure_system_folders(company_id)
+                    except Exception:
+                        pass
 
                 user_data = {
                     "user_id": user_id,
@@ -2611,6 +2622,10 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         elif path == "/api/storage/artifacts/download":
             artifact_id = query_params.get("artifact_id", [""])[0]
             expiry = int(query_params.get("expiry_seconds", [3600])[0])
+            retrieved = object_store.retrieve_artifact(artifact_id, tenant_id=tenant_id)
+            if not retrieved:
+                self._send_json({"error": "Artifact not found in tenant scope", "code": "ARTIFACT_NOT_FOUND"}, status=404)
+                return
             url = object_store.generate_presigned_url(artifact_id, tenant_id=tenant_id, expiry_seconds=expiry, action="download")
             self._send_json({"artifact_id": artifact_id, "download_url": url, "expires_in": expiry})
             return
@@ -3341,8 +3356,14 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             else:
                 self._send_json({"error": "Unknown storage boundary"}, status=403)
                 return
-            file_path = doc["file_path"]
-            filename = os.path.basename(file_path)
+            from core.path_safety import PathSafetyError, assert_safe_existing_file, validate_single_segment
+            gen = DocumentGenerator()
+            try:
+                resolved_doc = assert_safe_existing_file(gen.base_dir, doc["file_path"])
+            except PathSafetyError as exc:
+                self._send_json({"error": str(exc), "code": exc.code}, status=403)
+                return
+            filename = validate_single_segment(resolved_doc.name, label="filename")
             fmt = doc.get("format", "").upper()
             mime_map = {
                 "PDF": "application/pdf",
@@ -3354,7 +3375,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 "TXT": "text/plain; charset=utf-8"
             }
             content_type = mime_map.get(fmt, "application/octet-stream")
-            with open(file_path, "rb") as f:
+            with open(resolved_doc, "rb") as f:
                 content_bytes = f.read()
             self._send_file_bytes(content_bytes, filename=filename, content_type=content_type)
             return
@@ -3809,6 +3830,17 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             )
             self._send_json(res)
             return
+
+        elif path.startswith("/api/records/folders") or path.startswith("/api/records/documents") or path == "/api/records/storage-usage":
+            from core.records_workspace import handle_records_workspace_http
+            res = handle_records_workspace_http("GET", path, query_params, None, auth_context, tenant_id, company_id)
+            if res is not None:
+                st, kind, payload = res
+                if kind == "bytes":
+                    self._send_file_bytes(payload[0], payload[1], payload[2], status=st)
+                else:
+                    self._send_json(payload, status=st)
+                return
 
         elif path.startswith("/api/records/"):
             rec_id = path.split("/")[3]
@@ -4898,12 +4930,13 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         # Public Authentication & Token Issuance Endpoints
         if path in ("/api/auth/token", "/api/auth/login"):
             try:
-                from core.auth import RateLimiter, SessionManager
+                from core.auth import RateLimiter, SessionManager, normalize_email
                 client_ip = self._get_client_ip()
                 email = req_data.get("email", "").strip().lower()
+                norm_email = normalize_email(email)
                 allowed, retry_after, axis = RateLimiter.rate_limit_ip_and_account(
                     client_ip,
-                    f"login:{email}" if email else None,
+                    f"login:{norm_email}" if norm_email else None,
                     max_ip_requests=25,
                     max_account_requests=5,
                     window_seconds=60.0
@@ -5164,12 +5197,13 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         elif path == "/api/auth/register":
             try:
-                from core.auth import RateLimiter, SessionManager, VerificationTokenManager
+                from core.auth import RateLimiter, SessionManager, VerificationTokenManager, DuplicateNormalizedEmailError, normalize_email
                 client_ip = self._get_client_ip()
                 email = req_data.get("email", "").strip().lower()
+                norm_email = normalize_email(email)
                 allowed, retry_after, axis = RateLimiter.rate_limit_ip_and_account(
                     client_ip,
-                    f"reg:{email}" if email else None,
+                    f"reg:{norm_email}" if norm_email else None,
                     max_ip_requests=10,
                     max_account_requests=3,
                     window_seconds=60.0
@@ -5222,15 +5256,12 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     self._send_json({"error": "Bad Request", "detail": "Password exceeds maximum allowed size (4096 bytes)"}, status=400)
                     return
 
-                with db.get_connection() as conn:
-                    existing_user = conn.execute(
-                        "SELECT * FROM users WHERE email = ? AND status = 'ACTIVE'",
-                        (email,)
-                    ).fetchone()
+                existing_user = UserManager.find_active_by_normalized_email(email)
 
                 if existing_user:
                     self._send_json({
                         "error": "Conflict",
+                        "code": "EMAIL_ALREADY_REGISTERED",
                         "detail": "An active account with this email already exists. Please sign in instead."
                     }, status=409)
                     return
@@ -5239,19 +5270,28 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 tenant = TenantManager.create_tenant(name=tenant_name, plan=plan)
                 tenant_id = tenant["tenant_id"]
                 company_id = f"comp_{tenant_id}"
-                user = UserManager.create_user_with_credentials(
-                    tenant_id=tenant_id,
-                    email=email,
-                    name=name,
-                    password=password,
-                    role=UserRole.OWNER,
-                    company_id=company_id,
-                    principal_type="HUMAN",
-                    email_verified=0,
-                    require_verified_email=1 if enforce_verify else 0,
-                )
+                try:
+                    user = UserManager.create_user_with_credentials(
+                        tenant_id=tenant_id,
+                        email=email,
+                        name=name,
+                        password=password,
+                        role=UserRole.OWNER,
+                        company_id=company_id,
+                        principal_type="HUMAN",
+                        email_verified=0,
+                        require_verified_email=1 if enforce_verify else 0,
+                    )
+                except DuplicateNormalizedEmailError:
+                    self._send_json({
+                        "error": "Conflict",
+                        "code": "EMAIL_ALREADY_REGISTERED",
+                        "detail": "An active account with this email already exists. Please sign in instead."
+                    }, status=409)
+                    return
 
                 now = time.time()
+                from core.company_tenancy import acquire_company_lock
                 with db.get_connection() as conn:
                     conn.execute(
                         """
@@ -5264,6 +5304,10 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                         """,
                         (company_id, tenant_id, tenant_name, country, industry, currency, tz_name, now)
                     )
+                    try:
+                        acquire_company_lock(conn, tenant_id, company_id)
+                    except Exception:
+                        pass
                     if is_pilot_mode:
                         conn.execute(
                             """
@@ -6063,6 +6107,12 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
 
             get_portfolio(tenant_id).register_company(comp)
 
+            try:
+                from core.records_workspace import RecordFolderService
+                RecordFolderService(tenant_id, comp.company_id).ensure_system_folders(comp.company_id)
+            except Exception:
+                pass
+
             # Record in Organizational Memory
             OrganizationalMemory.store_memory(
                 tenant_id=tenant_id,
@@ -6198,6 +6248,12 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     tenant_id=tenant_id
                 )
                 get_portfolio(tenant_id).register_company(comp)
+
+            try:
+                from core.records_workspace import RecordFolderService
+                RecordFolderService(tenant_id, comp.company_id).ensure_system_folders(comp.company_id)
+            except Exception:
+                pass
             else:
                 comp = companies[0]
 
@@ -6735,6 +6791,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     "detail": {"company_id": tenancy["primary_company_id"]},
                 }, status=409)
                 return
+            from core.company_tenancy import acquire_company_lock
             new_comp = get_portfolio(tenant_id).onboard_company(
                 name=c_name,
                 country=c_country,
@@ -6742,10 +6799,33 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 company_type=c_type
             )
             new_comp.status = "OPERATIONAL"
-            from core.company_tenancy import ensure_primary_company
             with db.get_connection() as conn:
-                ensure_primary_company(conn, tenant_id)
-                conn.commit()
+                try:
+                    acquire_company_lock(conn, tenant_id, new_comp.company_id)
+                    conn.commit()
+                except Exception as exc:
+                    conn.rollback()
+                    msg = str(exc).lower()
+                    if "unique" in msg or "duplicate" in msg or "constraint" in msg:
+                        try:
+                            conn.execute(
+                                "DELETE FROM companies WHERE company_id = ? AND tenant_id = ?",
+                                (new_comp.company_id, tenant_id),
+                            )
+                            conn.commit()
+                        except Exception:
+                            pass
+                        self._send_json({
+                            "error": "This login already owns a company",
+                            "code": "ONE_COMPANY_PER_LOGIN",
+                        }, status=409)
+                        return
+                    raise
+            try:
+                from core.records_workspace import RecordFolderService
+                RecordFolderService(tenant_id, new_comp.company_id).ensure_system_folders(new_comp.company_id)
+            except Exception:
+                pass
             self._send_json({"success": True, "status": "OPERATIONAL", "company": {"company_id": new_comp.company_id, "name": new_comp.name}})
             return
 
@@ -9003,6 +9083,14 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             self._send_json({"success": True, "file": fil})
             return
 
+        elif path.startswith("/api/records/folders") or path.startswith("/api/records/documents") or path == "/api/records/storage-usage":
+            from core.records_workspace import handle_records_workspace_http
+            res = handle_records_workspace_http("POST", path, query_params, req_data, auth_context, tenant_id, company_id)
+            if res is not None:
+                st, _, payload = res
+                self._send_json(payload, status=st)
+                return
+
         elif path == "/api/departments":
             if self._approver_denied(auth_context):
                 return
@@ -9036,7 +9124,9 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         elif path == "/api/reports":
             engine = EnterpriseReportsEngine(tenant_id=tenant_id)
-            rep = engine.generate_report(req_data)
+            scoped_rep = dict(req_data)
+            scoped_rep["company_id"] = company_id
+            rep = engine.generate_report(scoped_rep)
             self._send_json({"success": True, "report": rep})
             return
 
@@ -11551,6 +11641,14 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         except Exception:
             req_data = {}
 
+        if path.startswith("/api/records/folders") or path.startswith("/api/records/documents"):
+            from core.records_workspace import handle_records_workspace_http
+            res = handle_records_workspace_http("PATCH", path, urllib.parse.parse_qs(parsed.query), req_data, auth_ctx, tenant_id, company_id)
+            if res is not None:
+                st, _, payload = res
+                self._send_json(payload, status=st)
+                return
+
         if path == "/api/v1/companies" or path.startswith("/api/v1/companies/"):
             from core.company_setup.api import company_setup_api
 
@@ -11714,6 +11812,14 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             status, data, resp_headers = AgentFactoryRouter().dispatch("DELETE", path, af_headers, b"", verified_auth)
             self._send_json(data, status=status, headers=resp_headers)
             return
+
+        if path.startswith("/api/records/folders") or path.startswith("/api/records/documents"):
+            from core.records_workspace import handle_records_workspace_http
+            res = handle_records_workspace_http("DELETE", path, urllib.parse.parse_qs(parsed.query), {}, auth_ctx, tenant_id, company_id)
+            if res is not None:
+                st, _, payload = res
+                self._send_json(payload, status=st)
+                return
 
         if path == "/api/v1/companies" or path.startswith("/api/v1/companies/"):
             from core.company_setup.api import company_setup_api

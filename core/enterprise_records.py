@@ -244,6 +244,28 @@ class EnterpriseRecordsEngine:
             ))
             conn.commit()
 
+        from core.records_workspace import auto_file_record
+        folder_map = {
+            "DECISION": ("Strategy and board", "decision"),
+            "EXPENSE": ("Finance", "operation_record"),
+            "INVOICE": ("Finance", "operation_record"),
+            "REVENUE": ("Finance", "operation_record"),
+            "PAYMENT": ("Finance", "operation_record"),
+            "EMPLOYEE": ("HR and people", "document"),
+            "AUDIT": ("Compliance and risk", "evidence"),
+        }
+        sys_folder, mapped_type = folder_map.get(rtype, ("Operations", "operation_record"))
+        auto_file_record(
+            tenant_id=self.tenant_id,
+            company_id=company_id,
+            system_folder_name=sys_folder,
+            record_type=mapped_type,
+            title=title,
+            payload={"record_id": rec_id, "department": dept, "record_type": rtype, "attributes": attrs},
+            filename=f"record_{rec_id}.json",
+            created_by="agent" if str(actor_type).upper() != "HUMAN_OWNER" else "user",
+        )
+
         return self.get_record(rec_id)
 
     def _seed_default_records_if_empty(self):

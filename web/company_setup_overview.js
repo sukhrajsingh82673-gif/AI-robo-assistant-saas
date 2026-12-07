@@ -336,6 +336,7 @@
           ${this._progressCardHtml()}
           ${this._sourcesCardHtml()}
           ${this._legalCardHtml()}
+          ${this._profileSectionsCardHtml()}
           ${this._activityCardHtml()}
         </div>
 
@@ -513,6 +514,31 @@
               `).join('')}
             </ul>
           ` : `<p class="zc-section-note">${escapeHtml(t('company.overview.legal.empty'))}</p>`}
+        </section>
+      `;
+    }
+
+    _profileSectionsCardHtml() {
+      const c = this.company || {};
+      const legal = c.legal || {};
+      const taxText = Array.isArray(legal.tax_ids) && legal.tax_ids.length ? legal.tax_ids.map((x) => `${x.label}: ${x.masked}`).join(', ') : '—';
+      const lics = Array.isArray(c.licences) ? c.licences : [];
+      const locs = Array.isArray(c.locations) ? c.locations : [];
+      const webs = Array.isArray(c.websites) ? c.websites : [];
+      const socs = Array.isArray(c.social_accounts) ? c.social_accounts : [];
+      const tools = Array.isArray(c.tools) ? c.tools : [];
+      return `
+        <section class="zc-overview-card">
+          <h2 class="zc-section-title">Company Profile &amp; Registrations</h2>
+          <dl class="zc-overview-list">
+            <div><dt>Legal entity</dt><dd>${escapeHtml(legal.legal_name || '—')}</dd></div>
+            <div><dt>Tax IDs</dt><dd>${escapeHtml(taxText)}</dd></div>
+            <div><dt>Licences</dt><dd>${lics.length} (${lics.map((l) => `${escapeHtml(l.licence_type)} · exp ${escapeHtml(l.expiry_date || 'none')}`).join('; ') || 'none'})</dd></div>
+            <div><dt>Locations</dt><dd>${locs.length}</dd></div>
+            <div><dt>Websites</dt><dd>${webs.map((w) => `${escapeHtml(w.purpose)}: ${escapeHtml(w.reachability_status || 'UNCHECKED')}`).join(', ') || '—'}</dd></div>
+            <div><dt>Social accounts</dt><dd>${socs.map((s) => `${escapeHtml(s.platform)} (${escapeHtml(s.access_mode)})`).join(', ') || '—'}</dd></div>
+            <div><dt>Tools</dt><dd>${tools.map((tItem) => escapeHtml(tItem.name)).join(', ') || '—'}</dd></div>
+          </dl>
         </section>
       `;
     }

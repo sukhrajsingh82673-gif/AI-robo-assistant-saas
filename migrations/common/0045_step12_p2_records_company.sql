@@ -1,0 +1,198 @@
+-- Prompt 02: Records Folder System, Normalized Identity & Tenant Company Locks, Editable Company Profile (SQLite / Common)
+
+CREATE TABLE IF NOT EXISTS record_folders (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    company_id TEXT NOT NULL DEFAULT 'comp_primary',
+    parent_id TEXT,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'user',
+    sort INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL DEFAULT 'system',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    deleted_at REAL
+);
+
+CREATE INDEX IF NOT EXISTS idx_record_folders_tenant_parent
+    ON record_folders(tenant_id, company_id, parent_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_record_folders_sibling_unique
+    ON record_folders(tenant_id, company_id, COALESCE(parent_id, ''), lower(name))
+    WHERE deleted_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS record_documents (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    company_id TEXT NOT NULL DEFAULT 'comp_primary',
+    folder_id TEXT NOT NULL,
+    record_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    metadata TEXT NOT NULL DEFAULT '{}',
+    current_version INTEGER NOT NULL DEFAULT 1,
+    retention_until REAL,
+    classification TEXT NOT NULL DEFAULT 'INTERNAL',
+    content_text TEXT DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT 'user',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    deleted_at REAL
+);
+
+CREATE INDEX IF NOT EXISTS idx_record_documents_folder
+    ON record_documents(tenant_id, company_id, folder_id);
+
+CREATE INDEX IF NOT EXISTS idx_record_documents_type
+    ON record_documents(tenant_id, company_id, record_type);
+
+CREATE TABLE IF NOT EXISTS record_versions (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    document_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    storage_key TEXT NOT NULL,
+    storage_provider TEXT NOT NULL DEFAULT 'local',
+    sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    mime TEXT NOT NULL DEFAULT 'application/octet-stream',
+    filename TEXT NOT NULL DEFAULT '',
+    uploaded_by TEXT NOT NULL DEFAULT 'user',
+    created_at REAL NOT NULL,
+    UNIQUE(document_id, version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_record_versions_doc
+    ON record_versions(tenant_id, document_id, version);
+
+CREATE TABLE IF NOT EXISTS user_normalized_emails (
+    normalized_email TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL UNIQUE,
+    tenant_id TEXT NOT NULL,
+    raw_email TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tenant_company_locks (
+    tenant_id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL UNIQUE,
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS company_profile_sections (
+    company_id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    legal_json TEXT NOT NULL DEFAULT '{}',
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS company_licences (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    company_id TEXT NOT NULL,
+    licence_type TEXT NOT NULL,
+    number TEXT NOT NULL DEFAULT '',
+    issuer TEXT NOT NULL DEFAULT '',
+    issue_date TEXT NOT NULL DEFAULT '',
+    expiry_date TEXT NOT NULL DEFAULT '',
+    record_document_id TEXT,
+    status TEXT NOT NULL DEFAULT 'ACTIVE',
+    reminders_json TEXT NOT NULL DEFAULT '[]',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_company_licences_tenant
+    ON company_licences(tenant_id, company_id, expiry_date);
+
+CREATE TABLE IF NOT EXISTS company_locations (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    company_id TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL,
+    location_type TEXT NOT NULL DEFAULT 'HEAD_OFFICE',
+    contact TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS company_websites (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    company_id TEXT NOT NULL,
+    url TEXT NOT NULL,
+    purpose TEXT NOT NULL DEFAULT 'main_site',
+    reachability_status TEXT NOT NULL DEFAULT 'UNCHECKED',
+    http_status INTEGER,
+    last_checked_at REAL,
+    error_detail TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS company_social_accounts (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    company_id TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    handle TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    access_mode TEXT NOT NULL DEFAULT 'read_only',
+    secret_ref TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS company_brand_assets (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    company_id TEXT NOT NULL,
+    asset_kind TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    value_text TEXT NOT NULL DEFAULT '',
+    record_document_id TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS company_tools (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    company_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    purpose TEXT NOT NULL DEFAULT '',
+    owner TEXT NOT NULL DEFAULT '',
+    link TEXT NOT NULL DEFAULT '',
+    secret_ref TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS company_profile_history (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    company_id TEXT NOT NULL,
+    section TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    field_name TEXT NOT NULL,
+    old_value TEXT,
+    new_value TEXT,
+    created_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_company_profile_history_tenant
+    ON company_profile_history(tenant_id, company_id, created_at);
+
+CREATE TABLE IF NOT EXISTS company_ceo_events (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    company_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    changed_fields_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'PENDING_REPLAN',
+    created_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_company_ceo_events_tenant
+    ON company_ceo_events(tenant_id, company_id, created_at);

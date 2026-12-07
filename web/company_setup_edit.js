@@ -124,9 +124,22 @@
       if (container && container.querySelector('[data-company-edit]')) this._render();
     }
 
+    _authHeaders() {
+      const hdrs = { 'Content-Type': 'application/json' };
+      try {
+        const m = String(document.cookie || '').match(/(?:^|;\s*)zonata_csrf_token=([^;]+)/);
+        if (m && m[1]) hdrs['X-CSRF-Token'] = decodeURIComponent(m[1]);
+      } catch (err) {}
+      try {
+        const tok = typeof localStorage !== 'undefined' && localStorage.getItem('zonata_token');
+        if (tok) hdrs['Authorization'] = `Bearer ${tok}`;
+      } catch (err) {}
+      return hdrs;
+    }
+
     async _get(path) {
       try {
-        const response = await fetch(path);
+        const response = await fetch(path, { credentials: 'same-origin', headers: this._authHeaders() });
         let data = {};
         try { data = await response.json(); } catch (err) { data = {}; }
         return { ok: response.ok, status: response.status, data };
@@ -139,7 +152,8 @@
       try {
         const response = await fetch(path, {
           method,
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          headers: this._authHeaders(),
           body: body === undefined ? undefined : JSON.stringify(body)
         });
         let data = {};
@@ -208,7 +222,14 @@
         budget_currency: budget.currency || company.currency || 'INR',
         timeline: company.timeline || '',
         setup_notes: company.setup_notes || '',
-        assets: Array.isArray(company.assets) ? company.assets.join('\n') : ''
+        assets: Array.isArray(company.assets) ? company.assets.join('\n') : '',
+        legal: company.legal && typeof company.legal === 'object' ? Object.assign({}, company.legal) : {},
+        licences: Array.isArray(company.licences) ? company.licences.slice() : [],
+        locations: Array.isArray(company.locations) ? company.locations.slice() : [],
+        websites: Array.isArray(company.websites) ? company.websites.slice() : [],
+        social_accounts: Array.isArray(company.social_accounts) ? company.social_accounts.slice() : [],
+        brand_assets: Array.isArray(company.brand_assets) ? company.brand_assets.slice() : [],
+        tools: Array.isArray(company.tools) ? company.tools.slice() : []
       };
     }
 
@@ -386,6 +407,8 @@
             ${this._field('assets', t('company.create.assets.label'), { hint: t('company.create.assets.hint'), multiline: true, rows: 3 })}
           </section>
 
+          ${this._extendedSectionsHtml()}
+
           <div class="zc-form-actions">
             <button type="button" class="zc-button zc-button-quiet" id="zcEditCancel">${escapeHtml(t('common.cancel'))}</button>
             <button type="button" class="zc-button zc-button-primary" id="zcEditSave"${this.saving ? ' disabled' : ''}>
@@ -436,6 +459,102 @@
           ${hintHtml}
           ${errorHtml}
         </div>
+      `;
+    }
+
+    _extendedSectionsHtml() {
+      const legal = this.data.legal || {};
+      const taxMasked = Array.isArray(legal.tax_ids) && legal.tax_ids[0] ? (legal.tax_ids[0].masked || '') : '';
+      const locs = Array.isArray(this.data.locations) ? this.data.locations : [];
+      const lics = Array.isArray(this.data.licences) ? this.data.licences : [];
+      const webs = Array.isArray(this.data.websites) ? this.data.websites : [];
+      const socs = Array.isArray(this.data.social_accounts) ? this.data.social_accounts : [];
+      const brds = Array.isArray(this.data.brand_assets) ? this.data.brand_assets : [];
+      const tools = Array.isArray(this.data.tools) ? this.data.tools : [];
+      return `
+        <section class="zc-form-section" aria-labelledby="zcEditLegalSec">
+          <h2 class="zc-section-title" id="zcEditLegalSec">Legal &amp; Registration</h2>
+          <div class="zc-field-row">
+            <div class="zc-field"><label class="zc-label" for="zcExtLegalName">Legal Name</label>
+              <input class="zc-input" id="zcExtLegalName" data-ext-legal="legal_name" value="${escapeHtml(legal.legal_name || '')}" /></div>
+            <div class="zc-field"><label class="zc-label" for="zcExtRegNo">Registration Number</label>
+              <input class="zc-input" id="zcExtRegNo" data-ext-legal="registration_number" value="${escapeHtml(legal.registration_number || '')}" /></div>
+          </div>
+          <div class="zc-field-row zc-field-row-three">
+            <div class="zc-field"><label class="zc-label" for="zcExtTaxId">Tax ID / GSTIN ${taxMasked ? `<span class="zc-optional">(${escapeHtml(taxMasked)})</span>` : ''}</label>
+              <input class="zc-input" id="zcExtTaxId" data-ext-tax="value" placeholder="Encrypted in vault; masked on read" value="" /></div>
+            <div class="zc-field"><label class="zc-label" for="zcExtIncDate">Incorporation Date</label>
+              <input class="zc-input" id="zcExtIncDate" type="date" data-ext-legal="incorporation_date" value="${escapeHtml(legal.incorporation_date || '')}" /></div>
+            <div class="zc-field"><label class="zc-label" for="zcExtIncCountry">Incorporation Country</label>
+              <input class="zc-input" id="zcExtIncCountry" data-ext-legal="incorporation_country" value="${escapeHtml(legal.incorporation_country || '')}" /></div>
+          </div>
+        </section>
+
+        <section class="zc-form-section" aria-labelledby="zcEditLicSec">
+          <h2 class="zc-section-title" id="zcEditLicSec">Licences &amp; Permits (${lics.length})</h2>
+          <p class="zc-section-note">Saved files go to Records → Legal and licences with 30/14/7-day expiry reminders.</p>
+          ${lics.map((l, idx) => `
+            <div class="zc-field-row zc-field-row-three" data-ext-lic-row="${idx}">
+              <input class="zc-input" placeholder="Type (e.g. FSSAI)" data-ext-list="licences" data-idx="${idx}" data-k="licence_type" value="${escapeHtml(l.licence_type || '')}" />
+              <input class="zc-input" placeholder="Issuer & Number" data-ext-list="licences" data-idx="${idx}" data-k="number" value="${escapeHtml(l.number || '')}" />
+              <input class="zc-input" type="date" data-ext-list="licences" data-idx="${idx}" data-k="expiry_date" value="${escapeHtml(l.expiry_date || '')}" />
+            </div>
+          `).join('')}
+          <button type="button" class="zc-button zc-button-quiet" data-ext-add="licences">+ Add licence</button>
+        </section>
+
+        <section class="zc-form-section" aria-labelledby="zcEditLocSec">
+          <h2 class="zc-section-title" id="zcEditLocSec">Locations (${locs.length})</h2>
+          ${locs.map((loc, idx) => `
+            <div class="zc-field-row zc-field-row-three">
+              <input class="zc-input" placeholder="Label" data-ext-list="locations" data-idx="${idx}" data-k="label" value="${escapeHtml(loc.label || '')}" />
+              <input class="zc-input" placeholder="Address" data-ext-list="locations" data-idx="${idx}" data-k="address" value="${escapeHtml(loc.address || '')}" />
+              <input class="zc-input" placeholder="Contact" data-ext-list="locations" data-idx="${idx}" data-k="contact" value="${escapeHtml(loc.contact || '')}" />
+            </div>
+          `).join('')}
+          <button type="button" class="zc-button zc-button-quiet" data-ext-add="locations">+ Add location</button>
+        </section>
+
+        <section class="zc-form-section" aria-labelledby="zcEditWebSec">
+          <h2 class="zc-section-title" id="zcEditWebSec">Websites (${webs.length})</h2>
+          ${webs.map((w, idx) => `
+            <div class="zc-field-row zc-field-row-three">
+              <input class="zc-input" type="url" placeholder="https://..." data-ext-list="websites" data-idx="${idx}" data-k="url" value="${escapeHtml(w.url || '')}" />
+              <select class="zc-input zc-select" data-ext-list="websites" data-idx="${idx}" data-k="purpose">
+                ${['main_site', 'booking', 'shop', 'blog', 'support', 'other'].map((p) => `<option value="${p}"${w.purpose === p ? ' selected' : ''}>${p}</option>`).join('')}
+              </select>
+              <span class="zc-pill zc-pill-neutral">${escapeHtml(w.reachability_status || 'UNCHECKED')}</span>
+            </div>
+          `).join('')}
+          <button type="button" class="zc-button zc-button-quiet" data-ext-add="websites">+ Add website</button>
+        </section>
+
+        <section class="zc-form-section" aria-labelledby="zcEditSocSec">
+          <h2 class="zc-section-title" id="zcEditSocSec">Social &amp; Marketing Accounts (${socs.length})</h2>
+          <p class="zc-section-note">Credentials encrypt directly into Settings Vault. <code>co_worker_posts</code> requires raised autonomy (A2+).</p>
+          ${socs.map((s, idx) => `
+            <div class="zc-field-row zc-field-row-three">
+              <input class="zc-input" placeholder="Platform (instagram, linkedin...)" data-ext-list="social_accounts" data-idx="${idx}" data-k="platform" value="${escapeHtml(s.platform || '')}" />
+              <input class="zc-input" placeholder="Handle (@brand)" data-ext-list="social_accounts" data-idx="${idx}" data-k="handle" value="${escapeHtml(s.handle || '')}" />
+              <select class="zc-input zc-select" data-ext-list="social_accounts" data-idx="${idx}" data-k="access_mode">
+                ${['read_only', 'co_worker_drafts', 'co_worker_posts'].map((m) => `<option value="${m}"${s.access_mode === m ? ' selected' : ''}>${m}</option>`).join('')}
+              </select>
+            </div>
+          `).join('')}
+          <button type="button" class="zc-button zc-button-quiet" data-ext-add="social_accounts">+ Add social account</button>
+        </section>
+
+        <section class="zc-form-section" aria-labelledby="zcEditBrandSec">
+          <h2 class="zc-section-title" id="zcEditBrandSec">Brand Assets &amp; Tools (${brds.length} assets · ${tools.length} tools)</h2>
+          ${tools.map((tool, idx) => `
+            <div class="zc-field-row zc-field-row-three">
+              <input class="zc-input" placeholder="Tool name" data-ext-list="tools" data-idx="${idx}" data-k="name" value="${escapeHtml(tool.name || '')}" />
+              <input class="zc-input" placeholder="Purpose" data-ext-list="tools" data-idx="${idx}" data-k="purpose" value="${escapeHtml(tool.purpose || '')}" />
+              <input class="zc-input" placeholder="Owner" data-ext-list="tools" data-idx="${idx}" data-k="owner" value="${escapeHtml(tool.owner || '')}" />
+            </div>
+          `).join('')}
+          <button type="button" class="zc-button zc-button-quiet" data-ext-add="tools">+ Add tool</button>
+        </section>
       `;
     }
 
@@ -523,6 +642,44 @@
       });
       const add = container.querySelector('#zcConnectionAdd');
       if (add) add.addEventListener('click', () => this.addConnection());
+      container.querySelectorAll('[data-ext-add]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const listKey = btn.getAttribute('data-ext-add');
+          if (!Array.isArray(this.data[listKey])) this.data[listKey] = [];
+          const blanks = {
+            licences: { licence_type: '', number: '', issuer: '', issue_date: '', expiry_date: '' },
+            locations: { label: '', address: '', location_type: 'BRANCH', contact: '' },
+            websites: { url: '', purpose: 'main_site' },
+            social_accounts: { platform: 'instagram', handle: '', url: '', access_mode: 'read_only' },
+            tools: { name: '', purpose: '', owner: '', link: '' },
+          };
+          this.data[listKey].push(blanks[listKey] || {});
+          this._render();
+        });
+      });
+      container.querySelectorAll('[data-ext-legal]').forEach((el) => {
+        el.addEventListener('input', () => {
+          if (!this.data.legal) this.data.legal = {};
+          this.data.legal[el.getAttribute('data-ext-legal')] = el.value;
+        });
+      });
+      container.querySelectorAll('[data-ext-tax]').forEach((el) => {
+        el.addEventListener('input', () => {
+          if (!this.data.legal) this.data.legal = {};
+          this.data.legal.tax_ids = el.value ? [{ label: 'TAX_ID', value: el.value }] : [];
+        });
+      });
+      container.querySelectorAll('[data-ext-list]').forEach((el) => {
+        const evt = el.tagName === 'SELECT' ? 'change' : 'input';
+        el.addEventListener(evt, () => {
+          const listKey = el.getAttribute('data-ext-list');
+          const idx = Number(el.getAttribute('data-idx'));
+          const k = el.getAttribute('data-k');
+          if (Array.isArray(this.data[listKey]) && this.data[listKey][idx]) {
+            this.data[listKey][idx][k] = el.value;
+          }
+        });
+      });
     }
 
     _onInput(event) {
@@ -625,7 +782,14 @@
         },
         timeline: String(this.data.timeline || '').trim(),
         setup_notes: String(this.data.setup_notes || '').trim(),
-        assets
+        assets,
+        legal: this.data.legal || {},
+        licences: Array.isArray(this.data.licences) ? this.data.licences : [],
+        locations: Array.isArray(this.data.locations) ? this.data.locations : [],
+        websites: Array.isArray(this.data.websites) ? this.data.websites : [],
+        social_accounts: Array.isArray(this.data.social_accounts) ? this.data.social_accounts : [],
+        brand_assets: Array.isArray(this.data.brand_assets) ? this.data.brand_assets : [],
+        tools: Array.isArray(this.data.tools) ? this.data.tools : []
       };
     }
 
@@ -675,6 +839,8 @@
             .replace(/\./g, '_');
           if (item.message) this.errors[field || 'name'] = item.message;
         });
+      } else if (code === 'AUTONOMY_REQUIRED') {
+        this.notice = { tone: 'error', text: data.error || 'Raising autonomy (A2+) is required for co_worker_posts.' };
       } else if (code === 'FORBIDDEN') {
         this.error = { code, message: t('company.edit.error.forbidden') };
         return;

@@ -44,7 +44,7 @@ from core.company_setup.status import (
     validate_transition,
 )
 from core.db import db
-from core.company_tenancy import company_state, ensure_primary_company, rollback_primary
+from core.company_tenancy import acquire_company_lock, company_state, ensure_primary_company, release_company_lock, rollback_primary
 
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 URL_RE = re.compile(r"^https?://[^\s<>\"']{3,2048}$", re.IGNORECASE)
@@ -269,6 +269,13 @@ class CompanySetupService:
             "created_by": record.get("created_by"),
             "deleted_at": record.get("deleted_at"),
         }
+        try:
+            from core.company_setup.profile import read_profile_sections
+            cid = company.get("id")
+            if cid:
+                company.update(read_profile_sections(self.tenant_id, cid))
+        except Exception:
+            pass
         return company
 
     # -------------------------------------------------------------- listing
@@ -729,61 +736,86 @@ class CompanySetupService:
         defaults = self._preference_defaults()
         currency = values.get("revenue_currency") or defaults["currency"]
         with db.get_connection() as conn:
-            conn.execute(
-                """
-                INSERT INTO companies (
-                    company_id, tenant_id, name, country, industry, company_type, status,
-                    currency, timezone, revenue, cost, contribution, understanding_pct,
-                    operating_rules, baseline_summary, created_at,
-                    title, description, owner_name, owner_email, owner_role, created_by,
-                    updated_at, website, business_model, revenue_amount, revenue_currency,
-                    revenue_period, readiness_score, target_customers, budget_amount,
-                    budget_currency, timeline, setup_notes, assets
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    company_id,
-                    self.tenant_id,
-                    values.get("name") or "Untitled company",
-                    values.get("country") or "IN",
-                    values.get("industry") or "General Business",
-                    company_type,
-                    CompanyStatus.DRAFT,
-                    currency,
-                    values.get("timezone") or defaults["timezone"],
-                    values.get("revenue_amount") or 0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    _json_dump([]),
-                    None,
-                    now,
-                    values.get("title") or "",
-                    values.get("description") or "",
-                    values.get("owner_name") or "",
-                    values.get("owner_email") or "",
-                    values.get("owner_role") or "",
-                    principal.user_id,
-                    now,
-                    values.get("website") or "",
-                    values.get("business_model") or "",
-                    values.get("revenue_amount"),
-                    values.get("revenue_currency") or "",
-                    values.get("revenue_period") or "",
-                    0.0,
-                    values.get("target_customers") or "",
-                    values.get("budget_amount"),
-                    values.get("budget_currency") or "",
-                    values.get("timeline") or "",
-                    values.get("setup_notes") or "",
-                    _json_dump(values.get("assets") or []),
-                ),
-            )
-            conn.commit()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO companies (
+                        company_id, tenant_id, name, country, industry, company_type, status,
+                        currency, timezone, revenue, cost, contribution, understanding_pct,
+                        operating_rules, baseline_summary, created_at,
+                        title, description, owner_name, owner_email, owner_role, created_by,
+                        updated_at, website, business_model, revenue_amount, revenue_currency,
+                        revenue_period, readiness_score, target_customers, budget_amount,
+                        budget_currency, timeline, setup_notes, assets
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        company_id,
+                        self.tenant_id,
+                        values.get("name") or "Untitled company",
+                        values.get("country") or "IN",
+                        values.get("industry") or "General Business",
+                        company_type,
+                        CompanyStatus.DRAFT,
+                        currency,
+                        values.get("timezone") or defaults["timezone"],
+                        values.get("revenue_amount") or 0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        _json_dump([]),
+                        None,
+                        now,
+                        values.get("title") or "",
+                        values.get("description") or "",
+                        values.get("owner_name") or "",
+                        values.get("owner_email") or "",
+                        values.get("owner_role") or "",
+                        principal.user_id,
+                        now,
+                        values.get("website") or "",
+                        values.get("business_model") or "",
+                        values.get("revenue_amount"),
+                        values.get("revenue_currency") or "",
+                        values.get("revenue_period") or "",
+                        0.0,
+                        values.get("target_customers") or "",
+                        values.get("budget_amount"),
+                        values.get("budget_currency") or "",
+                        values.get("timeline") or "",
+                        values.get("setup_notes") or "",
+                        _json_dump(values.get("assets") or []),
+                    ),
+                )
+                acquire_company_lock(conn, self.tenant_id, company_id)
+                conn.commit()
+            except Exception as exc:
+                conn.rollback()
+                msg = str(exc).lower()
+                if "unique" in msg or "duplicate" in msg or "constraint" in msg:
+                    raise CompanySetupError(
+                        "ONE_COMPANY_PER_LOGIN",
+                        "This login already owns a company. One login can own exactly one company.",
+                        status=409,
+                    ) from exc
+                raise
 
-        with db.get_connection() as conn:
-            ensure_primary_company(conn, self.tenant_id)
-            conn.commit()
+        try:
+            from core.records_workspace import RecordFolderService
+            RecordFolderService(self.tenant_id, company_id).ensure_system_folders(company_id)
+        except Exception:
+            pass
+
+        try:
+            from core.company_setup.profile import CompanyProfileError, apply_profile_sections
+            apply_profile_sections(
+                tenant_id=self.tenant_id,
+                company_id=company_id,
+                actor_id=principal.user_id,
+                payload=payload,
+            )
+        except CompanyProfileError as exc:
+            raise CompanySetupError(exc.code, exc.message, status=exc.status, detail=exc.detail) from exc
 
         audit.record_event(
             self.tenant_id,
@@ -844,11 +876,29 @@ class CompanySetupService:
                     detail={"duplicate_of": duplicate, "allow_duplicate": True},
                 )
 
+        from core.company_setup.profile import (
+            CompanyProfileError,
+            apply_profile_sections,
+            emit_ceo_replan_event,
+            record_profile_history_fields,
+        )
+
+        try:
+            ext_changed = apply_profile_sections(
+                tenant_id=self.tenant_id,
+                company_id=company_id,
+                actor_id=principal.user_id,
+                payload=payload,
+            )
+        except CompanyProfileError as exc:
+            raise CompanySetupError(exc.code, exc.message, status=exc.status, detail=exc.detail) from exc
+
         now = _now()
         defaults = self._preference_defaults()
         build = self.get_build(company_id)
         build_running = bool(build and build.get("phase_state") == "RUNNING")
-        changed = []
+        changed = list(ext_changed)
+        core_diffs = []
         with db.get_connection() as conn:
             conn.execute(
                 """
@@ -891,9 +941,26 @@ class CompanySetupService:
             )
             conn.commit()
 
-        for field in ("name", "title", "description", "country", "industry"):
-            if str(values.get(field) or "") != str(record.get(field) or ""):
+        for field in ("name", "title", "description", "country", "industry", "website", "business_model"):
+            old_v = str(record.get(field) or "")
+            new_v = str(values.get(field) or "")
+            if new_v != old_v:
                 changed.append(field)
+                core_diffs.append((field, old_v, new_v))
+        if core_diffs:
+            record_profile_history_fields(
+                tenant_id=self.tenant_id,
+                company_id=company_id,
+                actor_id=principal.user_id,
+                changes=core_diffs,
+            )
+        if changed:
+            emit_ceo_replan_event(
+                tenant_id=self.tenant_id,
+                company_id=company_id,
+                changed_fields=changed,
+                actor_id=principal.user_id,
+            )
 
         audit.record_event(
             self.tenant_id,
@@ -1033,6 +1100,7 @@ class CompanySetupService:
             # Drafts may target an existing company in this tenant only.
             self._require_company(company_id)
         body = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
+        safe_body = audit._scrub(body) if isinstance(body, dict) else body
         company_type = str(payload.get("company_type") or payload.get("type") or "").upper() or None
         now = _now()
         with db.get_connection() as conn:
@@ -1045,7 +1113,7 @@ class CompanySetupService:
                     raise CompanySetupError("DRAFT_NOT_FOUND", "Draft not found", status=404)
                 conn.execute(
                     "UPDATE company_drafts SET payload = ?, company_type = ?, company_id = ?, updated_at = ? WHERE draft_id = ?",
-                    (_json_dump(body), company_type, company_id, now, draft_id),
+                    (_json_dump(safe_body), company_type, company_id, now, draft_id),
                 )
             else:
                 draft_id = f"drf_{uuid.uuid4().hex[:12]}"
@@ -1055,7 +1123,7 @@ class CompanySetupService:
                         (draft_id, tenant_id, company_id, user_id, company_type, payload, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (draft_id, self.tenant_id, company_id, principal.user_id, company_type, _json_dump(body), now, now),
+                    (draft_id, self.tenant_id, company_id, principal.user_id, company_type, _json_dump(safe_body), now, now),
                 )
             conn.commit()
         return {"draft_id": draft_id, "updated_at": now, "company_id": company_id}
@@ -2795,6 +2863,20 @@ class CompanySetupService:
             },
         )
         self._seal_export_evidence(company_id, job_id, principal, export)
+        try:
+            from core.records_workspace import auto_file_record
+            auto_file_record(
+                tenant_id=self.tenant_id,
+                company_id=company_id,
+                system_folder_name="Exports",
+                record_type="data_record",
+                title=f"Company Export {export.get('filename') or job_id}",
+                payload={"job_id": job_id, "sha256": export.get("sha256"), "size_bytes": export.get("size_bytes")},
+                filename=str(export.get("filename") or f"export_{job_id}.zip"),
+                created_by="system",
+            )
+        except Exception:
+            pass
         job_dict = self._serialize_export_job(row)
         return {
             "job_id": job_id,
@@ -3064,22 +3146,37 @@ class CompanySetupService:
         )
         return {"cancelled": True, "company_status": normalize_status(restore_to or previous_status)}
 
+    def check_website_url(self, principal: Principal, company_id: str, url: str) -> Dict[str, Any]:
+        self._require_company(company_id)
+        granted = self._granted(company_id, principal.user_id)
+        assert_can_edit(principal, self.tenant_id, granted=granted)
+        from core.company_setup.profile import check_website_reachability
+        return check_website_reachability(url)
+
     def _export_file_path(self, request: Dict[str, Any]) -> str:
+        from core.company_setup.export import _safe_slug
+        from core.path_safety import PathSafetyError, safe_tenant_join
+
         base = self._export_base_dir()
         ref = str(request.get("export_ref") or "")
         if not ref:
             raise CompanySetupError("EXPORT_NOT_READY", "No company export is available yet", status=409)
-        candidate = os.path.realpath(os.path.join(base, ref))
-        base_real = os.path.realpath(base)
-        if candidate != base_real and not candidate.startswith(base_real + os.sep):
-            raise CompanySetupError("EXPORT_NOT_FOUND", "The export file is not available", status=404)
-        if not os.path.isfile(candidate):
+        rel_parts = [s for s in ref.replace("\\", "/").split("/") if s]
+        try:
+            expected_slug = _safe_slug(self.tenant_id, "tenant")
+            if rel_parts and rel_parts[0] in (self.tenant_id, expected_slug) and len(rel_parts) >= 2:
+                candidate = safe_tenant_join(base, rel_parts[0], *rel_parts[1:])
+            else:
+                candidate = safe_tenant_join(base, expected_slug, *rel_parts)
+        except PathSafetyError as exc:
+            raise CompanySetupError("EXPORT_NOT_FOUND", "The export file is not available", status=404) from exc
+        if not candidate.is_file():
             raise CompanySetupError(
                 "EXPORT_NOT_FOUND",
                 "The export file is no longer on this deployment",
                 status=410,
             )
-        return candidate
+        return str(candidate)
 
     def download_export_file(self, principal: Principal, company_id: str) -> Dict[str, Any]:
         record = self._require_company(company_id, include_deleted=True)
@@ -3282,10 +3379,13 @@ class CompanySetupService:
             base = DocumentGenerator().base_dir
         except Exception:
             base = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "storage"))
-        target = os.path.realpath(os.path.join(base, "companies", safe_id))
-        root = os.path.realpath(os.path.join(base, "companies"))
-        if target.startswith(root + os.sep) and os.path.isdir(target):
-            shutil.rmtree(target, ignore_errors=True)
+        try:
+            from core.path_safety import safe_tenant_join
+            target_p = safe_tenant_join(os.path.join(base, "companies"), safe_id, "__purge_probe__").parent
+            if target_p.is_dir():
+                shutil.rmtree(str(target_p), ignore_errors=True)
+        except Exception:
+            pass
 
     def _stop_company_work(self, company_id: str, principal: Principal) -> bool:
         cancelled = False
@@ -3352,6 +3452,7 @@ class CompanySetupService:
                 "purge_blocked_reason = NULL WHERE request_id = ? AND tenant_id = ?",
                 (now, now, request_id, self.tenant_id),
             )
+            release_company_lock(conn, self.tenant_id, company_id)
             conn.commit()
         self._refresh_portfolio()
         audit.record_event(

@@ -1,0 +1,859 @@
+"""Prompt 02 Acceptance Suite (B1-B11 + Safe-Join Traversal/Symlink Tests).
+
+Calls the real running HTTP server (ThreadingHTTPServer + RoboAssistantRequestHandler)
+against an isolated temporary SQLite database. Tests B1-B11 are written first
+(fail-first before implementation).
+"""
+
+from __future__ import annotations
+
+import base64
+import datetime
+import hashlib
+import os
+import pathlib
+import socket
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+
+from core.db import configure_isolated_test_db, db
+
+
+EXPECTED_SYSTEM_FOLDERS = [
+    "Company profile",
+    "Legal and licences",
+    "Finance",
+    "HR and people",
+    "Operations",
+    "Sales and marketing",
+    "Technology",
+    "Compliance and risk",
+    "Strategy and board",
+    "SOP library",
+    "KRA and KPI",
+    "Training",
+    "Reports",
+    "Agents and employees",
+    "Evidence",
+    "Exports",
+]
+
+EICAR_BYTES = (
+    b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+)
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _http(base: str, method: str, path: str, payload=None, headers=None):
+    import json
+
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    req_headers = {"Content-Type": "application/json", **(headers or {})}
+    req = urllib.request.Request(f"{base}{path}", data=data, method=method, headers=req_headers)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            raw = resp.read()
+            ctype = resp.headers.get("Content-Type", "")
+            body = json.loads(raw.decode("utf-8")) if "application/json" in ctype else raw
+            return resp.status, dict(resp.headers), body
+    except urllib.error.HTTPError as exc:
+        raw = exc.read()
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except Exception:
+            body = raw
+        return exc.code, dict(exc.headers), body
+
+
+class SafeJoinUnitTests(unittest.TestCase):
+    """Mandatory unit tests for single safe_tenant_join helper."""
+
+    def test_safe_join_accepts_nested_tenant_path_and_rejects_traversal_abs_symlink(self):
+        from core.path_safety import PathSafetyError, safe_tenant_join
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp) / "storage_root"
+            base.mkdir(parents=True, exist_ok=True)
+
+            good = safe_tenant_join(base, "tnt_alpha", "comp_1", "records", "file_v1.txt")
+            expected_root = (base.resolve() / "tnt_alpha").resolve()
+            self.assertTrue(good.is_relative_to(expected_root))
+
+            # Reject '..' segments (both Unix and Windows style) and escape attempts
+            for bad in (
+                ("../tnt_beta/secret.txt",),
+                ("comp_1", "..", "..", "etc", "passwd"),
+                ("foo\\..\\bar",),
+                ("/etc/passwd",),
+                ("comp_1", "/abs/path.txt"),
+                ("bad\x00name.txt",),
+            ):
+                with self.assertRaises(PathSafetyError, msg=f"Must reject {bad!r}"):
+                    safe_tenant_join(base, "tnt_alpha", *bad)
+
+            # Reject symlinks along tenant dir or inside tenant subtree
+            outside = pathlib.Path(tmp) / "outside_secret.txt"
+            outside.write_text("SECRET", encoding="utf-8")
+            tenant_dir = base / "tnt_alpha"
+            tenant_dir.mkdir(parents=True, exist_ok=True)
+            link_path = tenant_dir / "escape_link"
+            try:
+                os.symlink(str(outside), str(link_path))
+            except (OSError, NotImplementedError):
+                return
+            with self.assertRaises(PathSafetyError):
+                safe_tenant_join(base, "tnt_alpha", "escape_link")
+            with self.assertRaises(PathSafetyError):
+                safe_tenant_join(base, "tnt_alpha", "escape_link", "child.txt")
+
+            # Also verify assert_safe_existing_file rejects internal symlinks before .resolve()
+            from core.path_safety import assert_safe_existing_file
+            real_inner = tenant_dir / "real_sub"
+            real_inner.mkdir(parents=True, exist_ok=True)
+            (real_inner / "doc.txt").write_text("hi", encoding="utf-8")
+            internal_sym = tenant_dir / "sym_sub"
+            os.symlink(str(real_inner), str(internal_sym))
+            with self.assertRaises(PathSafetyError):
+                assert_safe_existing_file(base, internal_sym / "doc.txt", tenant_id="tnt_alpha")
+
+
+class Prompt02RecordsCompanyHTTPTests(unittest.TestCase):
+    """B1-B11 real HTTP acceptance tests against ThreadingHTTPServer."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp_dir = tempfile.TemporaryDirectory(prefix="zonata_p02_")
+        cls.db_path = os.path.join(cls.tmp_dir.name, "p02.db")
+        cls.storage_dir = os.path.join(cls.tmp_dir.name, "obj_store")
+        os.makedirs(cls.storage_dir, exist_ok=True)
+
+        cls.prev_env = {k: os.environ.get(k) for k in (
+            "ZONATA_TEST_MODE", "ZONATA_PUBLIC_GA_MODE", "ZONATA_STORAGE_BACKEND",
+            "ZONATA_LOCAL_STORAGE_DIR", "ZONATA_ALLOW_LOCAL_STORAGE_DEV",
+            "APP_ENV", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "S3_ENDPOINT",
+            "ZONATA_SETTINGS_MASTER_KEY", "ZONATA_SETTINGS_KEY_FILE",
+            "ZONATA_AUTH_SECRET",
+        )}
+        os.environ["ZONATA_TEST_MODE"] = "1"
+        os.environ["ZONATA_PUBLIC_GA_MODE"] = "1"
+        os.environ["ZONATA_STORAGE_BACKEND"] = "local"
+        os.environ["ZONATA_LOCAL_STORAGE_DIR"] = cls.storage_dir
+        os.environ["ZONATA_ALLOW_LOCAL_STORAGE_DEV"] = "1"
+        os.environ["APP_ENV"] = "test"
+        os.environ["ZONATA_SETTINGS_MASTER_KEY"] = hashlib.sha256(b"p02_master_secret_for_tests").hexdigest()
+        os.environ["ZONATA_SETTINGS_KEY_FILE"] = os.path.join(cls.tmp_dir.name, ".settings_master_key")
+        os.environ["ZONATA_AUTH_SECRET"] = hashlib.sha256(b"p02_auth_secret_for_tests").hexdigest()
+        os.environ.pop("GOOGLE_CLIENT_ID", None)
+        os.environ.pop("GOOGLE_CLIENT_SECRET", None)
+        os.environ.pop("S3_ENDPOINT", None)
+
+        configure_isolated_test_db(cls.db_path)
+
+        from http.server import ThreadingHTTPServer
+        from api_server import RoboAssistantRequestHandler
+
+        cls.port = _free_port()
+        cls.base_url = f"http://127.0.0.1:{cls.port}"
+        cls.server = ThreadingHTTPServer(("127.0.0.1", cls.port), RoboAssistantRequestHandler)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        for k, v in cls.prev_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        cls.tmp_dir.cleanup()
+
+    def _register(self, prefix: str, email: str | None = None):
+        em = email or f"{prefix}_{uuid.uuid4().hex[:6]}@example.com"
+        status, _, body = _http(
+            self.base_url,
+            "POST",
+            "/api/auth/register",
+            {"email": em, "password": "Password123!", "name": prefix.title()},
+        )
+        self.assertIn(status, (200, 201), f"register failed ({status}): {body}")
+        token = body.get("access_token") or (body.get("session") or {}).get("access_token")
+        headers = {"Authorization": f"Bearer {token}"}
+        # If register auto-created a company, inspect companies first; else let caller create
+        return {
+            "email": em,
+            "token": token,
+            "headers": headers,
+            "tenant_id": body.get("tenant_id"),
+            "user_id": body.get("user_id"),
+            "company_id": body.get("company_id"),
+        }
+
+    def _clean_tenant_create_company(self, prefix: str, name: str):
+        """Create a fresh tenant+owner WITHOUT a pre-existing company so /api/v1/companies creates the 1st."""
+        from core.auth import TenantManager, UserManager, UserRole, SessionManager
+
+        tenant = TenantManager.create_tenant(name=f"{prefix} Tenant", plan="ENTERPRISE")
+        tid = tenant["tenant_id"]
+        em = f"{prefix}_{uuid.uuid4().hex[:6]}@example.com"
+        user = UserManager.create_user_with_credentials(
+            tenant_id=tid,
+            email=em,
+            name=prefix.title(),
+            password="Password123!",
+            role=UserRole.OWNER,
+            company_id=f"comp_{tid}",
+            email_verified=1,
+        )
+        sess = SessionManager.create_session(
+            {
+                "user_id": user["user_id"],
+                "tenant_id": tid,
+                "company_id": f"comp_{tid}",
+                "email": em,
+                "name": prefix.title(),
+                "role": UserRole.OWNER,
+                "principal_type": "HUMAN",
+                "permissions": ["*"],
+            },
+            auth_method="password",
+        )
+        headers = {"Authorization": f"Bearer {sess['access_token']}"}
+        st, _, created = _http(
+            self.base_url,
+            "POST",
+            "/api/v1/companies",
+            {"name": name, "type": "NEW", "country": "IN", "industry": "Hospitality"},
+            headers=headers,
+        )
+        self.assertEqual(st, 201, f"create company failed ({st}): {created}")
+        cid = created["company"]["id"] if "company" in created else created["id"]
+        return {"tenant_id": tid, "user_id": user["user_id"], "company_id": cid, "headers": headers, "email": em}
+
+    # ------------------------------------------------------------------ B1-B6
+    def test_B1_folders_versions_restore_move_search_soft_delete(self):
+        ctx = self._clean_tenant_create_company("b1", "Alpha Records Co")
+        cid, hdrs = ctx["company_id"], ctx["headers"]
+
+        # 16 system folders auto-created
+        st, _, tree = _http(self.base_url, "GET", f"/api/records/folders?company_id={cid}", headers=hdrs)
+        self.assertEqual(st, 200, tree)
+        flat_names = [f["name"] for f in tree.get("folders", [])]
+        for expected in EXPECTED_SYSTEM_FOLDERS:
+            self.assertIn(expected, flat_names, f"Missing system folder {expected}: {flat_names}")
+
+        # System folder cannot be renamed or deleted
+        ops_folder = next(f for f in tree["folders"] if f["name"] == "Operations")
+        st_ren, _, body_ren = _http(
+            self.base_url, "PATCH", f"/api/records/folders/{ops_folder['id']}",
+            {"name": "RenamedOps"}, headers=hdrs,
+        )
+        self.assertEqual(st_ren, 403, body_ren)
+        self.assertEqual(body_ren.get("code"), "SYSTEM_FOLDER_IMMUTABLE")
+
+        st_del, _, body_del = _http(
+            self.base_url, "DELETE", f"/api/records/folders/{ops_folder['id']}", headers=hdrs,
+        )
+        self.assertEqual(st_del, 403, body_del)
+
+        # Nested folders: Operations -> Daily Logs -> Shift A
+        st, _, f1 = _http(
+            self.base_url, "POST", "/api/records/folders",
+            {"company_id": cid, "parent_id": ops_folder["id"], "name": "Daily Logs"}, headers=hdrs,
+        )
+        self.assertEqual(st, 201, f1)
+        st, _, f2 = _http(
+            self.base_url, "POST", "/api/records/folders",
+            {"company_id": cid, "parent_id": f1["folder"]["id"], "name": "Shift A"}, headers=hdrs,
+        )
+        self.assertEqual(st, 201, f2)
+        shift_id = f2["folder"]["id"]
+
+        # Breadcrumbs verify deep nesting
+        st, _, bc = _http(self.base_url, "GET", f"/api/records/folders/{shift_id}/breadcrumbs", headers=hdrs)
+        self.assertEqual(st, 200, bc)
+        self.assertEqual([b["name"] for b in bc["breadcrumbs"]], ["Operations", "Daily Logs", "Shift A"])
+
+        # Upload file -> v1
+        v1_bytes = b"Shift A initial log contents\nLine 2 searchable keyword ZONATA_V1"
+        st, _, up1 = _http(
+            self.base_url,
+            "POST",
+            "/api/records/documents",
+            {
+                "company_id": cid,
+                "folder_id": shift_id,
+                "record_type": "operation_record",
+                "title": "Shift A Log",
+                "filename": "shift_a.txt",
+                "mime": "text/plain",
+                "content_base64": base64.b64encode(v1_bytes).decode("ascii"),
+            },
+            headers=hdrs,
+        )
+        self.assertEqual(st, 201, up1)
+        doc_id = up1["document"]["id"]
+        self.assertEqual(up1["document"]["current_version"], 1)
+
+        # Upload v2
+        v2_bytes = b"Shift A updated v2 contents\nNew line ZONATA_V2"
+        st, _, up2 = _http(
+            self.base_url,
+            "POST",
+            f"/api/records/documents/{doc_id}/versions",
+            {
+                "filename": "shift_a_v2.txt",
+                "mime": "text/plain",
+                "content_base64": base64.b64encode(v2_bytes).decode("ascii"),
+            },
+            headers=hdrs,
+        )
+        self.assertEqual(st, 201, up2)
+        self.assertEqual(up2["document"]["current_version"], 2)
+
+        # Restore v1 -> current download returns v1 bytes
+        st, _, rst = _http(
+            self.base_url,
+            "POST",
+            f"/api/records/documents/{doc_id}/versions/1/restore",
+            {},
+            headers=hdrs,
+        )
+        self.assertEqual(st, 200, rst)
+        st, _, dl = _http(self.base_url, "GET", f"/api/records/documents/{doc_id}/download", headers=hdrs)
+        self.assertEqual(st, 200)
+        self.assertEqual(dl, v1_bytes)
+
+        # Rename & move to Reports folder
+        reports_folder = next(f for f in tree["folders"] if f["name"] == "Reports")
+        st, _, mv = _http(
+            self.base_url,
+            "PATCH",
+            f"/api/records/documents/{doc_id}",
+            {"title": "Shift A Audited Log", "folder_id": reports_folder["id"]},
+            headers=hdrs,
+        )
+        self.assertEqual(st, 200, mv)
+        self.assertEqual(mv["document"]["title"], "Shift A Audited Log")
+        self.assertEqual(mv["document"]["folder_id"], reports_folder["id"])
+
+        # Search by keyword in extracted text
+        st, _, srch = _http(
+            self.base_url,
+            "GET",
+            f"/api/records/documents?company_id={cid}&q=ZONATA_V1",
+            headers=hdrs,
+        )
+        self.assertEqual(st, 200, srch)
+        self.assertTrue(any(d["id"] == doc_id for d in srch["documents"]))
+
+        # Storage usage tracks uploaded bytes
+        st, _, quota = _http(self.base_url, "GET", f"/api/records/storage-usage?company_id={cid}", headers=hdrs)
+        self.assertEqual(st, 200, quota)
+        self.assertGreaterEqual(quota["used_bytes"], len(v1_bytes) + len(v2_bytes))
+
+        # Soft-delete -> hidden & has retention_until
+        st, _, sdel = _http(self.base_url, "DELETE", f"/api/records/documents/{doc_id}", headers=hdrs)
+        self.assertEqual(st, 200, sdel)
+        self.assertIsNotNone(sdel["document"]["deleted_at"])
+        self.assertGreater(sdel["document"]["retention_until"], 0)
+        st, _, list_after = _http(
+            self.base_url, "GET", f"/api/records/documents?company_id={cid}", headers=hdrs
+        )
+        self.assertFalse(any(d["id"] == doc_id for d in list_after["documents"]))
+
+    def test_B2_path_traversal_and_abs_paths_refused_over_http(self):
+        ctx = self._clean_tenant_create_company("b2", "Traversal Test Co")
+        cid, hdrs = ctx["company_id"], ctx["headers"]
+        st, _, tree = _http(self.base_url, "GET", f"/api/records/folders?company_id={cid}", headers=hdrs)
+        ops = next(f for f in tree["folders"] if f["name"] == "Operations")
+
+        for bad_name in ("../escape", "..", "/etc/passwd", "sub\\..\\escape"):
+            st, _, body = _http(
+                self.base_url,
+                "POST",
+                "/api/records/folders",
+                {"company_id": cid, "parent_id": ops["id"], "name": bad_name},
+                headers=hdrs,
+            )
+            self.assertEqual(st, 400, f"Must reject folder name {bad_name!r}: {body}")
+
+        for bad_fname in ("../../evil.txt", "/etc/shadow", "a\\..\\b.txt"):
+            st, _, body = _http(
+                self.base_url,
+                "POST",
+                "/api/records/documents",
+                {
+                    "company_id": cid,
+                    "folder_id": ops["id"],
+                    "record_type": "document",
+                    "title": "Bad Path Doc",
+                    "filename": bad_fname,
+                    "mime": "text/plain",
+                    "content_base64": base64.b64encode(b"hello").decode("ascii"),
+                },
+                headers=hdrs,
+            )
+            self.assertEqual(st, 400, f"Must reject filename {bad_fname!r}: {body}")
+
+    def test_B3_cross_tenant_isolation(self):
+        a = self._clean_tenant_create_company("b3a", "Tenant A Co")
+        b = self._clean_tenant_create_company("b3b", "Tenant B Co")
+        st, _, tree_a = _http(self.base_url, "GET", f"/api/records/folders?company_id={a['company_id']}", headers=a["headers"])
+        ops_a = next(f for f in tree_a["folders"] if f["name"] == "Operations")
+
+        st, _, doc_a = _http(
+            self.base_url,
+            "POST",
+            "/api/records/documents",
+            {
+                "company_id": a["company_id"],
+                "folder_id": ops_a["id"],
+                "record_type": "document",
+                "title": "Confidential A",
+                "filename": "secret_a.txt",
+                "content_base64": base64.b64encode(b"top secret A").decode("ascii"),
+            },
+            headers=a["headers"],
+        )
+        self.assertEqual(st, 201, doc_a)
+        doc_a_id = doc_a["document"]["id"]
+
+        for method, path, body in (
+            ("GET", f"/api/records/documents/{doc_a_id}", None),
+            ("GET", f"/api/records/documents/{doc_a_id}/download", None),
+            ("PATCH", f"/api/records/documents/{doc_a_id}", {"title": "Hijacked"}),
+            ("DELETE", f"/api/records/documents/{doc_a_id}", None),
+            ("POST", "/api/records/folders", {"company_id": a["company_id"], "parent_id": ops_a["id"], "name": "Intruder"}),
+        ):
+            st_x, _, _ = _http(self.base_url, method, path, body, headers=b["headers"])
+            self.assertIn(st_x, (403, 404), f"Cross-tenant {method} {path} returned {st_x}")
+
+    def test_B4_staging_without_storage_returns_not_configured(self):
+        ctx = self._clean_tenant_create_company("b4", "Staging Storage Check")
+        st, _, tree = _http(self.base_url, "GET", f"/api/records/folders?company_id={ctx['company_id']}", headers=ctx["headers"])
+        ops = next(f for f in tree["folders"] if f["name"] == "Operations")
+
+        with mock.patch.dict(os.environ, {"APP_ENV": "staging", "ZONATA_ALLOW_LOCAL_STORAGE_DEV": "0"}, clear=False):
+            os.environ.pop("S3_ENDPOINT", None)
+            os.environ.pop("R2_ENDPOINT", None)
+            os.environ.pop("ZONATA_STORAGE_BACKEND", None)
+            st_login, _, lbody = _http(
+                self.base_url,
+                "POST",
+                "/api/auth/login",
+                {"email": ctx["email"], "password": "Password123!"},
+            )
+            self.assertEqual(st_login, 200, lbody)
+            tok = lbody.get("token") or lbody.get("access_token")
+            self.assertTrue(tok, lbody)
+            staging_hdrs = {"Authorization": f"Bearer {tok}"}
+            st_up, _, body = _http(
+                self.base_url,
+                "POST",
+                "/api/records/documents",
+                {
+                    "company_id": ctx["company_id"],
+                    "folder_id": ops["id"],
+                    "record_type": "document",
+                    "title": "Unconfigured Test",
+                    "filename": "test.txt",
+                    "content_base64": base64.b64encode(b"data").decode("ascii"),
+                },
+                headers=staging_hdrs,
+            )
+        self.assertEqual(st_up, 503, body)
+        self.assertEqual(body.get("status"), "NOT_CONFIGURED")
+
+    def test_B5_eicar_antivirus_refuses_and_stores_no_bytes(self):
+        ctx = self._clean_tenant_create_company("b5", "AV Check Co")
+        st, _, tree = _http(self.base_url, "GET", f"/api/records/folders?company_id={ctx['company_id']}", headers=ctx["headers"])
+        ops = next(f for f in tree["folders"] if f["name"] == "Operations")
+
+        st_up, _, body = _http(
+            self.base_url,
+            "POST",
+            "/api/records/documents",
+            {
+                "company_id": ctx["company_id"],
+                "folder_id": ops["id"],
+                "record_type": "document",
+                "title": "Infected Upload",
+                "filename": "eicar.txt",
+                "content_base64": base64.b64encode(EICAR_BYTES).decode("ascii"),
+            },
+            headers=ctx["headers"],
+        )
+        self.assertEqual(st_up, 422, body)
+        self.assertEqual(body.get("code"), "ANTIVIRUS_INFECTED")
+        eicar_sha = hashlib.sha256(EICAR_BYTES).hexdigest()
+        with db.get_connection() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM record_versions WHERE tenant_id = ? AND sha256 = ?",
+                (ctx["tenant_id"], eicar_sha),
+            ).fetchone()
+        self.assertIsNone(row, "Infected bytes must not appear in record_versions")
+
+    def test_B6_oversized_upload_refused(self):
+        ctx = self._clean_tenant_create_company("b6", "Size Limit Co")
+        st, _, tree = _http(self.base_url, "GET", f"/api/records/folders?company_id={ctx['company_id']}", headers=ctx["headers"])
+        ops = next(f for f in tree["folders"] if f["name"] == "Operations")
+
+        # Temporarily lower max upload limit to 1 KB via Settings / env helper for deterministic fast HTTP test,
+        # AND test large payload enforcement (> cap -> 413 FILE_TOO_LARGE)
+        oversized = b"X" * (2 * 1024)
+        with mock.patch.dict(os.environ, {"ZONATA_MAX_UPLOAD_BYTES": "1024"}):
+            st_up, _, body = _http(
+                self.base_url,
+                "POST",
+                "/api/records/documents",
+                {
+                    "company_id": ctx["company_id"],
+                    "folder_id": ops["id"],
+                    "record_type": "file",
+                    "title": "Too Big File",
+                    "filename": "big.bin",
+                    "content_base64": base64.b64encode(oversized).decode("ascii"),
+                },
+                headers=ctx["headers"],
+            )
+        self.assertEqual(st_up, 413, body)
+        self.assertEqual(body.get("code"), "FILE_TOO_LARGE")
+
+    # ------------------------------------------------------------------ B7-B8
+    def test_B7_concurrent_double_create_company_enforced_in_db(self):
+        from core.auth import TenantManager, UserManager, UserRole, SessionManager
+
+        tenant = TenantManager.create_tenant(name="Concurrent Test Tenant", plan="ENTERPRISE")
+        tid = tenant["tenant_id"]
+        user = UserManager.create_user_with_credentials(
+            tenant_id=tid,
+            email=f"race_{uuid.uuid4().hex[:6]}@example.com",
+            name="Racer",
+            password="Password123!",
+            role=UserRole.OWNER,
+            company_id=f"comp_{tid}",
+            email_verified=1,
+        )
+        sess = SessionManager.create_session(
+            {
+                "user_id": user["user_id"],
+                "tenant_id": tid,
+                "company_id": f"comp_{tid}",
+                "email": user["email"],
+                "name": "Racer",
+                "role": UserRole.OWNER,
+                "principal_type": "HUMAN",
+                "permissions": ["*"],
+            },
+            auth_method="password",
+        )
+        hdrs = {"Authorization": f"Bearer {sess['access_token']}"}
+        barrier = threading.Barrier(2)
+
+        def _create(idx: int):
+            barrier.wait(timeout=5)
+            return _http(
+                self.base_url,
+                "POST",
+                "/api/v1/companies",
+                {"name": f"Race Co {idx}", "type": "NEW", "country": "IN"},
+                headers=hdrs,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            r1, r2 = list(pool.map(_create, [1, 2]))
+
+        statuses = sorted([r1[0], r2[0]])
+        self.assertEqual(statuses, [201, 409], f"Expected [201, 409], got {r1}, {r2}")
+        conflict_body = r1[2] if r1[0] == 409 else r2[2]
+        self.assertEqual(conflict_body.get("code"), "ONE_COMPANY_PER_LOGIN")
+
+        with db.get_connection() as conn:
+            cnt = conn.execute(
+                "SELECT COUNT(*) FROM companies WHERE tenant_id = ? AND status <> 'DELETED'",
+                (tid,),
+            ).fetchone()[0]
+        self.assertEqual(cnt, 1)
+
+    def test_B8_gmail_normalization_and_google_oauth_status(self):
+        tag = uuid.uuid4().hex[:6]
+        primary_email = f"a.b+{tag}@gmail.com"
+        alias_email = f"ab+{tag}@googlemail.com"
+        dot_only = f"ab@gmail.com"
+
+        st1, _, b1 = _http(
+            self.base_url,
+            "POST",
+            "/api/auth/register",
+            {"email": primary_email, "password": "Password123!", "name": "Gmail Owner"},
+        )
+        self.assertIn(st1, (200, 201), b1)
+
+        # Duplicate via alias (stripping dots + '+' and googlemail->gmail) blocked with 409
+        st2, _, b2 = _http(
+            self.base_url,
+            "POST",
+            "/api/auth/register",
+            {"email": alias_email, "password": "Password123!", "name": "Dup Gmail"},
+        )
+        self.assertEqual(st2, 409, b2)
+
+        # Login with dotless googlemail alias resolves to same user & tenant
+        st_login, _, b_login = _http(
+            self.base_url,
+            "POST",
+            "/api/auth/login",
+            {"email": f"ab+other{tag}@gmail.com", "password": "Password123!"},
+        )
+        self.assertEqual(st_login, 200, b_login)
+        t1 = (b1.get("user") or {}).get("tenant_id")
+        t_login = (b_login.get("user") or {}).get("tenant_id")
+        self.assertTrue(t1, b1)
+        self.assertEqual(t_login, t1, b_login)
+
+        # Google OAuth unset -> honest NOT_CONFIGURED
+        st_cfg, _, cfg = _http(self.base_url, "GET", "/api/auth/oauth/google/config")
+        self.assertEqual(st_cfg, 200, cfg)
+        self.assertFalse(cfg.get("configured"))
+        self.assertEqual(cfg.get("status"), "NOT_CONFIGURED")
+
+    # ------------------------------------------------------------------ B9-B11
+    def test_B9_B10_B11_editable_company_cockpit_autonomy_secrets_history_ceo_event(self):
+        ctx = self._clean_tenant_create_company("b9", "Hospitality Prime")
+        cid, tid, hdrs = ctx["company_id"], ctx["tenant_id"], ctx["headers"]
+
+        expiring_date = (datetime.date.today() + datetime.timedelta(days=10)).isoformat()
+        raw_secret = "ig_super_secret_token_987654321"
+        raw_tax = "27AABCU9603R1ZM"
+
+        # First: co_worker_posts refused at default low autonomy (A0) -> B10
+        st_bad_social, _, bad_social = _http(
+            self.base_url,
+            "PATCH",
+            f"/api/v1/companies/{cid}",
+            {
+                "social_accounts": [
+                    {
+                        "platform": "instagram",
+                        "handle": "@primehotel",
+                        "url": "https://instagram.com/primehotel",
+                        "access_mode": "co_worker_posts",
+                        "credential_token": raw_secret,
+                    }
+                ]
+            },
+            headers=hdrs,
+        )
+        self.assertEqual(st_bad_social, 403, bad_social)
+        self.assertEqual(bad_social.get("code"), "AUTONOMY_REQUIRED")
+
+        # Update with valid read_only social, legal (masked tax id), licence expiring in 10d, locations, websites, brand assets, tools
+        st_ok, _, updated = _http(
+            self.base_url,
+            "PATCH",
+            f"/api/v1/companies/{cid}",
+            {
+                "legal": {
+                    "legal_name": "Hospitality Prime Pvt Ltd",
+                    "registration_number": "U55101MH2024PTC123456",
+                    "tax_ids": [{"label": "GSTIN", "value": raw_tax}],
+                    "incorporation_date": "2024-01-15",
+                    "incorporation_country": "IN",
+                },
+                "licences": [
+                    {
+                        "licence_type": "FSSAI Food Licence",
+                        "number": "11524001000123",
+                        "issuer": "FSSAI India",
+                        "issue_date": "2025-01-01",
+                        "expiry_date": expiring_date,
+                        "file": {
+                            "filename": "fssai_cert.pdf",
+                            "mime": "application/pdf",
+                            "content_base64": base64.b64encode(b"%PDF-1.4 fssai licence").decode("ascii"),
+                        },
+                    }
+                ],
+                "locations": [
+                    {"label": "HQ", "address": "12 Marine Drive, Mumbai", "location_type": "HEAD_OFFICE", "contact": "+91-22-0000"}
+                ],
+                "websites": [
+                    {"url": f"{self.base_url}/api/health", "purpose": "main_site"}
+                ],
+                "social_accounts": [
+                    {
+                        "platform": "instagram",
+                        "handle": "@primehotel",
+                        "url": "https://instagram.com/primehotel",
+                        "access_mode": "read_only",
+                        "credential_token": raw_secret,
+                    }
+                ],
+                "brand_assets": [
+                    {
+                        "asset_kind": "colour",
+                        "label": "Primary Gold",
+                        "value_text": "#C89D54",
+                    },
+                    {
+                        "asset_kind": "logo",
+                        "label": "Primary Logo",
+                        "file": {
+                            "filename": "logo.png",
+                            "mime": "image/png",
+                            "content_base64": base64.b64encode(b"\x89PNG\r\n\x1a\nfakelogo").decode("ascii"),
+                        },
+                    },
+                ],
+                "tools": [
+                    {"name": "CloudBeds PMS", "purpose": "Property Management", "owner": "Ops Lead", "link": "https://cloudbeds.example.com"}
+                ],
+            },
+            headers=hdrs,
+        )
+        self.assertEqual(st_ok, 200, updated)
+        comp = updated.get("company") or updated
+
+        # Tax ID masked & secret never stored in company payload -> B10
+        serialized_text = str(comp)
+        self.assertNotIn(raw_tax, serialized_text)
+        self.assertNotIn(raw_secret, serialized_text)
+        self.assertTrue(comp["legal"]["tax_ids"][0]["masked"].endswith("R1ZM"))
+        self.assertTrue(comp["social_accounts"][0]["secret_ref"])
+
+        # Licence doc saved into Records -> Legal and licences -> B9
+        lic = comp["licences"][0]
+        self.assertTrue(lic["record_document_id"])
+        self.assertEqual(sorted(lic["reminders_days"]), [7, 14, 30])
+        st_doc, _, rec_doc = _http(
+            self.base_url, "GET", f"/api/records/documents/{lic['record_document_id']}", headers=hdrs
+        )
+        self.assertEqual(st_doc, 200, rec_doc)
+
+        # Website reachability check ran cleanly
+        self.assertEqual(comp["websites"][0]["reachability_status"], "REACHABLE")
+
+        # Owner cockpit surfaces expiring licence -> B9
+        from core.cockpit.service import OwnerCockpit
+        snap = OwnerCockpit(tid, cid).build_snapshot()
+        self.assertTrue(
+            any(r.get("type") == "EXPIRING_LICENCE" for r in snap.get("risks", [])),
+            f"Expected EXPIRING_LICENCE risk in cockpit snapshot: {snap}",
+        )
+
+        # Audit history + AI CEO event emitted -> B11
+        st_hist, _, hist = _http(self.base_url, "GET", f"/api/v1/companies/{cid}/history", headers=hdrs)
+        self.assertEqual(st_hist, 200, hist)
+        self.assertGreaterEqual(len(hist.get("history", [])), 1)
+        self.assertNotIn(raw_secret, str(hist))
+        self.assertNotIn(raw_tax, str(hist))
+
+        st_ev, _, evs = _http(self.base_url, "GET", f"/api/v1/companies/{cid}/ceo-events", headers=hdrs)
+        self.assertEqual(st_ev, 200, evs)
+        self.assertGreaterEqual(len(evs.get("events", [])), 1)
+
+        # Raise autonomy -> co_worker_posts now allowed -> B10
+        from core.autonomy_ladder import AutonomyLadder
+        AutonomyLadder()._persist_state(tid, "company_coworker", "A3", {"reason": "owner elevated"})
+        st_posts, _, posts_res = _http(
+            self.base_url,
+            "PATCH",
+            f"/api/v1/companies/{cid}",
+            {
+                "social_accounts": [
+                    {
+                        "platform": "instagram",
+                        "handle": "@primehotel",
+                        "url": "https://instagram.com/primehotel",
+                        "access_mode": "co_worker_posts",
+                    }
+                ]
+            },
+            headers=hdrs,
+        )
+        self.assertEqual(st_posts, 200, posts_res)
+        p_comp = posts_res.get("company") or posts_res
+        self.assertEqual(p_comp["social_accounts"][0]["access_mode"], "co_worker_posts")
+
+        # Verify agent auto-filing works for Operations, Reports, SOP library, Strategy and board, Evidence, Exports
+        from core.enterprise_records import EnterpriseRecordsEngine
+        EnterpriseRecordsEngine(tid).create_record({
+            "company_id": cid,
+            "department": "Executive",
+            "record_type": "DECISION",
+            "title": "Board Q1 Strategy Decision",
+            "actor_type": "AI_AGENT",
+        })
+        from core.enterprise_reports import EnterpriseReportsEngine
+        EnterpriseReportsEngine(tid).generate_report({
+            "company_id": cid,
+            "title": "Weekly Occupancy BI Report",
+        })
+        st_search, _, docs_all = _http(
+            self.base_url, "GET", f"/api/records/documents?company_id={cid}", headers=hdrs
+        )
+        self.assertEqual(st_search, 200, docs_all)
+        titles = {d["title"] for d in docs_all["documents"]}
+        self.assertIn("Board Q1 Strategy Decision", titles)
+        self.assertIn("Weekly Occupancy BI Report", titles)
+
+    def test_security_hardening_invariants(self):
+        from core.company_setup.profile import mask_sensitive
+        from core.ports.antivirus import resolve_antivirus_provider
+
+        self.assertEqual(mask_sensitive("12345"), "****")
+        self.assertEqual(mask_sensitive("12345678").endswith("5678"), True)
+
+        with mock.patch.dict(os.environ, {"APP_ENV": "staging", "ZONATA_TEST_MODE": "1"}, clear=False):
+            os.environ.pop("CLAMAV_HOST", None)
+            self.assertEqual(resolve_antivirus_provider().provider_name, "not_configured")
+
+        with mock.patch.dict(os.environ, {"GOOGLE_CLIENT_ID": "cid-only"}, clear=False):
+            os.environ.pop("GOOGLE_CLIENT_SECRET", None)
+            st, _, cfg = _http(self.base_url, "GET", "/api/auth/oauth/google/config")
+            self.assertEqual(st, 200, cfg)
+            self.assertEqual(cfg.get("status"), "NOT_CONFIGURED")
+
+        # Observer role cannot mutate records
+        from core.auth import TenantManager, UserManager, UserRole, SessionManager
+        t = TenantManager.create_tenant(name="Obs Tenant", plan="ENTERPRISE")
+        obs = UserManager.create_user_with_credentials(
+            tenant_id=t["tenant_id"],
+            email=f"obs_{uuid.uuid4().hex[:6]}@example.com",
+            name="Observer",
+            password="Password123!",
+            role="OBSERVER",
+            company_id="comp_obs",
+            email_verified=1,
+        )
+        sess = SessionManager.create_session(
+            {"user_id": obs["user_id"], "tenant_id": t["tenant_id"], "company_id": "comp_obs", "email": obs["email"], "role": "OBSERVER", "principal_type": "HUMAN", "permissions": ["read"]},
+            auth_method="password",
+        )
+        st_obs, _, body_obs = _http(
+            self.base_url, "POST", "/api/records/folders",
+            {"company_id": "comp_obs", "name": "NoPerm"},
+            headers={"Authorization": f"Bearer {sess['access_token']}"},
+        )
+        self.assertEqual(st_obs, 403, body_obs)
+
+
+if __name__ == "__main__":
+    unittest.main()

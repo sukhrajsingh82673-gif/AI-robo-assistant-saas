@@ -9,9 +9,12 @@ Implements OpenCode Step 1D.1:
 """
 
 from __future__ import annotations
+import datetime
 import hashlib
+import hmac
 import json
 import os
+import pathlib
 import time
 import urllib.error
 import urllib.parse
@@ -19,6 +22,12 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.path_safety import (
+    PathSafetyError,
+    safe_tenant_join,
+    validate_relative_key,
+    validate_single_segment,
+)
 from core.ports.base import (
     Port,
     PortStatus,
@@ -55,18 +64,86 @@ class StoragePort(Port):
 
 
 class SeaweedFSS3Provider(StoragePort):
-    """Real S3-compatible object store adapter backed by SeaweedFS."""
+    """Real S3/R2-compatible object store adapter (supports unsigned SeaweedFS & AWS SigV4)."""
 
     def __init__(self, endpoint_url: Optional[str] = None):
-        endpoint = endpoint_url or os.environ.get("S3_ENDPOINT", "http://localhost:8333")
+        endpoint = (
+            endpoint_url
+            or os.environ.get("S3_ENDPOINT")
+            or os.environ.get("R2_ENDPOINT")
+            or "http://localhost:8333"
+        )
         self.endpoint = endpoint.rstrip("/")
+        self.access_key = (
+            os.environ.get("S3_ACCESS_KEY_ID")
+            or os.environ.get("R2_ACCESS_KEY_ID")
+            or ""
+        ).strip()
+        self.secret_key = (
+            os.environ.get("S3_SECRET_ACCESS_KEY")
+            or os.environ.get("R2_SECRET_ACCESS_KEY")
+            or ""
+        ).strip()
+        self.region = (os.environ.get("S3_REGION") or os.environ.get("R2_REGION") or "auto").strip()
         super().__init__(provider_name="seaweedfs_s3", sandbox=False)
 
     def _url(self, bucket: str, key: str = "") -> str:
-        clean_key = key.lstrip("/")
-        if clean_key:
-            return f"{self.endpoint}/{bucket}/{clean_key}"
-        return f"{self.endpoint}/{bucket}"
+        clean_bucket = validate_single_segment(bucket, label="bucket")
+        if key:
+            clean_key = validate_relative_key(key)
+            return f"{self.endpoint}/{clean_bucket}/{clean_key}"
+        return f"{self.endpoint}/{clean_bucket}"
+
+    def _signed_headers(
+        self,
+        method: str,
+        target_url: str,
+        payload_hash: str,
+        extra: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, str]:
+        headers: Dict[str, str] = dict(extra or {})
+        if not (self.access_key and self.secret_key):
+            return headers
+        parsed = urllib.parse.urlparse(target_url)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+        date_stamp = now.strftime("%Y%m%d")
+        headers["x-amz-date"] = amz_date
+        headers["x-amz-content-sha256"] = payload_hash
+        headers["host"] = parsed.netloc
+        canon_map = {k.lower(): v.strip() for k, v in headers.items()}
+        signed_keys = sorted(canon_map)
+        canonical_headers = "".join(f"{k}:{canon_map[k]}\n" for k in signed_keys)
+        signed_headers = ";".join(signed_keys)
+        canonical_request = "\n".join([
+            method.upper(),
+            parsed.path or "/",
+            parsed.query or "",
+            canonical_headers,
+            signed_headers,
+            payload_hash,
+        ])
+        scope = f"{date_stamp}/{self.region}/s3/aws4_request"
+        string_to_sign = "\n".join([
+            "AWS4-HMAC-SHA256",
+            amz_date,
+            scope,
+            hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
+        ])
+
+        def _sign(key_bytes: bytes, msg: str) -> bytes:
+            return hmac.new(key_bytes, msg.encode("utf-8"), hashlib.sha256).digest()
+
+        k_date = _sign(f"AWS4{self.secret_key}".encode("utf-8"), date_stamp)
+        k_region = _sign(k_date, self.region)
+        k_service = _sign(k_region, "s3")
+        k_signing = _sign(k_service, "aws4_request")
+        sig = hmac.new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+        headers["Authorization"] = (
+            f"AWS4-HMAC-SHA256 Credential={self.access_key}/{scope}, "
+            f"SignedHeaders={signed_headers}, Signature={sig}"
+        )
+        return headers
 
     def probe(self) -> ProviderResult:
         t0 = time.perf_counter()
@@ -126,21 +203,32 @@ class SeaweedFSS3Provider(StoragePort):
 
         try:
             # 1. HTTP PUT upload
+            put_headers = self._signed_headers(
+                "PUT",
+                target_url,
+                expected_sha,
+                {
+                    "Content-Type": content_type,
+                    "Content-Length": str(len(data)),
+                    "x-amz-content-sha256": expected_sha,
+                },
+            )
             req = urllib.request.Request(
                 target_url,
                 data=data,
-                headers={
-                    "Content-Type": content_type,
-                    "Content-Length": str(len(data)),
-                    "x-amz-content-sha256": expected_sha
-                },
+                headers=put_headers,
                 method="PUT"
             )
             with urllib.request.urlopen(req, timeout=10) as resp:
                 etag = (resp.headers.get("ETag") or "").strip('"')
 
             # 2. Reality Ladder: Real read-back verification
-            read_req = urllib.request.Request(target_url, method="GET")
+            empty_sha = hashlib.sha256(b"").hexdigest()
+            read_req = urllib.request.Request(
+                target_url,
+                headers=self._signed_headers("GET", target_url, empty_sha),
+                method="GET",
+            )
             with urllib.request.urlopen(read_req, timeout=10) as read_resp:
                 read_back_data = read_resp.read()
                 read_back_etag = (read_resp.headers.get("ETag") or "").strip('"')
@@ -396,8 +484,8 @@ class SandboxStorageProvider(StoragePort):
     def put(self, bucket: str, key: str, data: bytes, content_type: str = "application/octet-stream") -> ProviderResult:
         if not self._is_test():
             return ProviderResult(status=PortStatus.FAILED, provider=self.provider_name, error="Sandbox rejected")
+        full_key = validate_relative_key(bucket, key)
         digest = hashlib.sha256(data).hexdigest()
-        full_key = f"{bucket}/{key}"
         self._store[full_key] = {
             "data": data,
             "sha256": digest,
@@ -418,7 +506,7 @@ class SandboxStorageProvider(StoragePort):
     def get(self, bucket: str, key: str) -> Tuple[ProviderResult, Optional[bytes]]:
         if not self._is_test():
             return ProviderResult(status=PortStatus.FAILED, provider=self.provider_name, error="Sandbox rejected"), None
-        full_key = f"{bucket}/{key}"
+        full_key = validate_relative_key(bucket, key)
         if full_key not in self._store:
             return ProviderResult(
                 status=PortStatus.FAILED,
@@ -440,7 +528,7 @@ class SandboxStorageProvider(StoragePort):
     def head(self, bucket: str, key: str) -> ProviderResult:
         if not self._is_test():
             return ProviderResult(status=PortStatus.FAILED, provider=self.provider_name, error="Sandbox rejected")
-        full_key = f"{bucket}/{key}"
+        full_key = validate_relative_key(bucket, key)
         if full_key not in self._store:
             return ProviderResult(status=PortStatus.FAILED, provider=self.provider_name, error="Not found")
         item = self._store[full_key]
@@ -456,7 +544,7 @@ class SandboxStorageProvider(StoragePort):
     def delete(self, bucket: str, key: str) -> ProviderResult:
         if not self._is_test():
             return ProviderResult(status=PortStatus.FAILED, provider=self.provider_name, error="Sandbox rejected")
-        full_key = f"{bucket}/{key}"
+        full_key = validate_relative_key(bucket, key)
         self._store.pop(full_key, None)
         return ProviderResult(
             status=PortStatus.SANDBOX,
@@ -485,12 +573,159 @@ class SandboxStorageProvider(StoragePort):
         ), match
 
 
+class LocalStorageProvider(StoragePort):
+    """Filesystem storage adapter for dev/local testing with strict safe-join confinement.
+
+    Refuses with ``NOT_CONFIGURED`` when ``APP_ENV`` / ``ZONATA_ENV`` is
+    ``staging`` or ``production`` unless ``ZONATA_ALLOW_LOCAL_STORAGE_DEV=1``.
+    """
+
+    def __init__(self, root_dir: Optional[str] = None):
+        self.root_dir = pathlib.Path(
+            root_dir or os.environ.get("ZONATA_LOCAL_STORAGE_DIR") or os.path.join(".", "storage", "objects")
+        )
+        super().__init__(provider_name="local_fs", sandbox=False)
+
+    def _allowed_in_env(self) -> bool:
+        app_env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
+        if app_env in ("staging", "production", "prod"):
+            return os.environ.get("ZONATA_ALLOW_LOCAL_STORAGE_DEV") == "1"
+        return True
+
+    def _resolve_target(self, bucket: str, key: str) -> pathlib.Path:
+        clean_bucket = validate_single_segment(bucket, label="bucket")
+        clean_key = validate_relative_key(key)
+        parts = clean_key.split("/")
+        # Route strictly through safe_tenant_join using tenant segment (parts[0] if prefixed, else clean_bucket)
+        if len(parts) >= 2:
+            return safe_tenant_join(self.root_dir / clean_bucket, parts[0], *parts[1:])
+        return safe_tenant_join(self.root_dir, clean_bucket, parts[0])
+
+    def probe(self) -> ProviderResult:
+        if not self._allowed_in_env():
+            return NotConfiguredProvider("storage", "Local storage disabled on staging/production").probe()
+        self.root_dir.mkdir(parents=True, exist_ok=True)
+        return ProviderResult(
+            status=PortStatus.OK,
+            provider=self.provider_name,
+            provider_ref=str(self.root_dir.resolve()),
+            sandbox=False,
+            latency_ms=0.1,
+            cost=0.0,
+            metadata={"root": str(self.root_dir.resolve())},
+        )
+
+    def put(
+        self,
+        bucket: str,
+        key: str,
+        data: bytes,
+        content_type: str = "application/octet-stream",
+    ) -> ProviderResult:
+        if not self._allowed_in_env():
+            return NotConfiguredProvider("storage", "Local storage disabled on staging/production").probe()
+        t0 = time.perf_counter()
+        target = self._resolve_target(bucket, key)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        expected_sha = hashlib.sha256(data).hexdigest()
+        target.write_bytes(data)
+        read_back = target.read_bytes()
+        actual_sha = hashlib.sha256(read_back).hexdigest()
+        if actual_sha != expected_sha:
+            return ProviderResult(
+                status=PortStatus.FAILED,
+                provider=self.provider_name,
+                error=f"Integrity mismatch: {expected_sha} != {actual_sha}",
+            )
+        lat = (time.perf_counter() - t0) * 1000.0
+        return ProviderResult(
+            status=PortStatus.OK,
+            provider=self.provider_name,
+            provider_ref=f"local_{expected_sha[:16]}",
+            sandbox=False,
+            latency_ms=lat,
+            cost=0.0,
+            metadata={
+                "bucket": bucket,
+                "key": key,
+                "sha256": actual_sha,
+                "size_bytes": len(read_back),
+                "stored": True,
+            },
+        )
+
+    def get(self, bucket: str, key: str) -> Tuple[ProviderResult, Optional[bytes]]:
+        if not self._allowed_in_env():
+            return NotConfiguredProvider("storage", "Local storage disabled on staging/production").probe(), None
+        t0 = time.perf_counter()
+        target = self._resolve_target(bucket, key)
+        if not target.is_file():
+            return ProviderResult(status=PortStatus.FAILED, provider=self.provider_name, error=f"Not found: {key}"), None
+        data = target.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        return ProviderResult(
+            status=PortStatus.OK,
+            provider=self.provider_name,
+            provider_ref=f"local_{digest[:16]}",
+            sandbox=False,
+            latency_ms=(time.perf_counter() - t0) * 1000.0,
+            metadata={"sha256": digest, "size_bytes": len(data)},
+        ), data
+
+    def head(self, bucket: str, key: str) -> ProviderResult:
+        if not self._allowed_in_env():
+            return NotConfiguredProvider("storage", "Local storage disabled on staging/production").probe()
+        target = self._resolve_target(bucket, key)
+        if not target.is_file():
+            return ProviderResult(status=PortStatus.FAILED, provider=self.provider_name, error="Not found")
+        return ProviderResult(
+            status=PortStatus.OK,
+            provider=self.provider_name,
+            provider_ref=f"local_{target.name}",
+            sandbox=False,
+            metadata={"content_length": target.stat().st_size},
+        )
+
+    def delete(self, bucket: str, key: str) -> ProviderResult:
+        if not self._allowed_in_env():
+            return NotConfiguredProvider("storage", "Local storage disabled on staging/production").probe()
+        target = self._resolve_target(bucket, key)
+        if target.exists():
+            target.unlink()
+        return ProviderResult(status=PortStatus.OK, provider=self.provider_name, provider_ref="deleted", metadata={"deleted": True})
+
+    def list(self, bucket: str, prefix: str = "") -> Tuple[ProviderResult, List[Dict[str, Any]]]:
+        if not self._allowed_in_env():
+            return NotConfiguredProvider("storage", "Local storage disabled on staging/production").probe(), []
+        clean_bucket = validate_single_segment(bucket, label="bucket")
+        bucket_dir = safe_tenant_join(self.root_dir, clean_bucket, "__list__").parent
+        if not bucket_dir.exists():
+            return ProviderResult(status=PortStatus.OK, provider=self.provider_name, provider_ref="list_0", metadata={"count": 0}), []
+        items: List[Dict[str, Any]] = []
+        clean_prefix = validate_relative_key(prefix) if prefix else ""
+        for p in bucket_dir.rglob("*"):
+            if p.is_file() and not p.is_symlink():
+                rel = p.relative_to(bucket_dir).as_posix()
+                if not clean_prefix or rel.startswith(clean_prefix):
+                    items.append({"key": rel, "size": p.stat().st_size, "etag": f"local_{p.stat().st_size}"})
+        return ProviderResult(status=PortStatus.OK, provider=self.provider_name, provider_ref=f"list_{len(items)}", metadata={"count": len(items)}), items
+
+
 def resolve_storage_provider() -> StoragePort:
     """Resolve active storage provider based on environment and truth invariants."""
-    s3_endpoint = os.environ.get("S3_ENDPOINT")
+    s3_endpoint = (os.environ.get("S3_ENDPOINT") or os.environ.get("R2_ENDPOINT") or "").strip()
     if s3_endpoint:
         return SeaweedFSS3Provider(s3_endpoint)
-    is_test = os.environ.get("ZONATA_TEST_MODE") == "1" or os.environ.get("APP_ENV") in ("test", "testing")
+    app_env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
+    is_staging_or_prod = app_env in ("staging", "production", "prod")
+    backend = (os.environ.get("ZONATA_STORAGE_BACKEND") or os.environ.get("STORAGE_BACKEND") or "").strip().lower()
+    if backend == "local":
+        if is_staging_or_prod and os.environ.get("ZONATA_ALLOW_LOCAL_STORAGE_DEV") != "1":
+            return NotConfiguredStorageProvider("Local storage is refused on staging/production; configure S3/R2")
+        return LocalStorageProvider()
+    if is_staging_or_prod:
+        return NotConfiguredStorageProvider("S3_ENDPOINT / R2_ENDPOINT not configured for staging/production")
+    is_test = os.environ.get("ZONATA_TEST_MODE") == "1" or app_env in ("test", "testing")
     if is_test:
         return SandboxStorageProvider()
     return NotConfiguredStorageProvider()

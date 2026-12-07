@@ -342,6 +342,26 @@ remediated_step5_paths:
 - tests/test_company_setup_abuse.py
 - tests/test_full_suite_scope.py
 - tests/test_postgresql_wal_pitr_drill.py
+- core/ceo_chat.py
+- core/company_setup/audit.py
+- core/company_setup/profile.py
+- core/document_generator.py
+- core/evidence_service.py
+- core/object_storage.py
+- core/path_safety.py
+- core/ports/antivirus.py
+- core/ports/storage.py
+- core/records_workspace.py
+- core/sop/definition.py
+- migrations/common/0045_step12_p2_records_company.down.sql
+- migrations/common/0045_step12_p2_records_company.sql
+- migrations/pg/0045_step12_p2_records_company.down.sql
+- migrations/pg/0045_step12_p2_records_company.sql
+- tests/e2e/test_prompt02_records_company.spec.ts
+- tests/prompt02_p2_browser_ui.js
+- tests/test_prompt02_records_company.py
+- web/company_setup_edit.js
+- docs/reviews/02-records-company-handoff.md
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

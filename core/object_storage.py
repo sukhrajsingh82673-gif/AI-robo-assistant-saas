@@ -6,6 +6,7 @@ SHA-256 checksum integrity, and strict legal-hold retention governance.
 """
 
 import os
+import pathlib
 import time
 import json
 import hashlib
@@ -13,6 +14,14 @@ import logging
 import threading
 from typing import Dict, Any, Optional, List, Tuple
 from dataclasses import dataclass, asdict
+
+from core.path_safety import (
+    PathSafetyError,
+    assert_safe_existing_file,
+    safe_tenant_join,
+    validate_relative_key,
+    validate_single_segment,
+)
 
 logger = logging.getLogger("zonata.storage.objects")
 
@@ -96,10 +105,18 @@ class ObjectStorageService:
         now = time.time()
         retention_until = now + (retention_days * 86400.0) if retention_days > 0 else None
 
-        # Build tenant-partitioned physical path
-        prefix_dir = os.path.join(self.storage_root, tenant_id, lifecycle_state, sha256_hash[:2])
-        os.makedirs(prefix_dir, exist_ok=True)
-        file_path = os.path.join(prefix_dir, f"{sha256_hash}_{filename}")
+        # Build tenant-partitioned physical path via unified safe_tenant_join
+        clean_state = validate_single_segment(lifecycle_state, label="lifecycle_state")
+        clean_fname = validate_single_segment(filename, label="filename")
+        target_path = safe_tenant_join(
+            self.storage_root,
+            tenant_id,
+            clean_state,
+            sha256_hash[:2],
+            f"{sha256_hash}_{clean_fname}",
+        )
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path = str(target_path)
 
         with open(file_path, "wb") as f:
             f.write(data)
@@ -165,7 +182,9 @@ class ObjectStorageService:
                 raise FileNotFoundError(f"Artifact not found at {target_path}")
             return None
 
-        with open(target_path, "rb") as f:
+        resolved_target = assert_safe_existing_file(self.storage_root, target_path, tenant_id=tenant_id)
+
+        with open(resolved_target, "rb") as f:
             data = f.read()
 
         if expected_hash:
@@ -204,9 +223,10 @@ class ObjectStorageService:
 
                         # Check expiration
                         if retention and now > retention and state == ArtifactLifecycleState.TEMPORARY:
-                            if os.path.exists(path):
+                            if path and os.path.exists(path):
                                 try:
-                                    os.remove(path)
+                                    res_p = assert_safe_existing_file(self.storage_root, path)
+                                    os.remove(res_p)
                                     pruned_count += 1
                                 except Exception:
                                     pass
@@ -247,7 +267,9 @@ class ObjectStorageService:
         meta["mission_id"] = mission_id
         meta["execution_id"] = execution_id
         meta["artifact_category"] = category
-        meta["s3_uri"] = f"s3://zonata-artifacts/{tenant_id}/{company_id}/{mission_id}/{execution_id}/{category}/{fn}"
+        clean_fname = validate_single_segment(fn, label="filename")
+        rel_s3 = validate_relative_key(tenant_id, company_id, mission_id, execution_id, category, clean_fname)
+        meta["s3_uri"] = f"s3://zonata-artifacts/{rel_s3}"
         if ttl_hours:
             meta["ttl_hours"] = ttl_hours
 

@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional
 from core.db import db
 
 PRIMARY_TABLE = "tenant_primary_company"
+LOCKS_TABLE = "tenant_company_locks"
 
 
 def _rows(conn, sql: str, params: tuple = ()) -> List[Any]:
@@ -32,6 +33,47 @@ def ensure_primary_table(conn) -> None:
         )
         """
     )
+    conn.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS {LOCKS_TABLE} (
+            tenant_id TEXT PRIMARY KEY,
+            company_id TEXT NOT NULL UNIQUE,
+            created_at REAL NOT NULL
+        )
+        """
+    )
+
+
+def acquire_company_lock(conn, tenant_id: str, company_id: str) -> None:
+    """Atomically claim the DB-level single-company lock for ``tenant_id``.
+
+    Raises a database integrity error if another concurrent transaction
+    already claimed an active company for the tenant.
+    """
+    ensure_primary_table(conn)
+    # Release stale locks tied strictly to retired/deleted companies before acquiring.
+    conn.execute(
+        f"DELETE FROM {LOCKS_TABLE} WHERE tenant_id = ? AND company_id IN "
+        f"(SELECT company_id FROM companies WHERE tenant_id = ? AND status = 'DELETED')",
+        (tenant_id, tenant_id),
+    )
+    now = time.time()
+    conn.execute(
+        f"INSERT INTO {LOCKS_TABLE} (tenant_id, company_id, created_at) VALUES (?, ?, ?)",
+        (tenant_id, company_id, now),
+    )
+    conn.execute(
+        f"INSERT INTO {PRIMARY_TABLE} (tenant_id, company_id, set_at) VALUES (?, ?, ?) "
+        f"ON CONFLICT (tenant_id) DO UPDATE SET company_id = EXCLUDED.company_id",
+        (tenant_id, company_id, now),
+    )
+
+
+def release_company_lock(conn, tenant_id: str, company_id: str) -> None:
+    """Release lock when a company is permanently deleted."""
+    ensure_primary_table(conn)
+    conn.execute(f"DELETE FROM {LOCKS_TABLE} WHERE tenant_id = ? AND company_id = ?", (tenant_id, company_id))
+    conn.execute(f"DELETE FROM {PRIMARY_TABLE} WHERE tenant_id = ? AND company_id = ?", (tenant_id, company_id))
 
 
 def ensure_primary_company(conn, tenant_id: str) -> Optional[str]:

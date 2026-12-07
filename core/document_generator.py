@@ -75,16 +75,18 @@ class DocumentGenerator:
         user_id: str,
         company_id: Optional[str] = None
     ) -> str:
-        """Determines the isolated storage folder based on boundary."""
-        safe_user = re.sub(r'[^A-Za-z0-9_.-]', '_', str(user_id or "usr_owner"))
-        safe_comp = re.sub(r'[^A-Za-z0-9_.-]', '_', str(company_id or "comp_primary"))
+        """Determines the isolated storage folder via unified safe_tenant_join."""
+        from core.path_safety import safe_tenant_join, validate_single_segment
+
+        safe_user = validate_single_segment(re.sub(r'[^A-Za-z0-9_.-]', '_', str(user_id or "usr_owner")), label="user_id")
+        safe_comp = validate_single_segment(re.sub(r'[^A-Za-z0-9_.-]', '_', str(company_id or "comp_primary")), label="company_id")
 
         if storage_boundary == StorageBoundary.PERSONAL.value or storage_boundary == "PERSONAL":
-            dir_path = os.path.join(self.base_dir, "personal", safe_user)
+            dir_p = safe_tenant_join(os.path.join(self.base_dir, "personal"), safe_user, ".scope").parent
         else:
-            dir_path = os.path.join(self.base_dir, "companies", safe_comp, "documents")
-        os.makedirs(dir_path, exist_ok=True, mode=0o750)
-        return dir_path
+            dir_p = safe_tenant_join(os.path.join(self.base_dir, "companies"), safe_comp, "documents")
+        dir_p.mkdir(parents=True, exist_ok=True, mode=0o750)
+        return str(dir_p)
 
     # =========================================================================
     # NATIVE BUILDERS (Zero external dependency requirement)

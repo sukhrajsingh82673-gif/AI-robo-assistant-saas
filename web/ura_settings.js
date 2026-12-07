@@ -20,6 +20,7 @@
     { id: 'appearance', icon: 'sun', name: 'Appearance', blurb: 'Theme, colour, size, motion and contrast.' },
     { id: 'language', icon: 'globe', name: 'Language and region', blurb: 'Language, time zone, dates, numbers and currency.' },
     { id: 'ceo', icon: 'crown', name: 'AI CEO and autonomy', blurb: 'How much the CEO decides alone and how it answers.' },
+    { id: 'companies', icon: 'briefcase', name: 'Companies', blurb: 'One login owns one company — new or existing.' },
     { id: 'notifications', icon: 'bell', name: 'Notifications', blurb: 'What reaches the bell and the red badge.' },
     { id: 'reports', icon: 'file-text', name: 'Reports', blurb: 'How often reports arrive and what they contain.' },
     { id: 'security', icon: 'shield', name: 'Security and privacy', blurb: 'Sign-in, sessions, audit retention and data region.' },
@@ -303,7 +304,7 @@
         CATS.map(function (cat) {
           return '<button type="button" data-settings-cat="' + cat.id + '">' +
             (window.Icon ? window.Icon({ name: cat.icon, size: 17, tone: 'accent' }) : '') +
-            '<span><b>' + esc(cat.name) + '</b><small>' + counts[cat.id] + ' settings</small></span></button>';
+            '<span><b>' + esc(cat.name) + '</b><small>' + (cat.id === 'companies' ? '1 login = 1 company' : (counts[cat.id] || 0) + ' settings') + '</small></span></button>';
         }).join('') +
       '</div><div class="ura-settings-body"><div class="ura-card">' +
         '<h2 style="margin:0 0 4px;font-size:1rem;">Start here</h2>' +
@@ -322,6 +323,7 @@
     var cat = CATS.filter(function (c) { return c.id === catId; })[0];
     if (!cat) { renderHub(container); return; }
     if (catId === 'menu') { renderMenu(container, cat); return; }
+    if (catId === 'companies') { renderCompanies(container, cat); return; }
 
     var current = C.readSettings();
     var sug = suggestions();
@@ -342,6 +344,24 @@
         return '<div class="ura-setting-row"><div class="sl"><b>' + esc(item.label) + '</b><div class="sh">' + esc(item.hint) + '</div>' +
           suggestionBox(item, value, itemSug) + '</div><div class="sc">' + control(item, value, itemSug) + '</div></div>';
       }).join('') + '</div>';
+  }
+
+  function renderCompanies(container, cat) {
+    var active = C.activeCompany();
+    var body = active
+      ? '<div class="ura-row"><div class="rt"><b>' + esc(active.name || 'Company') + '</b><small>Status: ' + esc(active.status || 'DRAFT') + ' · ' + esc(active.company_type || 'NEW') + '</small></div>' +
+        '<button type="button" class="ura-btn" onclick="window.navigateTo(\'/company/' + esc(active.id || active.company_id) + '/overview\')">Open Company Details</button></div>'
+      : '<div style="font-size:13px;color:var(--ura-fg-2);">No company created yet. You can create one company for this login.</div>';
+    container.innerHTML =
+      '<div class="ura-page-head"><div><button type="button" class="ura-btn plain small" data-settings-cat="">' +
+        (window.Icon ? window.Icon({ name: 'chevron-left', size: 15, tone: 'muted' }) : '') + 'Settings</button>' +
+        '<h1 class="ura-title" style="margin-top:6px;">' + esc(cat.name) + '</h1>' +
+        '<p class="ura-subtitle">' + esc(cat.blurb) + '</p></div></div>' +
+      '<div class="ura-card">' +
+        '<h2 style="margin:0 0 6px;font-size:1rem;">One login = one company</h2>' +
+        '<p style="margin:0 0 12px;color:var(--ura-fg-2);font-size:13px;">One login owns one company — either created and built by ZONATA, or your existing real business connected here. Duplicate companies under the same login are blocked in the database.</p>' +
+        body +
+      '</div>';
   }
 
   function renderMenu(container, cat) {
