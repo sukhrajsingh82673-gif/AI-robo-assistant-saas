@@ -377,15 +377,15 @@ class GovernedBrowserController:
             except Exception:
                 pass
 
-        if not self.has_local_chromium and not node_id:
+        if not node_id:
             return {
                 "success": True,
                 "action": action,
                 "provider": "remote_browser_node",
                 "reality_status": "READY_FOR_NODE",
                 "message": (
-                    f"Graphical browser action '{action}' prepared for remote browser node. "
-                    "Current headless Linux PRoot environment does not contain physical display server."
+                    f"Graphical browser action '{action}' requires a connected co-worker node "
+                    "(never reports REAL when no co-worker node is connected)."
                 ),
                 "parameters": {"action": action, "url": url, "selector": selector, "text": text}
             }
@@ -393,7 +393,10 @@ class GovernedBrowserController:
         return {
             "success": True,
             "action": action,
-            "provider": "playwright_chromium" if self.has_local_chromium else "remote_browser_node",
-            "reality_status": "REAL" if self.has_local_chromium else "READY_FOR_NODE",
+            "node_id": node_id,
+            "provider": "remote_browser_node",
+            "reality_status": "READY_FOR_NODE",
+            "message": f"Graphical browser action '{action}' prepared for connected co-worker node '{node_id}'.",
+            "parameters": {"action": action, "url": url, "selector": selector, "text": text},
             "executed_at": time.time()
         }

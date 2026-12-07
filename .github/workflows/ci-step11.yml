@@ -72,10 +72,10 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
 
-      - name: Set up Node 20
+      - name: Set up Node 24 LTS
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24.15.0'
           cache: 'npm'
 
       - name: Install JS Test Dependencies (jsdom for browser E2E)

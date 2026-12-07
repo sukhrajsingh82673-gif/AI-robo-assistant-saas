@@ -296,3 +296,9 @@ remediated_step10_paths:
 - tests/test_prompt01_hotfix.py
 - docs/reviews/01-hotfix-handoff.md
 - docs/reviews/01-hotfix-review.md
+- .github/workflows/e2e-browser.yml
+- core/coworker/controllers/browser_controller.py
+- core/coworker/controllers/computer_controller.py
+- package-lock.json
+- package.json
+- tests/test_prompt01_ci_repair.py

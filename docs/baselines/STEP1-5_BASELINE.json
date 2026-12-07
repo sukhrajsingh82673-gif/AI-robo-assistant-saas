@@ -37,8 +37,8 @@
     },
     ".github/workflows/e2e-browser.yml": {
       "is_symlink": false,
-      "sha256": "99b28e1d013dc31ecb3bc1b0a3f113c75d08c7646a4aeffc98ba0d25de569ae5",
-      "size": 2459
+      "sha256": "1838204a6cfb90735ddcb2f7eb89f01c5bdbacb9941c0aacc3c5940613b85e81",
+      "size": 2465
     },
     ".github/workflows/postgres_16_qualification.yml": {
       "is_symlink": false,
@@ -1147,13 +1147,13 @@
     },
     "core/coworker/controllers/browser_controller.py": {
       "is_symlink": false,
-      "sha256": "a86fed10e6792d6713912bc42be5f71e12aeb23ea6ab6be072d80a19d2b175f5",
-      "size": 17332
+      "sha256": "c57093aeb6d7bae7996e5225adc88fb0bb9d9c9ffd9fe08e5b6b44e498e210be",
+      "size": 17424
     },
     "core/coworker/controllers/computer_controller.py": {
       "is_symlink": false,
-      "sha256": "88fd163109dbda7321142e7cffe338d32ee49042cd82adf1088fc97ea6f7a9d5",
-      "size": 3581
+      "sha256": "08dd8af9457f3678d79fa9b0c2f2fb45f623c756c5b29cc6ab27f4bc10e26925",
+      "size": 3306
     },
     "core/coworker/controllers/mcp_controller.py": {
       "is_symlink": false,
@@ -7252,13 +7252,13 @@
     },
     "package-lock.json": {
       "is_symlink": false,
-      "sha256": "a2c7edc64ce83d1dc8ead0d4384dd0d0683c20b6617e2a228a94272eb0528198",
-      "size": 28366
+      "sha256": "d176d30da87156bd29e621691a0c606a0f9f240a6c01175089e3c7a977bc5ec2",
+      "size": 28363
     },
     "package.json": {
       "is_symlink": false,
-      "sha256": "e5c465e083d9e3a0304f85741d8436b3b255a0f2b0299861a5d4978befa36fb4",
-      "size": 1207
+      "sha256": "918fc954454b10783a845906e9c7c25bb69ec449bf141fcfc369fba812ff4ba8",
+      "size": 1204
     },
     "packs/compliance_and_risk/v1/pack.yaml": {
       "is_symlink": false,

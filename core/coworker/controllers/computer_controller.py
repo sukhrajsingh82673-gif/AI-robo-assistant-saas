@@ -55,8 +55,8 @@ class GovernedComputerController:
 
         params = parameters or {}
 
-        # If headless environment without physical display server, prepare for node
-        if not self.has_physical_display and not node_id:
+        # Never report REAL when no co-worker node is connected / executed
+        if not node_id:
             return {
                 "success": True,
                 "action": action,
@@ -65,23 +65,20 @@ class GovernedComputerController:
                 "reality_status": "READY_FOR_NODE",
                 "hardware_requirement": "PHYSICAL_DISPLAY_SERVER",
                 "message": (
-                    f"GUI action '{action}' prepared for remote desktop worker node. "
-                    "Current headless Linux environment does not possess a physical X11/Wayland display server."
+                    f"GUI action '{action}' prepared for remote desktop worker node "
+                    "(never reports REAL when no co-worker node is connected)."
                 ),
                 "timestamp": time.time()
             }
 
-        # If local display present or assigned to a node
         return {
             "success": True,
             "action": action,
+            "node_id": node_id,
             "parameters": params,
-            "provider": "native_display_worker" if self.has_physical_display else f"node_{node_id}",
-            "reality_status": "REAL" if self.has_physical_display else "READY_FOR_NODE",
-            "output": {
-                "action_executed": action,
-                "observed_window": params.get("target_window", "FocusedApplication"),
-                "coordinates": params.get("coordinates", [100, 100])
-            },
+            "provider": f"node_{node_id}",
+            "reality_status": "READY_FOR_NODE",
+            "hardware_requirement": "PHYSICAL_DISPLAY_SERVER",
+            "message": f"GUI action '{action}' queued for remote desktop worker node '{node_id}'.",
             "timestamp": time.time()
         }
