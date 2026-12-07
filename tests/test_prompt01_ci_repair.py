@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -61,6 +62,10 @@ class Prompt01CiRepairTests(unittest.TestCase):
                     f"{wf_rel} should pin exact Node 22/24 LTS version (got {ver!r})",
                 )
 
+    @unittest.skipUnless(
+        shutil.which("node") and (REPO_ROOT / "node_modules" / "jsdom").is_dir(),
+        "jsdom runtime is installed and exercised by the Step 11 CI job",
+    )
     def test_03_jsdom_loads_cleanly_on_supported_node(self):
         proc = subprocess.run(
             ["node", "-e", "const { JSDOM } = require('jsdom'); const d = new JSDOM('<p>ok</p>'); console.log(d.window.document.querySelector('p').textContent);"],
