@@ -2,7 +2,7 @@
 # Canonical Control Plane & Staging Container
 # Multi-stage security-hardened container running unprivileged (non-root UID 10001)
 
-FROM python:3.12-slim AS base
+FROM python:3.15-slim AS base
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
