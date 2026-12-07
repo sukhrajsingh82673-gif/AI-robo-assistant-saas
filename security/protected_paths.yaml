@@ -338,6 +338,7 @@ remediated_step5_paths:
 - package-lock.json
 - package.json
 - tests/test_prompt01_ci_repair.py
+- tests/test_final_ci_environment.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

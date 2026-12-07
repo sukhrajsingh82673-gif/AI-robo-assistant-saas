@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `49` | **Structurally Complete:** `49` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `50` | **Structurally Complete:** `50` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -54,3 +54,4 @@
 | `fix-047` | PostgreSQL least-privilege bootstrap via migrator service | `docker-compose.prod.yml`, `scripts/integration_migrate.py`, `core/mcp/client.py`, `core/cryptographic_approvals.py`, `core/economic_governance.py`, `core/kaizen/metrics.py`, `tests/test_final_p9_pg_privilege.py`, `.github/workflows/docker_staging_qualification.yml`, `docker/init-db-roles.sql` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-048` | Prompt 01 Hotfix: fix six verification defects (H1-H6) and add menu GET smoke gate (H8) | `api_server.py`, `core/model_catalog.py`, `tests/test_step12_p2_models.py`, `core/company_setup/service.py`, `core/company_setup/api.py`, `core/company_setup/export.py`, `core/company_setup/schema.py`, `core/enterprise_files.py`, `core/evolution/daily.py`, `web/ura_screens.js`, `web/company_setup_overview.js`, `web/index.html`, `tests/test_company_build_workflow.py`, `tests/test_prompt01_hotfix.py`, `tests/e2e/test_hotfix_menu.spec.ts`, `.github/workflows/ci-step12.yml`, `docs/reviews/01-hotfix-handoff.md`, `docs/reviews/01-hotfix-review.md` | `COMPLETE` | `APPROVED` | `PENDING_OWNER_SIGNATURE` |
 | `fix-049` | Prompt 01 CI Repair: browser-worker libatomic1, Node 24.15.0 + npm pinning, and controller READY_FOR_NODE truth rule | `package.json`, `package-lock.json`, `.github/workflows/e2e-browser.yml`, `core/coworker/controllers/browser_controller.py`, `core/coworker/controllers/computer_controller.py`, `tests/test_prompt01_ci_repair.py` | `COMPLETE` | `APPROVED` | `PENDING_OWNER_SIGNATURE` |
+| `fix-050` | Full-suite CI environment: fetch baseline tags and install pinned Node/jsdom dependencies | `.github/workflows/ci-final.yml`, `tests/test_final_ci_environment.py` | `COMPLETE` | `APPROVED` | `PENDING_OWNER_SIGNATURE` |

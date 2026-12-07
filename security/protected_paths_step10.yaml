@@ -302,3 +302,4 @@ remediated_step10_paths:
 - package-lock.json
 - package.json
 - tests/test_prompt01_ci_repair.py
+- tests/test_final_ci_environment.py
