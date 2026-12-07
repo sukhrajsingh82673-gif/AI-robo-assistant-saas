@@ -78,3 +78,11 @@ python3 scripts/anti_evasion_linter.py             # PASS
 - No Render/Neon deployment, 7-day soak, disaster-recovery run, or EV-01…EV-12
   evidence was produced by this review.
 - This review does not sign `fix-048` on the owner's behalf and does not emit GO.
+
+## Signature and export secret scan (OpenCode)
+
+- Scanned all `49` Rule 85 fix requests: **0** have `owner_signature.signed: true`.
+- Scanned `docs/` and `security/` for `signed: true` / non-null 64-hex `signature_digest`: **0** hits.
+- Signature files (`.sig`, `.asc`, `.gpg`) in the repository: **0**.
+- Export check: the standalone ZIP test asserts the owner password, `"password_hash"`, secret markers, and auth/browser session tables are absent; `core/company_setup/export.py` scrubs keys matching password/secret/salt/hash/token/credential markers.
+- This confirms no owner signature is present in the reviewed tree. It does not prove no signature exists outside the repository; the launch gate remains `NOT_READY`.
