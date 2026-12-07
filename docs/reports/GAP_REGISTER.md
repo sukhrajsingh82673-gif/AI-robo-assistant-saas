@@ -1,8 +1,8 @@
 # ZONATA Authoritative Launch Gap Register (Rule 88)
 
 **Generated From Repository Data Sources Only (Deterministic Build — Never Hand-Edited)**  
-**Total Open / Non-Live Items:** `176` (`101` launch-blocking, `75` non-blocking)  
-**Summary by Domain:** `capability`: 18, `connector`: 23, `department`: 13, `external_audit`: 4, `fix_lane`: 50, `industry_overlay`: 21, `jurisdiction`: 30, `operations_soak`: 2, `security_exposure`: 3, `step_report`: 12
+**Total Open / Non-Live Items:** `177` (`102` launch-blocking, `75` non-blocking)  
+**Summary by Domain:** `capability`: 18, `connector`: 23, `department`: 13, `external_audit`: 4, `fix_lane`: 51, `industry_overlay`: 21, `jurisdiction`: 30, `operations_soak`: 2, `security_exposure`: 3, `step_report`: 12
 
 ## Open & Non-Live Register
 
@@ -84,6 +84,7 @@
 | `fix_lane:fix-048_pending_signatures` | `fix_lane` | **UNVERIFIED** | Obtain Owner signature for fix-048 (Prompt 01 Hotfix: fix six verification defects (H1-H6) and add menu GET smoke ga). | `owner` | Yes — Rule 85 requires independent OpenCode review and Owner signature for every protected-file fix-<id> | `2026-12-05` | `security/fix_requests/fix-048.md` |
 | `fix_lane:fix-049_pending_signatures` | `fix_lane` | **UNVERIFIED** | Obtain Owner signature for fix-049 (Prompt 01 CI Repair: browser-worker libatomic1, Node 24.15.0 + npm pinning, and ). | `owner` | Yes — Rule 85 requires independent OpenCode review and Owner signature for every protected-file fix-<id> | `2026-12-05` | `security/fix_requests/fix-049.md` |
 | `fix_lane:fix-050_pending_signatures` | `fix_lane` | **UNVERIFIED** | Obtain Owner signature for fix-050 (Full-suite CI environment: fetch baseline tags and install pinned Node/jsdom dep). | `owner` | Yes — Rule 85 requires independent OpenCode review and Owner signature for every protected-file fix-<id> | `2026-12-05` | `security/fix_requests/fix-050.md` |
+| `fix_lane:fix-051_pending_signatures` | `fix_lane` | **UNVERIFIED** | Obtain Owner signature for fix-051 (Full-suite scope: gate Docker-stack suites, install dotenv, fix pagination fixtu). | `owner` | Yes — Rule 85 requires independent OpenCode review and Owner signature for every protected-file fix-<id> | `2026-12-05` | `security/fix_requests/fix-051.md` |
 | `industry_overlay:ind_discrete_manufacturing_c28 (tier=T2)` | `industry_overlay` | **UNVERIFIED** | Assign named human expert reviewer to complete ExpertReviewProtocol sign-off and verify 2 regulatory register entries for ind_discrete_manufacturing_c28. | `expert` | Yes — Overlays at T2 without human expert sign-off cannot be marketed as reviewed (Rule 71/87) | `2026-12-18` | `packs/industries/reference_t2/ind_discrete_manufacturing_c28.json` |
 | `industry_overlay:ind_professional_services_m69 (tier=T2)` | `industry_overlay` | **UNVERIFIED** | Assign named human expert reviewer to complete ExpertReviewProtocol sign-off and verify 2 regulatory register entries for ind_professional_services_m69. | `expert` | Yes — Overlays at T2 without human expert sign-off cannot be marketed as reviewed (Rule 71/87) | `2026-12-18` | `packs/industries/reference_t2/ind_professional_services_m69.json` |
 | `industry_overlay:ind_telecom_software_j62 (tier=T2)` | `industry_overlay` | **UNVERIFIED** | Assign named human expert reviewer to complete ExpertReviewProtocol sign-off and verify 2 regulatory register entries for ind_telecom_software_j62. | `expert` | Yes — Overlays at T2 without human expert sign-off cannot be marketed as reviewed (Rule 71/87) | `2026-12-18` | `packs/industries/reference_t2/ind_telecom_software_j62.json` |

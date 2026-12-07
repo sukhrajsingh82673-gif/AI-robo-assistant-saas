@@ -46,6 +46,23 @@ def is_docker_available() -> bool:
         return False
 
 
+def docker_stack_is_running() -> bool:
+    """True only when this compose stack is already running (Docker Staging job)."""
+    if not is_docker_available():
+        return False
+    try:
+        res = subprocess.run(
+            ["docker", "compose", "-f", os.path.join(PROJECT_ROOT, "docker-compose.prod.yml"), "ps", "--status", "running", "--services"],
+            cwd=PROJECT_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        return res.returncode == 0 and "postgres" in set(res.stdout.split())
+    except Exception:
+        return False
+
+
 def run_cmd(cmd: List[str], check: bool = True, timeout: int = 120) -> subprocess.CompletedProcess:
     """Helper to run CLI commands with project root cwd."""
     return subprocess.run(
@@ -59,7 +76,7 @@ def run_cmd(cmd: List[str], check: bool = True, timeout: int = 120) -> subproces
     )
 
 
-@unittest.skipUnless(is_docker_available(), "Docker daemon not available in local PRoot/Termux environment; qualified in Linux CI")
+@unittest.skipUnless(docker_stack_is_running(), "Requires the docker_staging_qualification compose stack; run there, not in the generic Full suite")
 class TestPostgreSQLWalPitrDrill(unittest.TestCase):
     """
     Dedicated qualification suite for PostgreSQL 16 Continuous WAL Archiving

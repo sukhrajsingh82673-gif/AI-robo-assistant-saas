@@ -3777,8 +3777,8 @@
     },
     "docker-compose.prod.yml": {
       "is_symlink": false,
-      "sha256": "da40a8bb82be2f19b70cd0298ef02116f5c3fc194357bdda0c7367bd91a19db5",
-      "size": 13448
+      "sha256": "a82ab0ac9afa2b0e4488ab5bbc8a91ff3d3f1aab8d37628102f879682bf59fba",
+      "size": 13764
     },
     "docker/Dockerfile.api": {
       "is_symlink": false,
@@ -8387,8 +8387,8 @@
     },
     "tests/test_company_setup_abuse.py": {
       "is_symlink": false,
-      "sha256": "85ec18fffd97e765bdf7489fee02537766d51bc39f394cfd94fc703784dd3148",
-      "size": 14710
+      "sha256": "e0179236ab9c0e746de4f046aa7dad62c4d1847dbb12ee6c1bdf1d38ea7f826f",
+      "size": 14679
     },
     "tests/test_company_setup_preferences.py": {
       "is_symlink": false,
@@ -8492,8 +8492,8 @@
     },
     "tests/test_docker_staging_qualification.py": {
       "is_symlink": false,
-      "sha256": "7a8a5310d0d07cc380ad9893d054d691c035ee7ba5e08b8f0df370027615ea96",
-      "size": 18060
+      "sha256": "02dc4a6787ba2bfc2455e2747dcabf96e50a7e0477145cc6cb9b37064c7db1b0",
+      "size": 18635
     },
     "tests/test_documents_backbone.py": {
       "is_symlink": false,
@@ -8732,8 +8732,8 @@
     },
     "tests/test_postgresql_wal_pitr_drill.py": {
       "is_symlink": false,
-      "sha256": "3aaf249b91de49151116bd75450d4e19380b9bb9966a58c3663828ead574a992",
-      "size": 21250
+      "sha256": "31052ec6ab3711196d55536ae5c94cf1290c46b21d0f2b0a0b2160fc35193c67",
+      "size": 21866
     },
     "tests/test_production_auth_security.py": {
       "is_symlink": false,

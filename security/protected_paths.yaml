@@ -339,6 +339,9 @@ remediated_step5_paths:
 - package.json
 - tests/test_prompt01_ci_repair.py
 - tests/test_final_ci_environment.py
+- tests/test_company_setup_abuse.py
+- tests/test_full_suite_scope.py
+- tests/test_postgresql_wal_pitr_drill.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true
