@@ -180,6 +180,12 @@ CREATE TABLE IF NOT EXISTS auto_file_retry_queue (
 CREATE INDEX IF NOT EXISTS idx_auto_file_retry_status
     ON auto_file_retry_queue(status, created_at);
 
+CREATE TABLE IF NOT EXISTS tenant_primary_company (
+    tenant_id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    set_at REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS tenant_company_locks (
     tenant_id TEXT PRIMARY KEY,
     company_id TEXT NOT NULL UNIQUE,

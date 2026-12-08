@@ -27,7 +27,7 @@ from unittest import mock
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from core.db import configure_isolated_test_db, db
+from core.db import configure_isolated_test_db, db, tenant_scope as db_tenant_scope
 
 
 EXPECTED_SYSTEM_FOLDERS = [
@@ -216,7 +216,8 @@ class Prompt02RecordsCompanyHTTPTests(unittest.TestCase):
         os.environ.pop("GOOGLE_CLIENT_SECRET", None)
         os.environ.pop("S3_ENDPOINT", None)
 
-        configure_isolated_test_db(cls.db_path)
+        if not os.environ.get("DATABASE_URL", "").startswith(("postgresql://", "postgres://")):
+            configure_isolated_test_db(cls.db_path)
 
         from http.server import ThreadingHTTPServer
         from api_server import RoboAssistantRequestHandler
@@ -648,9 +649,9 @@ class Prompt02RecordsCompanyHTTPTests(unittest.TestCase):
 
     def test_B8_gmail_normalization_and_google_oauth_status(self):
         tag = uuid.uuid4().hex[:6]
-        primary_email = f"a.b+{tag}@gmail.com"
-        alias_email = f"ab+{tag}@googlemail.com"
-        dot_only = f"ab@gmail.com"
+        primary_email = f"a.b{tag}+x@gmail.com"
+        alias_email = f"ab{tag}+y@googlemail.com"
+        dot_only = f"ab{tag}@gmail.com"
 
         st1, _, b1 = _http(
             self.base_url,
@@ -674,7 +675,7 @@ class Prompt02RecordsCompanyHTTPTests(unittest.TestCase):
             self.base_url,
             "POST",
             "/api/auth/login",
-            {"email": f"ab+other{tag}@gmail.com", "password": "Password123!"},
+            {"email": f"ab{tag}+other@gmail.com", "password": "Password123!"},
         )
         self.assertEqual(st_login, 200, b_login)
         t1 = (b1.get("user") or {}).get("tenant_id")
@@ -785,18 +786,23 @@ class Prompt02RecordsCompanyHTTPTests(unittest.TestCase):
         after = ledger.verify_full_chain_integrity()
         self.assertTrue(after.get("valid"), after)
 
-        with db.get_connection() as conn:
-            row = conn.execute(
-                "SELECT status, title, last_error, payload_json FROM auto_file_retry_queue "
-                "WHERE tenant_id = ? AND title = ?",
-                (tenant_id, title),
-            ).fetchone()
+        with db_tenant_scope(tenant_id, company_id):
+            with db.get_connection() as conn:
+                row = conn.execute(
+                    "SELECT status, title, last_error, payload_json FROM auto_file_retry_queue "
+                    "WHERE tenant_id = ? AND title = ?",
+                    (tenant_id, title),
+                ).fetchone()
         self.assertIsNotNone(row, "auto-file failure was not queued for retry")
         row = dict(row)
         self.assertEqual(row["status"], "PENDING")
         self.assertEqual(row["title"], title)
         self.assertIn("forced auto-file failure", row["last_error"])
         self.assertIn("record_id", row["payload_json"])
+
+    def test_B17_database_url_selects_postgresql(self):
+        configured = os.environ.get("DATABASE_URL", "").startswith(("postgresql://", "postgres://"))
+        self.assertEqual(db.is_postgresql(), configured)
 
     # ------------------------------------------------------------------ B9-B11
     def test_B9_B10_B11_editable_company_cockpit_autonomy_secrets_history_ceo_event(self):
@@ -916,7 +922,8 @@ class Prompt02RecordsCompanyHTTPTests(unittest.TestCase):
 
         # Owner cockpit surfaces expiring licence -> B9
         from core.cockpit.service import OwnerCockpit
-        snap = OwnerCockpit(tid, cid).build_snapshot()
+        with db_tenant_scope(tid, cid):
+            snap = OwnerCockpit(tid, cid).build_snapshot()
         self.assertTrue(
             any(r.get("type") == "EXPIRING_LICENCE" for r in snap.get("risks", [])),
             f"Expected EXPIRING_LICENCE risk in cockpit snapshot: {snap}",

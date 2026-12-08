@@ -134,6 +134,8 @@ class TwoStepService:
     @staticmethod
     def _ensure_schema() -> None:
         with db.get_connection() as conn:
+            if db.is_postgresql() and db.pg_tables_ready(conn, "user_two_step"):
+                return
             conn.execute(_SCHEMA)
             conn.commit()
 

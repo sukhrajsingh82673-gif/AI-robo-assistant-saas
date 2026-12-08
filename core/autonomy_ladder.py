@@ -84,6 +84,8 @@ class AutonomyLadder:
 
     def _init_db(self) -> None:
         with db.get_connection() as conn:
+            if db.is_postgresql() and db.pg_tables_ready(conn, "autonomy_ladder_state", "autonomy_ladder_events"):
+                return
             for statement in _LADDER_SCHEMA:
                 conn.execute(statement)
             conn.commit()

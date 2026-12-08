@@ -235,6 +235,23 @@ BEGIN
     END IF;
 END $$;
 
+CREATE TABLE IF NOT EXISTS tenant_primary_company (
+    tenant_id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    set_at DOUBLE PRECISION NOT NULL
+);
+
+ALTER TABLE tenant_primary_company ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tenant_primary_company FORCE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'tenant_primary_company' AND policyname = 'tenant_isolation_tenant_primary_company') THEN
+        CREATE POLICY tenant_isolation_tenant_primary_company ON tenant_primary_company
+            FOR ALL USING (tenant_id = current_setting('zonata.tenant_id', true));
+    END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS tenant_company_locks (
     tenant_id TEXT PRIMARY KEY,
     company_id TEXT NOT NULL UNIQUE,

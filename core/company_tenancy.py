@@ -24,6 +24,8 @@ def _rows(conn, sql: str, params: tuple = ()) -> List[Any]:
 
 
 def ensure_primary_table(conn) -> None:
+    if db.is_postgresql() and db.pg_tables_ready(conn, PRIMARY_TABLE, LOCKS_TABLE):
+        return
     conn.execute(
         f"""
         CREATE TABLE IF NOT EXISTS {PRIMARY_TABLE} (

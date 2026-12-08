@@ -13,7 +13,12 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-os.environ["ZONATA_DB_DIALECT"] = "sqlite"
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+USING_DATABASE_URL = DATABASE_URL.startswith(("postgresql://", "postgres://"))
+if USING_DATABASE_URL:
+    os.environ.pop("ZONATA_DB_DIALECT", None)
+else:
+    os.environ["ZONATA_DB_DIALECT"] = "sqlite"
 os.environ["ZONATA_TEST_MODE"] = "1"
 
 # Test-only webhook secrets. Production ships with no default secret and
@@ -26,8 +31,10 @@ from tests.schema_bootstrap import init_all_subsystem_schemas, seed_baseline_ten
 
 # Create the isolated database exactly once per process, so that module-level
 # singletons bind to the same database the tests later use.
-ISOLATED_DB_PATH = os.environ.get("ZONATA_SESSION_TEST_DB") or configure_isolated_test_db()
-os.environ["ZONATA_SESSION_TEST_DB"] = ISOLATED_DB_PATH
+ISOLATED_DB_PATH = None
+if not USING_DATABASE_URL:
+    ISOLATED_DB_PATH = os.environ.get("ZONATA_SESSION_TEST_DB") or configure_isolated_test_db()
+    os.environ["ZONATA_SESSION_TEST_DB"] = ISOLATED_DB_PATH
 
 _SESSION_ENV_DEFAULTS = {}
 
@@ -74,12 +81,15 @@ def isolate_test_environment():
     })
 
     test_db_path = ISOLATED_DB_PATH
-    db.set_db_path(test_db_path)
-    os.environ["ZONATA_DB_PATH"] = test_db_path
-    os.environ["ZONATA_SESSION_TEST_DB"] = test_db_path
-    init_all_subsystem_schemas()
-    seed_baseline_tenant_scope()
-    yield test_db_path
+    if not USING_DATABASE_URL:
+        db.set_db_path(test_db_path)
+        os.environ["ZONATA_DB_PATH"] = test_db_path
+        os.environ["ZONATA_SESSION_TEST_DB"] = test_db_path
+        init_all_subsystem_schemas()
+        seed_baseline_tenant_scope()
+        yield test_db_path
+    else:
+        yield DATABASE_URL
     for tmp_path in (tmp_evidence.name, tmp_sbom.name, tmp_settings.name, tmp_cap.name):
         try:
             if os.path.exists(tmp_path):

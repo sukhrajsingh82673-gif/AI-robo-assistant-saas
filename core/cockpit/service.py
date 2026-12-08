@@ -50,6 +50,8 @@ class OwnerCockpit:
         self.tenant_id = tenant_id
         self.company_id = company_id
         with db.get_connection() as conn:
+            if db.is_postgresql() and db.pg_tables_ready(conn, "owner_cockpit_snapshots"):
+                return
             for statement in _COCKPIT_SCHEMA:
                 conn.execute(statement)
             conn.commit()

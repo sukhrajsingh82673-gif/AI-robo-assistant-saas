@@ -348,6 +348,54 @@ jobs:
           "
           python3 -m pytest tests/test_postgresql_connection_pooling.py -q
 
+      - name: Run Prompt 02 Records & Company on PostgreSQL 16
+        env:
+          OWNER_DATABASE_URL: postgresql://zonata_ci_user:ci_secure_password_2026@localhost:5432/zonata_ci_contract
+          DATABASE_URL: postgresql://zonata_p02_app:prompt02_ci_password_2026@localhost:5432/zonata_ci_contract
+          ZONATA_TEST_MODE: "1"
+        run: |
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zonata_p02_app') THEN
+              CREATE ROLE zonata_p02_app LOGIN PASSWORD 'prompt02_ci_password_2026' NOSUPERUSER NOBYPASSRLS;
+            END IF;
+          END
+          $$;
+          SQL
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/common/0003_settings_v2_schema.sql
+          DATABASE_URL="$OWNER_DATABASE_URL" APP_ENV=staging python3 - <<'PY'
+          from core.db import db
+          db._init_db()
+          from core.company_setup.schema import ensure_schema
+          ensure_schema(force=True)
+          from tests.schema_bootstrap import init_all_subsystem_schemas
+          init_all_subsystem_schemas()
+          from core.enterprise_agent_factory import EnterpriseAgentFactory
+          EnterpriseAgentFactory.__new__(EnterpriseAgentFactory)._init_db()
+          from core.company_tenancy import ensure_primary_table
+          with db.get_connection() as conn:
+              ensure_primary_table(conn)
+              conn.commit()
+          from core.cockpit.service import OwnerCockpit
+          OwnerCockpit("tnt_bootstrap", "comp_primary")
+          from core.autonomy_ladder import AutonomyLadder
+          AutonomyLadder()
+          from core.two_step import TwoStepService
+          TwoStepService._ensure_schema()
+          from core.mcp.client import GovernedMCPClient
+          GovernedMCPClient()
+          print("Prompt 02 PostgreSQL schema ready")
+          PY
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0045_step12_p2_records_company.sql
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          GRANT CONNECT ON DATABASE zonata_ci_contract TO zonata_p02_app;
+          GRANT USAGE ON SCHEMA public TO zonata_p02_app;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO zonata_p02_app;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO zonata_p02_app;
+          SQL
+          python3 -m pytest -q tests/test_prompt02_records_company.py
+
       - name: Run Capability Reality Probe against Live Service Containers
         env:
           DATABASE_URL: postgresql://zonata_ci_user:ci_secure_password_2026@localhost:5432/zonata_ci_contract

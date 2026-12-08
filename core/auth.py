@@ -546,7 +546,7 @@ class DuplicateNormalizedEmailError(ValueError):
 
 
 def _ensure_normalized_email_table(conn) -> None:
-    if getattr(db, "dialect", "sqlite") == "postgres":
+    if db.is_postgresql():
         return
     try:
         conn.execute(
