@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "407349f67b6e783e59a508689f214741ff23bd402d7342527e56950967b1fe40",
-      "size": 590206
+      "sha256": "61c4e141f5ab9ba3c84b19a7774743e3d2554531be9ab2311194c30e7d43bbb9",
+      "size": 590601
     },
     "cli.py": {
       "is_symlink": false,
@@ -582,8 +582,8 @@
     },
     "core/auth.py": {
       "is_symlink": false,
-      "sha256": "3924307a428d866b16b65fc6c03ac2bc9a27100bf2c4790102032bc393731586",
-      "size": 80978
+      "sha256": "43748db4b307636866ae2719ebc9b91cc32d7082dfba18dfb9e439eba2e530dd",
+      "size": 81379
     },
     "core/authority/__init__.py": {
       "is_symlink": false,
@@ -927,8 +927,8 @@
     },
     "core/company_setup/api.py": {
       "is_symlink": false,
-      "sha256": "ca1629c032ceb56b90c5d3dcbde9ac7d286173e2df6062880fef87d555340674",
-      "size": 14159
+      "sha256": "6cdc12c84e459f69ce2d6c3bb9445768bf30bbc67e23bbf30903b043397b07c0",
+      "size": 14300
     },
     "core/company_setup/audit.py": {
       "is_symlink": false,

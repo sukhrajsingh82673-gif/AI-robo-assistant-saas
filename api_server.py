@@ -1087,11 +1087,20 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
 
     def _send_file_bytes(self, file_bytes: bytes, filename: str, content_type: str = "application/octet-stream", status=200):
         req_id = getattr(self, "_request_id", None) or f"req_{uuid.uuid4().hex[:10]}"
+        raw_filename = str(filename or "download.bin")
+        ascii_filename = "".join(
+            ch if 32 <= ord(ch) < 127 and ch not in '"\\/' else "_"
+            for ch in raw_filename
+        ).strip()[:200] or "download.bin"
+        encoded_filename = urllib.parse.quote(raw_filename, safe="")
         try:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(file_bytes)))
-            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header(
+                "Content-Disposition",
+                f"attachment; filename=\"{ascii_filename}\"; filename*=UTF-8''{encoded_filename}",
+            )
             self._apply_cors_headers()
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Request-ID", req_id)

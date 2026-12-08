@@ -102,6 +102,8 @@ class SafeJoinUnitTests(unittest.TestCase):
                 ("/etc/passwd",),
                 ("comp_1", "/abs/path.txt"),
                 ("bad\x00name.txt",),
+                ("bad\r\nname.txt",),
+                ("bad\x1fname.txt",),
             ):
                 with self.assertRaises(PathSafetyError, msg=f"Must reject {bad!r}"):
                     safe_tenant_join(base, "tnt_alpha", *bad)
@@ -813,6 +815,104 @@ class Prompt02RecordsCompanyHTTPTests(unittest.TestCase):
         titles = {d["title"] for d in docs_all["documents"]}
         self.assertIn("Board Q1 Strategy Decision", titles)
         self.assertIn("Weekly Occupancy BI Report", titles)
+
+    def test_filename_control_chars_do_not_inject_response_headers(self):
+        ctx = self._clean_tenant_create_company("hdr", "Header Test Co")
+        cid, hdrs = ctx["company_id"], ctx["headers"]
+        st, _, tree = _http(
+            self.base_url, "GET", f"/api/records/folders?company_id={cid}", headers=hdrs
+        )
+        ops = next(f for f in tree["folders"] if f["name"] == "Operations")
+        evil_filename = 'evil"\r\nX-Injected: yes.txt'
+        st_up, _, body = _http(
+            self.base_url,
+            "POST",
+            "/api/records/documents",
+            {
+                "company_id": cid,
+                "folder_id": ops["id"],
+                "record_type": "document",
+                "title": "Header injection check",
+                "filename": evil_filename,
+                "mime": "text/plain",
+                "content_base64": base64.b64encode(b"hello").decode("ascii"),
+            },
+            headers=hdrs,
+        )
+        self.assertIn(st_up, (201, 400), body)
+        if st_up == 201:
+            doc_id = body["document"]["id"]
+            st_dl, headers, _ = _http(
+                self.base_url,
+                "GET",
+                f"/api/records/documents/{doc_id}/download",
+                headers=hdrs,
+            )
+            self.assertEqual(st_dl, 200)
+            self.assertNotIn("X-Injected", headers)
+            disposition = headers.get("Content-Disposition", "")
+            self.assertNotIn("\r", disposition)
+            self.assertNotIn("\n", disposition)
+
+    def test_ssrf_blocks_non_global_metadata_addresses(self):
+        from core.company_setup.profile import _validate_public_target
+
+        with mock.patch.dict(os.environ, {"APP_ENV": "production"}, clear=False):
+            self.assertEqual(
+                _validate_public_target("http://100.100.100.200/latest/meta-data/"),
+                "BLOCKED_PRIVATE_HOST",
+            )
+            self.assertEqual(
+                _validate_public_target("http://127.0.0.1/latest/meta-data/"),
+                "BLOCKED_PRIVATE_HOST",
+            )
+
+    def test_prompt02_endpoints_bind_rls_tenant_context(self):
+        from core import db as db_module
+        from core.company_setup.api import company_setup_api
+        from core.records_workspace import handle_records_workspace_http
+
+        captured = {}
+
+        class FakeCompanyService:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def list_companies(self, *args, **kwargs):
+                captured["company_tenant"] = db_module._current_tenant_id.get()
+                return {"companies": []}
+
+        with mock.patch("core.company_setup.api.CompanySetupService", FakeCompanyService):
+            st, _ = company_setup_api.handle(
+                "GET",
+                "/api/v1/companies",
+                {},
+                {},
+                {"tenant_id": "tnt_rls", "company_id": "comp_rls", "user_id": "usr_rls", "role": "OWNER"},
+            )
+        self.assertEqual(st, 200)
+        self.assertEqual(captured.get("company_tenant"), "tnt_rls")
+
+        class FakeRecordsService:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def list_folders(self, company_id):
+                captured["records_tenant"] = db_module._current_tenant_id.get()
+                return {"folders": []}
+
+        with mock.patch("core.records_workspace.RecordFolderService", FakeRecordsService):
+            st, _, _ = handle_records_workspace_http(
+                "GET",
+                "/api/records/folders",
+                {},
+                {},
+                {"tenant_id": "tnt_rls", "company_id": "comp_rls", "user_id": "usr_rls", "role": "OWNER"},
+                "tnt_rls",
+                "comp_rls",
+            )
+        self.assertEqual(st, 200)
+        self.assertEqual(captured.get("records_tenant"), "tnt_rls")
 
     def test_security_hardening_invariants(self):
         from core.company_setup.profile import mask_sensitive

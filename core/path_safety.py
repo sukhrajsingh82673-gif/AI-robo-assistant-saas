@@ -28,6 +28,8 @@ def _split_clean_parts(parts: Iterable[str]) -> Tuple[str, ...]:
         s = str(raw)
         if not s or "\x00" in s:
             raise PathSafetyError("INVALID_PATH_COMPONENT", "Path component cannot be empty or contain null bytes")
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in s):
+            raise PathSafetyError("INVALID_PATH_COMPONENT", "Path component cannot contain control characters")
         if s.startswith("/") or s.startswith("\\"):
             raise PathSafetyError("ABSOLUTE_PATH_FORBIDDEN", f"Absolute path component rejected: {s!r}")
         if "\\" in s:
@@ -50,6 +52,8 @@ def validate_single_segment(name: str, label: str = "segment") -> str:
     s = str(name).strip()
     if not s or "\x00" in s:
         raise PathSafetyError("INVALID_PATH_COMPONENT", f"{label} cannot be empty")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in s):
+        raise PathSafetyError("INVALID_PATH_COMPONENT", f"{label} cannot contain control characters")
     if s.startswith("/") or s.startswith("\\") or "/" in s or "\\" in s:
         if s.startswith("/"):
             raise PathSafetyError("ABSOLUTE_PATH_FORBIDDEN", f"Absolute path rejected in {label}: {s!r}")

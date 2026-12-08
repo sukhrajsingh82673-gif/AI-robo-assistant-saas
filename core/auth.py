@@ -21,7 +21,7 @@ import unicodedata
 from collections import deque
 from email.message import EmailMessage
 from typing import Optional, Dict, Any, List, Set, Tuple
-from .db import db
+from .db import db, tenant_scope as db_tenant_scope
 
 def get_auth_secret_key() -> bytes:
     """
@@ -546,6 +546,8 @@ class DuplicateNormalizedEmailError(ValueError):
 
 
 def _ensure_normalized_email_table(conn) -> None:
+    if getattr(db, "dialect", "sqlite") == "postgres":
+        return
     try:
         conn.execute(
             """
@@ -599,24 +601,25 @@ class UserManager:
         user_id = f"usr_{uuid.uuid4().hex[:8]}"
         now = time.time()
         norm = normalize_email(email)
-        with db.get_connection() as conn:
-            _ensure_normalized_email_table(conn)
-            try:
-                conn.execute(
-                    "INSERT INTO users (user_id, tenant_id, email, name, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (user_id, tenant_id, email, name, role, "ACTIVE", now)
-                )
-                conn.execute(
-                    "INSERT INTO user_normalized_emails (normalized_email, user_id, tenant_id, raw_email, created_at) VALUES (?, ?, ?, ?, ?)",
-                    (norm, user_id, tenant_id, email, now),
-                )
-                conn.commit()
-            except Exception as exc:
-                conn.rollback()
-                msg = str(exc).lower()
-                if "unique" in msg or "duplicate" in msg or "constraint" in msg:
-                    raise DuplicateNormalizedEmailError("An active account with this email already exists") from exc
-                raise
+        with db_tenant_scope(tenant_id):
+            with db.get_connection() as conn:
+                _ensure_normalized_email_table(conn)
+                try:
+                    conn.execute(
+                        "INSERT INTO users (user_id, tenant_id, email, name, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (user_id, tenant_id, email, name, role, "ACTIVE", now)
+                    )
+                    conn.execute(
+                        "INSERT INTO user_normalized_emails (normalized_email, user_id, tenant_id, raw_email, created_at) VALUES (?, ?, ?, ?, ?)",
+                        (norm, user_id, tenant_id, email, now),
+                    )
+                    conn.commit()
+                except Exception as exc:
+                    conn.rollback()
+                    msg = str(exc).lower()
+                    if "unique" in msg or "duplicate" in msg or "constraint" in msg:
+                        raise DuplicateNormalizedEmailError("An active account with this email already exists") from exc
+                    raise
         return {
             "user_id": user_id,
             "tenant_id": tenant_id,
@@ -644,42 +647,43 @@ class UserManager:
         norm = normalize_email(email)
         pw_hash, salt = hash_password(password)
         verified_at = now if email_verified else None
-        with db.get_connection() as conn:
-            _ensure_normalized_email_table(conn)
-            try:
+        with db_tenant_scope(tenant_id):
+            with db.get_connection() as conn:
+                _ensure_normalized_email_table(conn)
                 try:
+                    try:
+                        conn.execute(
+                            """
+                            INSERT INTO users (
+                                user_id, tenant_id, email, name, role, status, created_at,
+                                email_verified, email_verified_at, principal_type, require_verified_email
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                user_id, tenant_id, email, name, role, "ACTIVE", now,
+                                int(bool(email_verified)), verified_at, principal_type, int(bool(require_verified_email)),
+                            ),
+                        )
+                    except Exception:
+                        conn.execute(
+                            "INSERT INTO users (user_id, tenant_id, email, name, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (user_id, tenant_id, email, name, role, "ACTIVE", now)
+                        )
                     conn.execute(
-                        """
-                        INSERT INTO users (
-                            user_id, tenant_id, email, name, role, status, created_at,
-                            email_verified, email_verified_at, principal_type, require_verified_email
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            user_id, tenant_id, email, name, role, "ACTIVE", now,
-                            int(bool(email_verified)), verified_at, principal_type, int(bool(require_verified_email)),
-                        ),
+                        "INSERT INTO user_normalized_emails (normalized_email, user_id, tenant_id, raw_email, created_at) VALUES (?, ?, ?, ?, ?)",
+                        (norm, user_id, tenant_id, email, now),
                     )
-                except Exception:
                     conn.execute(
-                        "INSERT INTO users (user_id, tenant_id, email, name, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                        (user_id, tenant_id, email, name, role, "ACTIVE", now)
+                        "INSERT INTO auth_credentials (user_id, password_hash, salt, failed_attempts, locked_until, created_at, updated_at) VALUES (?, ?, ?, 0, 0, ?, ?)",
+                        (user_id, pw_hash, salt, now, now)
                     )
-                conn.execute(
-                    "INSERT INTO user_normalized_emails (normalized_email, user_id, tenant_id, raw_email, created_at) VALUES (?, ?, ?, ?, ?)",
-                    (norm, user_id, tenant_id, email, now),
-                )
-                conn.execute(
-                    "INSERT INTO auth_credentials (user_id, password_hash, salt, failed_attempts, locked_until, created_at, updated_at) VALUES (?, ?, ?, 0, 0, ?, ?)",
-                    (user_id, pw_hash, salt, now, now)
-                )
-                conn.commit()
-            except Exception as exc:
-                conn.rollback()
-                msg = str(exc).lower()
-                if "unique" in msg or "duplicate" in msg or "constraint" in msg:
-                    raise DuplicateNormalizedEmailError("An active account with this email already exists") from exc
-                raise
+                    conn.commit()
+                except Exception as exc:
+                    conn.rollback()
+                    msg = str(exc).lower()
+                    if "unique" in msg or "duplicate" in msg or "constraint" in msg:
+                        raise DuplicateNormalizedEmailError("An active account with this email already exists") from exc
+                    raise
         return {
             "user_id": user_id,
             "tenant_id": tenant_id,

@@ -64,6 +64,10 @@ def ensure_profile_tables(conn) -> None:
         if key in _ENSURED_KEYS:
             return
         if not db.pg_tables_ready(conn, "company_profile_sections", "company_licences", "company_ceo_events"):
+            if db.is_postgresql():
+                raise RuntimeError(
+                    "PostgreSQL company profile tables are missing; apply migration 0045 before serving profiles"
+                )
             stmts = [
                 """
                 CREATE TABLE IF NOT EXISTS secrets (
@@ -254,7 +258,7 @@ def _validate_public_target(url_str: str) -> Optional[str]:
         ip_raw = sockaddr[0].split("%", 1)[0]
         try:
             addr = ipaddress.ip_address(ip_raw)
-            if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved or addr.is_multicast:
+            if not addr.is_global:
                 return "BLOCKED_PRIVATE_HOST"
         except ValueError:
             return "BLOCKED_PRIVATE_HOST"

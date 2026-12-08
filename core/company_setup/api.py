@@ -42,6 +42,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.company_setup.permissions import PermissionDenied, Principal
 from core.company_setup.service import CompanySetupError, CompanySetupService
 from core.company_setup.status import InvalidTransition
+from core.db import tenant_scope as db_tenant_scope
 
 logger = logging.getLogger("zonata.company_setup")
 
@@ -83,12 +84,13 @@ class CompanySetupAPI:
         if not isinstance(body, dict):
             return 400, {"error": "Request body must be a JSON object", "code": "INVALID_BODY"}
 
-        service = CompanySetupService(principal.tenant_id, tenant_scope_id=principal.company_id)
         segments = [seg for seg in path[len(BASE):].split("/") if seg]
         method = method.upper()
 
         try:
-            return self._route(method, segments, query_params, body or {}, principal, service, default_company_id)
+            with db_tenant_scope(principal.tenant_id, principal.company_id):
+                service = CompanySetupService(principal.tenant_id, tenant_scope_id=principal.company_id)
+                return self._route(method, segments, query_params, body or {}, principal, service, default_company_id)
         except CompanySetupError as exc:
             return exc.status, exc.to_dict()
         except PermissionDenied as exc:

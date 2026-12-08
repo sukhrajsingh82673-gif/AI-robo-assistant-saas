@@ -21,7 +21,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.db import db
+from core.db import db, tenant_scope as db_tenant_scope
 from core.path_safety import (
     PathSafetyError,
     validate_relative_key,
@@ -164,6 +164,10 @@ class RecordFolderService:
                 return
             with db.get_connection() as conn:
                 if not db.pg_tables_ready(conn, "record_folders", "record_documents", "record_versions"):
+                    if db.is_postgresql():
+                        raise RuntimeError(
+                            "PostgreSQL record tables are missing; apply migration 0045 before serving Records"
+                        )
                     stmts = [
                         """
                         CREATE TABLE IF NOT EXISTS record_folders (
@@ -982,17 +986,18 @@ def auto_file_record(
 ) -> Optional[Dict[str, Any]]:
     """Safe wrapper called by missions, reports, SOPs, decisions, evidence & exports."""
     try:
-        svc = RecordFolderService(tenant_id, company_id=company_id or "comp_primary")
-        return svc.auto_file_system_record(
-            company_id=company_id or "comp_primary",
-            system_folder_name=system_folder_name,
-            record_type=record_type,
-            title=title,
-            payload=payload,
-            filename=filename,
-            created_by=created_by,
-            content_bytes=content_bytes,
-        )
+        with db_tenant_scope(tenant_id, company_id or "comp_primary"):
+            svc = RecordFolderService(tenant_id, company_id=company_id or "comp_primary")
+            return svc.auto_file_system_record(
+                company_id=company_id or "comp_primary",
+                system_folder_name=system_folder_name,
+                record_type=record_type,
+                title=title,
+                payload=payload,
+                filename=filename,
+                created_by=created_by,
+                content_bytes=content_bytes,
+            )
     except Exception:
         return None
 
@@ -1061,6 +1066,8 @@ def handle_records_workspace_http(
     except PathSafetyError as exc:
         return 400, "json", {"error": str(exc), "code": exc.code}
 
+    scope = db_tenant_scope(tenant_id, req_cid)
+    scope.__enter__()
     try:
         if path == "/api/records/storage-usage" and m == "GET":
             return 200, "json", svc.storage_usage(req_cid)
@@ -1168,5 +1175,7 @@ def handle_records_workspace_http(
         return exc.status, "json", exc.to_dict()
     except PathSafetyError as exc:
         return 400, "json", {"error": str(exc), "code": exc.code}
+    finally:
+        scope.__exit__(None, None, None)
     return 404, "json", {"error": "Not found"}
 
