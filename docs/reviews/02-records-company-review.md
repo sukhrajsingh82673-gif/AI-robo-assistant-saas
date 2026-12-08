@@ -2,7 +2,7 @@
 
 **Review date:** 2026-12-08
 **Branch:** `records-company`  
-**HEAD reviewed:** `6dd8486` (`fix-058: make B14 rate-limit assertion deterministic`)
+**HEAD reviewed:** `c848038` (`chore: reseal baselines after fix-058`)
 **Reviewer:** OpenCode builder review  
 **Owner signature:** NOT PROVIDED  
 **OpenCode external review:** PENDING_EXTERNAL_OPENCODE_REVIEW  
@@ -40,7 +40,7 @@
 
 | # | Check | Status | Evidence |
 |---|---|---|---|
-| 1 | Branch/stack scope and merge-base | PASS | `HEAD=6096bd7`; merge-base `df8a9a28c468821e36dd12325974bac5b251e34f`; `hotfix-ci-repair..HEAD` = 47 files, 34 protected, 13 non-protected |
+| 1 | Branch/stack scope and merge-base | PASS | `HEAD=c848038`; merge-base `df8a9a28c468821e36dd12325974bac5b251e34f`; `hotfix-ci-repair..HEAD` = 56 files, 39 protected, 17 non-protected |
 | 2 | Staging R2 storage present, antivirus absent | PASS | upload refused with `503` `ANTIVIRUS_NOT_CONFIGURED` before any storage write |
 | 3 | Fake tax ID + social credential canary | PASS | zero hits in history, AI CEO events, ledger, logs, API responses, and export ZIP |
 | 4 | HTML/SVG with script in preview/download | PASS | preview is `application/json` + `nosniff`; download is `attachment` + `nosniff`; download CSP absent (hardening caveat) |
@@ -48,7 +48,7 @@
 | 6 | Duplicate normalized email migration + registration | FIXED (`fix-054`, `fix-055`) | migration backfills existing users and reports collisions; registration returns generic timed `409` |
 | 7 | Auto-file failure handling | FIXED (`fix-056`) | forced failure now logs ERROR and queues a `PENDING` retry row |
 | 8 | Rule 85 strict fix lane | FAIL (strict) / PASS (structural) | structural PASS 0 errors; original strict 102 errors over 53 fixes, all `UNSIGNED_FIX_REQUEST`; current strict 112 over 58 fixes |
-| 9 | Protected-file coverage of this branch | PASS | 36/36 protected branch files covered by `fix-052`..`fix-058`; 0 missing |
+| 9 | Protected-file coverage of this branch | PASS | 39/39 protected branch files covered by `fix-052`..`fix-058`; 0 missing |
 
 ### 1. Branch and merge-base
 
@@ -61,7 +61,7 @@ git diff --name-only hotfix-ci-repair..HEAD | wc -l
 47
 ```
 
-The branch delta is measured from `hotfix-ci-repair` (`8bf9c72`), not from `main`; `main..HEAD` includes earlier stacked fix history and is not this branch's change set. Of the 47 files, 34 are protected under the Step 10 policy and 13 are baselines, generated reports, tracker/fix-request files, policy YAML, or review docs.
+The branch delta is measured from `hotfix-ci-repair` (`8bf9c72`), not from `main`; `main..HEAD` includes earlier stacked fix history and is not this branch's change set. Of the 56 files, 39 are protected under the Step 10 policy and 17 are baselines, generated reports, tracker/fix-request files, policy YAML, or review docs.
 
 ### 2. Staging storage healthy, antivirus missing
 
@@ -248,7 +248,7 @@ The structural lane is clean. The strict gate remains **FAIL** only because the 
 ### 9. Protected-file coverage
 
 ```text
-BRANCH_FILES 55   BRANCH_PROTECTED 36   NONPROTECTED 19
+BRANCH_FILES 56   BRANCH_PROTECTED 39   NONPROTECTED 17
 fix-052 FILES 35  COVERS 33
 fix-053 FILES 8   COVERS 8
 fix-054 FILES 2   COVERS 2
@@ -259,7 +259,7 @@ fix-058 FILES 1   COVERS 1
 MISSING []
 ```
 
-All 36 protected files changed by this branch are declared in `fix-052` through `fix-058`; no protected file is unclaimed.
+All 39 protected files changed by this branch are declared in `fix-052` through `fix-058`; no protected file is unclaimed.
 
 ## PostgreSQL RLS CI Coverage
 
@@ -371,7 +371,7 @@ EXIT=1
 - `fix-052` through `fix-058` all remain `owner_signature.signed: false` and `opencode_review.status: PENDING_EXTERNAL_OPENCODE_REVIEW`.
 - No signature or reviewer digest was fabricated.
 - `security/fix_requests/TRACKER.md` now reports `58` total, `58` structurally complete, `0` strictly signed.
-- All 36 protected files in `hotfix-ci-repair..HEAD` are covered by `fix-052` through `fix-058`; `0` are missing.
+- All 39 protected files in `hotfix-ci-repair..HEAD` are covered by `fix-052` through `fix-058`; `0` are missing.
 
 ## Required Before Production
 
