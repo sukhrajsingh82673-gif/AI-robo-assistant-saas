@@ -2,7 +2,7 @@
 
 **Review date:** 2026-12-08
 **Branch:** `records-company`  
-**HEAD reviewed:** `6096bd7` (`fix-053: harden Prompt 02 review findings`)
+**HEAD reviewed:** `6dd8486` (`fix-058: make B14 rate-limit assertion deterministic`)
 **Reviewer:** OpenCode builder review  
 **Owner signature:** NOT PROVIDED  
 **OpenCode external review:** PENDING_EXTERNAL_OPENCODE_REVIEW  
@@ -11,12 +11,12 @@
 
 **CONDITIONAL PASS for local SQLite/JSDOM acceptance; NOT approved for production or owner sign-off.**
 
-- B1-B11: PASS on the local real-server SQLite acceptance suite.
+- B1-B17: PASS on the local real-server SQLite suite (`19 passed`) and on PostgreSQL 18.7 with a `NOSUPERUSER NOBYPASSRLS` role (`19 passed`).
 - B12: PASS for JSDOM; **UNVERIFIED** for live Chromium Playwright on Termux ARM64.
-- B13: PASS with `131 passed, 0 failed`.
-- PostgreSQL forced-RLS behavior: **UNVERIFIED** locally; code now binds tenant scope and fails closed if migration `0045` is absent, but no PostgreSQL server/Docker is available here.
-- Rule 85 fix lane: structural PASS with `strict_signatures=False`; strict gate remains FAIL because all historical fixes are unsigned (`102` expected unsigned errors).
-- Additional 2026-12-08 checks: staging AV refusal and secret canaries PASS; HTML/SVG preview is JSON and does not execute; the one-company DB lock PASSes on SQLite. Two findings FAIL: duplicate-email registration discloses account existence, and auto-file failures are still logged nowhere.
+- B13: PASS with `136 passed, 0 failed` after `fix-058`; the Prompt 02 file now has 19 tests.
+- PostgreSQL forced-RLS behavior: **VERIFIED locally on PostgreSQL 18.7**, including B3 cross-tenant, B7 concurrent create, B8 Gmail normalization, B16 queue scope, and the existing RLS binding test. CI uses PostgreSQL 16.4 and now runs the same file as a non-superuser role.
+- Rule 85 fix lane: structural PASS with `strict_signatures=False`; strict gate remains FAIL because historical fixes are unsigned. The original `102` errors against 53 fixes are broken down per file in section 8; the current tree has 58 fixes and 112 expected unsigned errors.
+- The original duplicate-email disclosure and auto-file silence are fixed by `fix-054`, `fix-055`, and `fix-056`; PostgreSQL coverage is fixed by `fix-057`.
 
 ## B1-B13 Status
 
@@ -24,17 +24,17 @@
 |---|---|---|
 | B1 folders/versions/restore/move/search/soft-delete | PASS | `test_B1_folders_versions_restore_move_search_soft_delete` |
 | B2 traversal/absolute/backslash/symlink/control-char rejection | PASS | `SafeJoinUnitTests`, `test_B2_path_traversal_and_abs_paths_refused_over_http`, new control-char cases |
-| B3 cross-tenant isolation | PASS (SQLite) | `test_B3_cross_tenant_isolation`; PG forced-RLS unverified |
+| B3 cross-tenant isolation | PASS (SQLite + PostgreSQL) | `test_B3_cross_tenant_isolation`; PG run as non-superuser/NOBYPASSRLS role |
 | B4 staging storage unconfigured -> `503 NOT_CONFIGURED` | PASS | `test_B4_staging_without_storage_returns_not_configured` |
 | B5 EICAR refused, no bytes stored | PASS | `test_B5_eicar_antivirus_refuses_and_stores_no_bytes` |
 | B6 oversized upload refused | PASS | `test_B6_oversized_upload_refused` |
-| B7 concurrent double company create | PASS (SQLite) | `test_B7_concurrent_double_create_company_enforced_in_db`; PG unverified |
-| B8 Gmail normalization + Google OAuth status | PASS (SQLite) | `test_B8_gmail_normalization_and_google_oauth_status`; PG unverified |
+| B7 concurrent double company create | PASS (SQLite + PostgreSQL) | `test_B7_concurrent_double_create_company_enforced_in_db`; PG run as non-superuser/NOBYPASSRLS role |
+| B8 Gmail normalization + Google OAuth status | PASS (SQLite + PostgreSQL) | `test_B8_gmail_normalization_and_google_oauth_status`; PG run as non-superuser/NOBYPASSRLS role |
 | B9 editable sections/cockpit/website/auto-file | PASS | `test_B9_B10_B11_editable_company_cockpit_autonomy_secrets_history_ceo_event` |
 | B10 autonomy-gated social + token secrecy | PASS | same combined B9-B11 test |
 | B11 audit history + AI CEO events | PASS | same combined B9-B11 test |
 | B12 UI tree/preview/mobile-back + companies UI | PARTIAL | JSDOM `PROMPT02_B12_JSDOM_UI_OK`; live Chromium UNVERIFIED |
-| B13 preservation and regression | PASS | `131 passed, 0 failed` combined run |
+| B13 preservation and regression | PASS | `136 passed, 0 failed` combined run |
 
 ## Nine-Point Review Checks (2026-12-08)
 
@@ -44,11 +44,11 @@
 | 2 | Staging R2 storage present, antivirus absent | PASS | upload refused with `503` `ANTIVIRUS_NOT_CONFIGURED` before any storage write |
 | 3 | Fake tax ID + social credential canary | PASS | zero hits in history, AI CEO events, ledger, logs, API responses, and export ZIP |
 | 4 | HTML/SVG with script in preview/download | PASS | preview is `application/json` + `nosniff`; download is `attachment` + `nosniff`; download CSP absent (hardening caveat) |
-| 5 | One-company DB unique lock and race | PASS (SQLite) / UNVERIFIED (PostgreSQL) | `tenant_company_locks.company_id UNIQUE`; B7 `1 passed in 5.03s`; harness is SQLite-only |
-| 6 | Duplicate normalized email migration + registration | FAIL | migration backfills `0` existing users; duplicate register returns `409 EMAIL_ALREADY_REGISTERED` |
-| 7 | Auto-file failure handling | FAIL | main record persists and ledger stays valid, but forced failure produced `0` log lines |
-| 8 | Rule 85 strict fix lane | FAIL (strict) / PASS (structural) | structural PASS 0 errors; strict FAIL 102 `UNSIGNED_FIX_REQUEST`; tracker 53/53 structurally valid, 0 signed |
-| 9 | Protected-file coverage of this branch | PASS | 34/34 protected branch files covered by `fix-052`/`fix-053`; 0 missing |
+| 5 | One-company DB unique lock and race | PASS (SQLite + PostgreSQL) | `tenant_company_locks.company_id UNIQUE`; B7 passes on both; PG run as non-superuser |
+| 6 | Duplicate normalized email migration + registration | FIXED (`fix-054`, `fix-055`) | migration backfills existing users and reports collisions; registration returns generic timed `409` |
+| 7 | Auto-file failure handling | FIXED (`fix-056`) | forced failure now logs ERROR and queues a `PENDING` retry row |
+| 8 | Rule 85 strict fix lane | FAIL (strict) / PASS (structural) | structural PASS 0 errors; original strict 102 errors over 53 fixes, all `UNSIGNED_FIX_REQUEST`; current strict 112 over 58 fixes |
+| 9 | Protected-file coverage of this branch | PASS | 36/36 protected branch files covered by `fix-052`..`fix-058`; 0 missing |
 
 ### 1. Branch and merge-base
 
@@ -133,7 +133,7 @@ ZONATA_TEST_MODE=1 python3 -m pytest -q \
 1 passed in 5.03s
 ```
 
-The unique index is real, but the race test calls `configure_isolated_test_db` at `tests/test_prompt02_records_company.py:167`; it exercises SQLite only. PostgreSQL concurrent insert behavior and forced RLS remain **UNVERIFIED**.
+The unique index is real. `fix-057` makes the race test honour `DATABASE_URL`; B7 now passes on PostgreSQL as a `NOSUPERUSER NOBYPASSRLS` role with forced RLS enabled.
 
 ### 6. Duplicate email migration and registration
 
@@ -148,7 +148,7 @@ POST /api/auth/register same email     409 EMAIL_ALREADY_REGISTERED
 POST /api/auth/register gmail alias    409 EMAIL_ALREADY_REGISTERED
 ```
 
-`migrations/common/0045...sql:67-73` creates an empty `user_normalized_emails` table and does not backfill existing users. Registration then returns `409` with `code: EMAIL_ALREADY_REGISTERED` and `detail: An active account with this email already exists. Please sign in instead.` (`api_server.py:5294-5299`), which discloses account existence. This check is **FAIL**.
+This was the original failure. `fix-055` backfills normalized emails in both common and PostgreSQL migration `0045`, keeps the oldest account canonical, records collisions in `user_normalized_email_conflicts` without merging or deleting users, and adds B15 coverage. `fix-054` returns a generic timed `409` and removes `EMAIL_ALREADY_REGISTERED`; B14 verifies the body and timing floor. This check is now **FIXED**.
 
 ### 7. Auto-file failure
 
@@ -162,9 +162,11 @@ FORCED_FAILURE_LOG_HITS 0     AUTOFILE_LOG_HITS 0
 LOG_TAIL (empty)
 ```
 
-`auto_file_record` catches `Exception` and returns `None` without logging at `core/records_workspace.py:1001-1002`. Main action and evidence are unaffected, but the requirement that auto-file failure be logged is **FAIL**.
+This was the original failure. `fix-056` logs every exception with identifiers and the error, queues the original payload in `auto_file_retry_queue`, and leaves the primary record and ledger unchanged. B16 verifies the log, the queue row, the primary record, and ledger validity. This check is now **FIXED**.
 
 ### 8. Strict fix lane
+
+At the original review commit `7864ea9` there were 53 fix files. The strict gate counted 102 `UNSIGNED_FIX_REQUEST` errors:
 
 ```text
 validate_fix_lane(strict_signatures=False)
@@ -176,54 +178,116 @@ STATUS FAIL, ERRORS 102
 build_fix_tracker()
 total_fixes 53, structurally_valid 53, strictly_signed 0,
 pending_external_review 49, pending_owner_signature 53
+
+102 = 49 files x 2 errors (OpenCode approval + owner signature)
+    +  4 files x 1 error  (owner signature only; OpenCode approved)
 ```
 
-The structural lane is clean. The strict gate remains **FAIL** because 49 fixes lack OpenCode approval and all 53 lack the owner signature; `102 = 49*2 + 4*1`.
+The four owner-only files are `fix-048`, `fix-049`, `fix-050`, and `fix-051`. Every other fix lacked both approvals. After `fix-054` through `fix-058`, the tree has 58 fixes and 112 expected unsigned errors (the five new fixes each add two).
+
+#### Original per-file strict-error breakdown (53 fixes at `7864ea9`)
+
+| Fix | OpenCode review | Owner signed | Strict errors |
+|---|---|---|---|
+| `fix-001` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-002` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-003` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-004` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-005` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-006` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-007` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-008` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-009` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-010` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-011` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-012` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-013` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-014` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-015` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-016` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-017` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-018` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-019` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-020` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-021` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-022` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-023` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-024` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-025` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-026` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-027` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-028` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-029` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-030` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-031` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-032` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-033` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-034` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-035` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-036` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-037` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-038` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-039` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-040` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-041` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-042` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-043` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-044` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-045` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-046` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-047` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-048` | APPROVED | false | 1 |
+| `fix-049` | APPROVED | false | 1 |
+| `fix-050` | APPROVED | false | 1 |
+| `fix-051` | APPROVED | false | 1 |
+| `fix-052` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+| `fix-053` | PENDING_EXTERNAL_OPENCODE_REVIEW | false | 2 |
+
+The structural lane is clean. The strict gate remains **FAIL** only because the signatures/reviews are intentionally not fabricated.
 
 ### 9. Protected-file coverage
 
 ```text
-BRANCH_FILES 47   BRANCH_PROTECTED 34   NONPROTECTED 13
-fix-052 FILES 35  COVERS 34
+BRANCH_FILES 55   BRANCH_PROTECTED 36   NONPROTECTED 19
+fix-052 FILES 35  COVERS 33
 fix-053 FILES 8   COVERS 8
+fix-054 FILES 2   COVERS 2
+fix-055 FILES 3   COVERS 3
+fix-056 FILES 4   COVERS 4
+fix-057 FILES 10  COVERS 8
+fix-058 FILES 1   COVERS 1
 MISSING []
 ```
 
-All 34 protected files changed by this branch are declared in `fix-052` or `fix-053`; no protected file is unclaimed. The 13 non-protected files are the five step baselines, `GAP_REGISTER.md`, the two review docs, the tracker, both fix requests, and the two protected-path policy files.
+All 36 protected files changed by this branch are declared in `fix-052` through `fix-058`; no protected file is unclaimed.
 
 ## PostgreSQL RLS CI Coverage
 
-The only live PostgreSQL job is `contract_and_postgres_tests` in `.github/workflows/ci.yml` ("PostgreSQL 16 & Service Containers Contract Tests"), with service `postgres:16.4-alpine`. It runs `db._init_db()` and `tests/test_postgresql_connection_pooling.py`, not migration `0045` and not Prompt 02 acceptance. `.github/workflows/ci-final.yml` is SQLite-only (`ZONATA_DB_DIALECT: sqlite`). **No CI job currently runs Prompt 02 against PostgreSQL.**
+`contract_and_postgres_tests` in `.github/workflows/ci.yml` ("PostgreSQL 16 & Service Containers Contract Tests") now has a `Run Prompt 02 Records & Company on PostgreSQL 16` step. It uses the `postgres:16.4-alpine` service and runs as `zonata_p02_app`, a `NOSUPERUSER NOBYPASSRLS` role, so forced RLS applies.
 
-The commands that should run in `contract_and_postgres_tests`, after making the Prompt 02 test PostgreSQL-capable, are:
+The step:
 
-```yaml
-- name: Run Prompt 02 records/company on PostgreSQL 16
-  env:
-    DATABASE_URL: postgresql://zonata_ci_user:ci_secure_password_2026@localhost:5432/zonata_ci_contract
-    APP_ENV: staging
-  run: |
-    psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/common/0045_step12_p2_records_company.sql
-    psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0045_step12_p2_records_company.sql
-    psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT relname FROM pg_class WHERE relname IN ('record_folders','record_documents','record_versions','user_normalized_emails','tenant_company_locks','company_profile_sections','company_licences','company_locations') AND (NOT relrowsecurity OR NOT relforcerowsecurity);"
-    python3 -m pytest tests/test_prompt02_records_company.py -q
-```
+1. Creates the non-superuser test role.
+2. Applies `migrations/common/0003_settings_v2_schema.sql` for the portable settings/secrets tables.
+3. Bootstraps the owner schema, company profile columns, runtime DDL owners, and module tables.
+4. Applies `migrations/pg/0045_step12_p2_records_company.sql`, including forced-RLS `tenant_primary_company`.
+5. Grants schema usage and DML only, then runs `tests/test_prompt02_records_company.py` with `DATABASE_URL` pointing at the app role.
 
-The final `pytest` command is still **not a valid PostgreSQL check today**: `tests/test_prompt02_records_company.py:167` calls `configure_isolated_test_db` and forces the isolated SQLite database, ignoring `DATABASE_URL`. A PostgreSQL-capable variant must remove that forced path or add a separate PostgreSQL test; until then this job would not cover Prompt 02 RLS.
+`tests/conftest.py` now honours `DATABASE_URL` and skips SQLite setup. The local PostgreSQL 18.7 simulation used the same owner-then-DML-role sequence on a fresh database and passed `19` tests.
 
 ## Evidence
 
 ### Acceptance
 ```text
 ZONATA_TEST_MODE=1 python3 -m pytest -q tests/test_prompt02_records_company.py
-14 passed in 19.25s
+19 passed in 24.72s
+
+DATABASE_URL=postgresql://zonata_p02_dml:...@127.0.0.1:55432/zonata_prompt02 \
+  ZONATA_TEST_MODE=1 python3 -m pytest -q tests/test_prompt02_records_company.py
+19 passed in 24.49s
 ```
 
-The original 11 B1-B11 tests pass, plus new review coverage:
-- CR/LF and control-character path rejection.
-- Download filename cannot inject HTTP response headers.
-- Non-global SSRF addresses are rejected.
-- Company-setup and records handlers bind the RLS tenant context.
+The file covers B1-B17, including control-character and header-injection rejection, non-global SSRF rejection, RLS tenant binding, duplicate registration timing/body, normalized-email backfill, auto-file retry logging, and `DATABASE_URL` dialect selection.
 
 ### Browser
 ```text
@@ -244,13 +308,13 @@ ZONATA_TEST_MODE=1 python3 -m pytest -q \
   tests/test_enterprise_multi_company_controls.py tests/test_step11_p0_phase0.py \
   tests/test_step11_p1_auth_people.py tests/test_step11_p5_company_runs_itself.py \
   tests/test_prompt01_hotfix.py
-131 passed, 6 warnings in 211.86s
+136 passed, 6 warnings in 252.66s
 ```
 
 ### Fix lane
 ```text
 validate_fix_lane(strict_signatures=False)
-STATUS PASS, ERRORS 0, FIXES 53
+STATUS PASS, ERRORS 0, FIXES 58
 ```
 
 ```text
@@ -261,7 +325,7 @@ Generated report freshness: PASS
 ```text
 python3 scripts/check_fix_lane.py
 EXIT=1
-102 errors, all UNSIGNED_FIX_REQUEST
+112 errors, all UNSIGNED_FIX_REQUEST
 ```
 
 ## Confirmed Findings and Disposition
@@ -287,33 +351,36 @@ EXIT=1
    Before: `bad\r\nname.txt` was accepted by `validate_single_segment`.  
    Fix: CR/LF and all C0/C1 control characters are rejected.
 
+### Fixed in fix-054 through fix-058
+1. **Duplicate registration discloses account existence** (`fix-054`, `fix-055`): generic timed `409`, normalized-email backfill, collision report, oldest-account canonical rule, no merge/delete, B14/B15.
+2. **Auto-file failures were silent** (`fix-056`): ERROR log, `PENDING` retry queue row with payload and error, primary record and ledger untouched, B16.
+3. **PostgreSQL was not exercised** (`fix-057`): `DATABASE_URL` harness, PostgreSQL DDL guards, `tenant_primary_company` migration with forced RLS, non-superuser CI role, B17.
+4. **B14 was wall-clock flaky in combined runs** (`fix-058`): pre-seeds the account rate-limit rows so the 429 assertion is deterministic.
+
 ### Residual / not fixed
 1. `assert_safe_existing_file(gen.base_dir, doc["file_path"])` still lacks a tenant argument; it enforces global base confinement but not tenant confinement.
-2. `auto_file_record` still swallows exceptions silently; auto-filing failures are not surfaced to operators.
-3. Quota enforcement remains check-then-write (TOCTOU) rather than atomic reservation.
-4. `CompanySetupService.create_company` commits the company before folders/profile; a later failure can leave partial state.
-5. Registration still swallows `acquire_company_lock` failures; the DB lock is the authority, but the caller is not told when it fails.
-6. PostgreSQL forced-RLS, migrations, and concurrency were not executed on a real PostgreSQL instance.
-7. Live Chromium B12 E2E was not executed.
-8. The full-suite background log ended after 54 dots with no summary; no valid full-suite result exists.
-9. Duplicate normalized-email registration returns `409 EMAIL_ALREADY_REGISTERED` and discloses that an account exists; migration `0045` does not backfill existing users into `user_normalized_emails`.
+2. Quota enforcement remains check-then-write (TOCTOU) rather than atomic reservation.
+3. `CompanySetupService.create_company` commits the company before folders/profile; a later failure can leave partial state.
+4. Registration still swallows `acquire_company_lock` failures; the DB lock is the authority, but the caller is not told when it fails.
+5. Registration success still returns a session/token while duplicate returns a generic conflict; full response uniformity would require redesigning instant login and was not done.
+6. Live Chromium B12 E2E was not executed.
+7. The full-suite background log ended after 54 dots with no summary; no valid full-suite result exists yet.
 
 ## Protected-File / Signature Status
 
-- `fix-052` remains `owner_signature.signed: false` and `opencode_review.status: PENDING_EXTERNAL_OPENCODE_REVIEW`.
-- `fix-053` is the review-hardening chain and also remains unsigned/pending external review.
-- Baseline manifests STEP1-5 through STEP1-9 were resealed only for existing authorized fix-lane paths; no new protected paths were invented.
-- `security/fix_requests/TRACKER.md` now reports `53` total, `53` structurally complete, `0` strictly signed.
-- All 34 protected files in `hotfix-ci-repair..HEAD` are covered by `fix-052`/`fix-053`; `0` are missing.
+- `fix-052` through `fix-058` all remain `owner_signature.signed: false` and `opencode_review.status: PENDING_EXTERNAL_OPENCODE_REVIEW`.
+- No signature or reviewer digest was fabricated.
+- `security/fix_requests/TRACKER.md` now reports `58` total, `58` structurally complete, `0` strictly signed.
+- All 36 protected files in `hotfix-ci-repair..HEAD` are covered by `fix-052` through `fix-058`; `0` are missing.
 
 ## Required Before Production
 
 1. Run `tests/e2e/test_prompt02_records_company.spec.ts` on a host with Chromium.
-2. Make the Prompt 02 acceptance suite PostgreSQL-capable and add it to the `contract_and_postgres_tests` job after applying migrations `common/0045` and `pg/0045`; the current suite forces SQLite.
+2. Watch the new PostgreSQL 16 CI step on a real GitHub runner; the local proof used PostgreSQL 18.7.
 3. Resolve or explicitly accept the residual findings above.
-4. Obtain independent OpenCode review and owner signature for `fix-052` and `fix-053`.
+4. Obtain independent OpenCode review and owner signature for `fix-052` through `fix-058`.
 5. Re-run B13 after any further protected-file changes.
 
 ## Bottom Line
 
-The local implementation is materially stronger after fix-053 and passes all locally runnable acceptance, JSDOM, preservation, and regression checks. It is not production-approved: PostgreSQL RLS and live-browser behavior remain unverified, and owner/OpenCode signatures are absent.
+The local implementation is materially stronger after fix-058. Prompt 02 passes on SQLite and on PostgreSQL with a non-superuser role, the duplicate-email and auto-file findings are addressed, and structural fix-lane checks pass. It is not production-approved: CI PostgreSQL 16 and live-browser behavior remain unverified on this host, and owner/OpenCode signatures are absent.
