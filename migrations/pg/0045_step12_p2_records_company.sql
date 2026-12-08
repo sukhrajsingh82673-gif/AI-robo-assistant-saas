@@ -118,6 +118,91 @@ BEGIN
     END IF;
 END $$;
 
+CREATE TABLE IF NOT EXISTS user_normalized_email_conflicts (
+    normalized_email TEXT NOT NULL,
+    canonical_user_id TEXT NOT NULL,
+    colliding_user_id TEXT NOT NULL,
+    raw_email TEXT NOT NULL,
+    detected_at DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (normalized_email, colliding_user_id)
+);
+
+WITH normalized_users AS (
+    SELECT user_id, tenant_id, email, created_at,
+        CASE
+            WHEN lower(split_part(email, '@', 2)) IN ('gmail.com', 'googlemail.com')
+            THEN replace(
+                CASE
+                    WHEN strpos(lower(split_part(email, '@', 1)), '+') > 0
+                    THEN split_part(lower(split_part(email, '@', 1)), '+', 1)
+                    ELSE lower(split_part(email, '@', 1))
+                END,
+                '.', ''
+            ) || '@gmail.com'
+            ELSE lower(email)
+        END AS normalized_email
+    FROM users
+    WHERE email IS NOT NULL AND btrim(email) <> ''
+),
+canonical AS (
+    SELECT DISTINCT ON (normalized_email)
+        normalized_email,
+        COALESCE(
+            (SELECT e.user_id FROM user_normalized_emails e
+             WHERE e.normalized_email = normalized_users.normalized_email LIMIT 1),
+            user_id
+        ) AS canonical_user_id
+    FROM normalized_users
+    ORDER BY normalized_email, created_at ASC, user_id ASC
+)
+INSERT INTO user_normalized_emails
+    (normalized_email, user_id, tenant_id, raw_email, created_at)
+SELECT n.normalized_email, n.user_id, n.tenant_id, n.email, n.created_at
+FROM normalized_users n
+JOIN canonical c
+  ON c.normalized_email = n.normalized_email AND c.canonical_user_id = n.user_id
+WHERE NOT EXISTS (
+    SELECT 1 FROM user_normalized_emails e WHERE e.normalized_email = n.normalized_email
+)
+ON CONFLICT (normalized_email) DO NOTHING;
+
+WITH normalized_users AS (
+    SELECT user_id, tenant_id, email, created_at,
+        CASE
+            WHEN lower(split_part(email, '@', 2)) IN ('gmail.com', 'googlemail.com')
+            THEN replace(
+                CASE
+                    WHEN strpos(lower(split_part(email, '@', 1)), '+') > 0
+                    THEN split_part(lower(split_part(email, '@', 1)), '+', 1)
+                    ELSE lower(split_part(email, '@', 1))
+                END,
+                '.', ''
+            ) || '@gmail.com'
+            ELSE lower(email)
+        END AS normalized_email
+    FROM users
+    WHERE email IS NOT NULL AND btrim(email) <> ''
+),
+canonical AS (
+    SELECT DISTINCT ON (normalized_email)
+        normalized_email,
+        COALESCE(
+            (SELECT e.user_id FROM user_normalized_emails e
+             WHERE e.normalized_email = normalized_users.normalized_email LIMIT 1),
+            user_id
+        ) AS canonical_user_id
+    FROM normalized_users
+    ORDER BY normalized_email, created_at ASC, user_id ASC
+)
+INSERT INTO user_normalized_email_conflicts
+    (normalized_email, canonical_user_id, colliding_user_id, raw_email, detected_at)
+SELECT n.normalized_email, c.canonical_user_id, n.user_id, n.email,
+       EXTRACT(EPOCH FROM now())
+FROM normalized_users n
+JOIN canonical c ON c.normalized_email = n.normalized_email
+WHERE n.user_id <> c.canonical_user_id
+ON CONFLICT (normalized_email, colliding_user_id) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS tenant_company_locks (
     tenant_id TEXT PRIMARY KEY,
     company_id TEXT NOT NULL UNIQUE,

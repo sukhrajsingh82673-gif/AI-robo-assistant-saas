@@ -13,6 +13,7 @@ import hashlib
 import os
 import pathlib
 import socket
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -132,6 +133,57 @@ class SafeJoinUnitTests(unittest.TestCase):
             os.symlink(str(real_inner), str(internal_sym))
             with self.assertRaises(PathSafetyError):
                 assert_safe_existing_file(base, internal_sym / "doc.txt", tenant_id="tnt_alpha")
+
+
+class NormalizedEmailBackfillTests(unittest.TestCase):
+    """Migration 0045 must backfill legacy identities without merging accounts."""
+
+    def _apply_common_migration(self, conn):
+        migration = REPO_ROOT / "migrations" / "common" / "0045_step12_p2_records_company.sql"
+        conn.executescript(migration.read_text(encoding="utf-8"))
+
+    def test_backfill_keeps_oldest_and_reports_collision_without_deleting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = sqlite3.connect(os.path.join(tmp, "backfill.db"))
+            try:
+                conn.execute(
+                    "CREATE TABLE users (user_id TEXT PRIMARY KEY, tenant_id TEXT, email TEXT, "
+                    "name TEXT, role TEXT, status TEXT, created_at REAL)"
+                )
+                conn.execute(
+                    "INSERT INTO users VALUES ('u_old', 't1', 'A.B+tag@gmail.com', 'Old', 'OWNER', 'ACTIVE', 10.0)"
+                )
+                conn.execute(
+                    "INSERT INTO users VALUES ('u_new', 't1', 'AB@gmail.com', 'New', 'OWNER', 'ACTIVE', 20.0)"
+                )
+                conn.execute(
+                    "INSERT INTO users VALUES ('u_plain', 't2', 'c@example.com', 'Plain', 'OWNER', 'ACTIVE', 5.0)"
+                )
+                conn.commit()
+
+                self._apply_common_migration(conn)
+                self._apply_common_migration(conn)
+
+                normalized = conn.execute(
+                    "SELECT normalized_email, user_id, tenant_id FROM user_normalized_emails "
+                    "ORDER BY normalized_email"
+                ).fetchall()
+                self.assertIn(("ab@gmail.com", "u_old", "t1"), normalized)
+                self.assertIn(("c@example.com", "u_plain", "t2"), normalized)
+                self.assertEqual(
+                    conn.execute("SELECT COUNT(*) FROM users").fetchone()[0], 3
+                )
+
+                conflicts = conn.execute(
+                    "SELECT normalized_email, canonical_user_id, colliding_user_id, raw_email "
+                    "FROM user_normalized_email_conflicts"
+                ).fetchall()
+                self.assertEqual(
+                    conflicts,
+                    [("ab@gmail.com", "u_old", "u_new", "AB@gmail.com")],
+                )
+            finally:
+                conn.close()
 
 
 class Prompt02RecordsCompanyHTTPTests(unittest.TestCase):
@@ -661,6 +713,43 @@ class Prompt02RecordsCompanyHTTPTests(unittest.TestCase):
         self.assertEqual(st_dup2, 409, body_dup2)
         st_limited, _, body_limited = _http(self.base_url, "POST", "/api/auth/register", payload, headers=headers)
         self.assertEqual(st_limited, 429, body_limited)
+
+    def test_B15_legacy_gmail_user_blocks_dotted_variant_registration(self):
+        from core.auth import TenantManager, UserManager, UserRole
+
+        tag = uuid.uuid4().hex[:6]
+        tenant = TenantManager.create_tenant(name=f"Legacy Gmail {tag}", plan="ENTERPRISE")
+        legacy_email = f"legacy.user.{tag}@gmail.com"
+        user = UserManager.create_user(
+            tenant_id=tenant["tenant_id"],
+            email=legacy_email,
+            name="Legacy Gmail",
+            role=UserRole.OWNER,
+        )
+        with db.get_connection() as conn:
+            conn.execute("DELETE FROM user_normalized_emails WHERE user_id = ?", (user["user_id"],))
+            conn.commit()
+
+        dotted_variant = f"legacyuser{tag}@googlemail.com"
+        headers = {"X-Forwarded-For": "198.51.100.78"}
+        st, _, body = _http(
+            self.base_url,
+            "POST",
+            "/api/auth/register",
+            {"email": dotted_variant, "password": "Password123!", "name": "Dotted Variant"},
+            headers=headers,
+        )
+        self.assertEqual(st, 409, body)
+        self.assertNotIn("EMAIL_ALREADY_REGISTERED", str(body))
+        self.assertNotIn("already exists", str(body).lower())
+        with db.get_connection() as conn:
+            self.assertEqual(
+                conn.execute(
+                    "SELECT COUNT(*) FROM users WHERE tenant_id = ? AND status = 'ACTIVE'",
+                    (tenant["tenant_id"],),
+                ).fetchone()[0],
+                1,
+            )
 
     # ------------------------------------------------------------------ B9-B11
     def test_B9_B10_B11_editable_company_cockpit_autonomy_secrets_history_ceo_event(self):
