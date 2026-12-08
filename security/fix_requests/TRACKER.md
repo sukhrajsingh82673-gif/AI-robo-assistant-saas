@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `57` | **Structurally Complete:** `57` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `58` | **Structurally Complete:** `58` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -62,3 +62,4 @@
 | `fix-055` | Prompt 02 identity backfill: normalized emails, oldest-canonical collisions, and legacy Gmail alias test | `migrations/common/0045_step12_p2_records_company.sql`, `migrations/pg/0045_step12_p2_records_company.sql`, `tests/test_prompt02_records_company.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-056` | Prompt 02 auto-filing: log failures and queue retries without touching the primary action or ledger | `core/records_workspace.py`, `migrations/common/0045_step12_p2_records_company.sql`, `migrations/pg/0045_step12_p2_records_company.sql`, `tests/test_prompt02_records_company.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-057` | Prompt 02: run Records and Company tests on PostgreSQL with forced RLS | `core/auth.py`, `core/company_tenancy.py`, `core/cockpit/service.py`, `core/autonomy_ladder.py`, `core/two_step.py`, `tests/conftest.py`, `tests/test_prompt02_records_company.py`, `migrations/common/0045_step12_p2_records_company.sql`, `migrations/pg/0045_step12_p2_records_company.sql`, `.github/workflows/ci.yml` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-058` | Prompt 02 B14: make the registration rate-limit assertion deterministic | `tests/test_prompt02_records_company.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |

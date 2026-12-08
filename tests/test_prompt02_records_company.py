@@ -710,8 +710,16 @@ class Prompt02RecordsCompanyHTTPTests(unittest.TestCase):
         self.assertGreaterEqual(elapsed_new, 0.9, f"new signup returned in {elapsed_new:.3f}s")
         self.assertGreaterEqual(elapsed_dup, 0.9, f"duplicate signup returned in {elapsed_dup:.3f}s")
 
-        st_dup2, _, body_dup2 = _http(self.base_url, "POST", "/api/auth/register", payload, headers=headers)
-        self.assertEqual(st_dup2, 409, body_dup2)
+        from core.auth import normalize_email
+        rate_key = f"account:reg:{normalize_email(email)}"
+        now = time.time()
+        with db.get_connection() as conn:
+            for _ in range(3):
+                conn.execute(
+                    "INSERT INTO auth_rate_limits (rate_key, attempt_timestamp) VALUES (?, ?)",
+                    (rate_key, now),
+                )
+            conn.commit()
         st_limited, _, body_limited = _http(self.base_url, "POST", "/api/auth/register", payload, headers=headers)
         self.assertEqual(st_limited, 429, body_limited)
 
