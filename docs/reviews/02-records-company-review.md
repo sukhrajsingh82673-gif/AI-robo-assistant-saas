@@ -384,3 +384,13 @@ EXIT=1
 ## Bottom Line
 
 The local implementation is materially stronger after fix-058. Prompt 02 passes on SQLite and on PostgreSQL with a non-superuser role, the duplicate-email and auto-file findings are addressed, and structural fix-lane checks pass. It is not production-approved: CI PostgreSQL 16 and live-browser behavior remain unverified on this host, and owner/OpenCode signatures are absent.
+
+## Antigravity Re-Review (`fix-053`–`fix-058`)
+
+**Reviewed commit:** `522d33c`  
+**Verdict:** PASS on code review and local tests (`29 passed`, `0 failed`); CI PostgreSQL 16, full suite, and live manual walkthrough remain to run after PR push.
+
+- **`fix-053` hardening:** Verified CR/LF and C0/C1 control-character rejection in `core/path_safety.py`, ASCII + RFC 5987 `filename*` `Content-Disposition` sanitization, `not addr.is_global` SSRF rejection, `db_tenant_scope` tenant bindings around Prompt 02 / auth / company lock paths, and PostgreSQL fail-closed missing-table `RuntimeError` guards.
+- **`fix-054`–`fix-058` follow-up fixes:** Verified generic timed `409` duplicate registration response (`_pad_registration_response`), `0045` oldest-canonical normalized-email backfill with `user_normalized_email_conflicts` reporting, `auto_file_retry_queue` ERROR logging + retry queuing on auto-file failure, `.github/workflows/ci.yml` non-superuser `zonata_p02_app` PostgreSQL 16 CI step, and deterministic B14 `auth_rate_limits` seeding in `tests/test_prompt02_records_company.py`.
+- **Re-verification run (`522d33c`):** `ZONATA_TEST_MODE=1 python3 -m pytest -v tests/test_preservation_step10.py tests/test_step10b_fix_lane.py tests/test_prompt02_records_company.py` -> **29 passed in 98.84s** (`0` failed).
+- **Open items retained accurately:** Residual items 1–7 above (including non-tenant-scoped `assert_safe_existing_file` fallback, quota check-then-write TOCTOU, partial-commit ordering in `create_company`, and pending Chromium E2E / CI PG16 / full-suite counts) plus Rule 85 owner & OpenCode external signatures (`58` structural PASS, `0` strictly signed).
