@@ -159,6 +159,27 @@ FROM normalized_users n
 JOIN canonical c ON c.normalized_email = n.normalized_email
 WHERE n.user_id <> c.canonical_user_id;
 
+CREATE TABLE IF NOT EXISTS auto_file_retry_queue (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    company_id TEXT NOT NULL,
+    system_folder_name TEXT NOT NULL,
+    record_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    content_base64 TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    last_error TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_auto_file_retry_status
+    ON auto_file_retry_queue(status, created_at);
+
 CREATE TABLE IF NOT EXISTS tenant_company_locks (
     tenant_id TEXT PRIMARY KEY,
     company_id TEXT NOT NULL UNIQUE,

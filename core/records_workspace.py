@@ -11,9 +11,11 @@ Implements Prompt 02 R1:
 
 from __future__ import annotations
 
+import base64
 import datetime
 import hashlib
 import json
+import logging
 import os
 import re
 import threading
@@ -30,6 +32,9 @@ from core.path_safety import (
 from core.ports.antivirus import resolve_antivirus_provider
 from core.ports.base import PortStatus
 from core.ports.storage import resolve_storage_provider
+
+
+logger = logging.getLogger("zonata.records.workspace")
 
 
 STANDARD_SYSTEM_FOLDERS: List[Dict[str, Any]] = [
@@ -973,6 +978,85 @@ class RecordFolderService:
         return self.get_document(doc_id)
 
 
+def _ensure_auto_file_retry_table(conn) -> None:
+    if db.is_postgresql():
+        return
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS auto_file_retry_queue (
+            id TEXT PRIMARY KEY,
+            tenant_id TEXT NOT NULL,
+            company_id TEXT NOT NULL,
+            system_folder_name TEXT NOT NULL,
+            record_type TEXT NOT NULL,
+            title TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            filename TEXT NOT NULL,
+            created_by TEXT NOT NULL,
+            content_base64 TEXT,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'PENDING',
+            last_error TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        )
+        """
+    )
+
+
+def _enqueue_auto_file_retry(
+    *,
+    tenant_id: str,
+    company_id: str,
+    system_folder_name: str,
+    record_type: str,
+    title: str,
+    payload: Dict[str, Any],
+    filename: str,
+    created_by: str,
+    content_bytes: Optional[bytes],
+    error: str,
+) -> Optional[str]:
+    retry_id = f"afr_{uuid.uuid4().hex[:12]}"
+    now = time.time()
+    try:
+        with db_tenant_scope(tenant_id):
+            with db.get_connection() as conn:
+                _ensure_auto_file_retry_table(conn)
+                conn.execute(
+                    """
+                    INSERT INTO auto_file_retry_queue (
+                        id, tenant_id, company_id, system_folder_name, record_type,
+                        title, payload_json, filename, created_by, content_base64,
+                        attempts, status, last_error, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'PENDING', ?, ?, ?)
+                    """,
+                    (
+                        retry_id,
+                        tenant_id,
+                        company_id,
+                        system_folder_name,
+                        record_type,
+                        title,
+                        json.dumps(payload or {}, default=str, sort_keys=True),
+                        filename,
+                        created_by,
+                        base64.b64encode(content_bytes).decode("ascii") if content_bytes else None,
+                        error,
+                        now,
+                        now,
+                    ),
+                )
+                conn.commit()
+        return retry_id
+    except Exception:
+        logger.exception(
+            "auto-file retry enqueue failed tenant=%s company=%s title=%s",
+            tenant_id, company_id, title,
+        )
+        return None
+
+
 def auto_file_record(
     tenant_id: str,
     company_id: Optional[str],
@@ -998,7 +1082,23 @@ def auto_file_record(
                 created_by=created_by,
                 content_bytes=content_bytes,
             )
-    except Exception:
+    except Exception as exc:
+        logger.exception(
+            "auto-file failed tenant=%s company=%s folder=%s type=%s title=%s",
+            tenant_id, company_id, system_folder_name, record_type, title,
+        )
+        _enqueue_auto_file_retry(
+            tenant_id=tenant_id,
+            company_id=company_id or "comp_primary",
+            system_folder_name=system_folder_name,
+            record_type=record_type,
+            title=title,
+            payload=payload,
+            filename=filename,
+            created_by=created_by,
+            content_bytes=content_bytes,
+            error=str(exc),
+        )
         return None
 
 

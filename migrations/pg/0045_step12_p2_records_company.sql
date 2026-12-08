@@ -203,6 +203,38 @@ JOIN canonical c ON c.normalized_email = n.normalized_email
 WHERE n.user_id <> c.canonical_user_id
 ON CONFLICT (normalized_email, colliding_user_id) DO NOTHING;
 
+CREATE TABLE IF NOT EXISTS auto_file_retry_queue (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    company_id TEXT NOT NULL,
+    system_folder_name TEXT NOT NULL,
+    record_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    content_base64 TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    last_error TEXT NOT NULL DEFAULT '',
+    created_at DOUBLE PRECISION NOT NULL,
+    updated_at DOUBLE PRECISION NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_auto_file_retry_status
+    ON auto_file_retry_queue(status, created_at);
+
+ALTER TABLE auto_file_retry_queue ENABLE ROW LEVEL SECURITY;
+ALTER TABLE auto_file_retry_queue FORCE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'auto_file_retry_queue' AND policyname = 'tenant_isolation_auto_file_retry_queue') THEN
+        CREATE POLICY tenant_isolation_auto_file_retry_queue ON auto_file_retry_queue
+            FOR ALL USING (tenant_id = current_setting('zonata.tenant_id', true));
+    END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS tenant_company_locks (
     tenant_id TEXT PRIMARY KEY,
     company_id TEXT NOT NULL UNIQUE,

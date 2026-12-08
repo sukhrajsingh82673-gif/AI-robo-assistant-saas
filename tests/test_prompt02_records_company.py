@@ -751,6 +751,53 @@ class Prompt02RecordsCompanyHTTPTests(unittest.TestCase):
                 1,
             )
 
+    def test_B16_auto_file_failure_is_logged_and_queued_for_retry(self):
+        from core.enterprise_records import EnterpriseRecordsEngine
+        from core.evidence_ledger import EvidenceLedger
+        import core.records_workspace as rw
+
+        tag = uuid.uuid4().hex[:6]
+        tenant_id = f"tnt_auto_{tag}"
+        company_id = f"comp_auto_{tag}"
+        title = f"Auto-file failure canary {tag}"
+        ledger = EvidenceLedger()
+        before = ledger.verify_full_chain_integrity()
+        self.assertTrue(before.get("valid"), before)
+
+        with mock.patch.object(
+            rw.RecordFolderService,
+            "auto_file_system_record",
+            side_effect=RuntimeError("forced auto-file failure"),
+        ):
+            with self.assertLogs("zonata.records.workspace", level="ERROR") as captured:
+                engine = EnterpriseRecordsEngine(tenant_id)
+                record = engine.create_record({
+                    "company_id": company_id,
+                    "department": "Executive",
+                    "record_type": "DECISION",
+                    "title": title,
+                    "actor_type": "AI_AGENT",
+                })
+
+        self.assertTrue(record)
+        self.assertTrue(engine.get_record(record["record_id"]))
+        self.assertIn("forced auto-file failure", "\n".join(captured.output))
+        after = ledger.verify_full_chain_integrity()
+        self.assertTrue(after.get("valid"), after)
+
+        with db.get_connection() as conn:
+            row = conn.execute(
+                "SELECT status, title, last_error, payload_json FROM auto_file_retry_queue "
+                "WHERE tenant_id = ? AND title = ?",
+                (tenant_id, title),
+            ).fetchone()
+        self.assertIsNotNone(row, "auto-file failure was not queued for retry")
+        row = dict(row)
+        self.assertEqual(row["status"], "PENDING")
+        self.assertEqual(row["title"], title)
+        self.assertIn("forced auto-file failure", row["last_error"])
+        self.assertIn("record_id", row["payload_json"])
+
     # ------------------------------------------------------------------ B9-B11
     def test_B9_B10_B11_editable_company_cockpit_autonomy_secrets_history_ceo_event(self):
         ctx = self._clean_tenant_create_company("b9", "Hospitality Prime")
