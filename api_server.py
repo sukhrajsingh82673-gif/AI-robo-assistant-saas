@@ -32,6 +32,23 @@ except Exception:
 logger = logging.getLogger("api_server")
 _SERVER_BOOT_TIME = time.time()
 _BOOTSTRAP_PROVISIONED_TENANTS: Set[str] = set()
+_REGISTRATION_RESPONSE_FLOOR_SECONDS = float(
+    os.environ.get("ZONATA_REGISTRATION_RESPONSE_FLOOR_SECONDS", "1.0")
+)
+
+
+def _pad_registration_response(started_at: float) -> None:
+    """Keep new and duplicate signup responses on the same coarse timing floor."""
+    remaining = _REGISTRATION_RESPONSE_FLOOR_SECONDS - (time.monotonic() - started_at)
+    if remaining > 0:
+        time.sleep(remaining)
+
+
+def _registration_conflict_payload() -> Dict[str, str]:
+    return {
+        "error": "Conflict",
+        "detail": "Registration could not be completed. If this is your account, sign in instead.",
+    }
 
 def is_production_mode() -> bool:
     app_env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").lower()
@@ -5265,14 +5282,12 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     self._send_json({"error": "Bad Request", "detail": "Password exceeds maximum allowed size (4096 bytes)"}, status=400)
                     return
 
+                registration_started = time.monotonic()
                 existing_user = UserManager.find_active_by_normalized_email(email)
 
                 if existing_user:
-                    self._send_json({
-                        "error": "Conflict",
-                        "code": "EMAIL_ALREADY_REGISTERED",
-                        "detail": "An active account with this email already exists. Please sign in instead."
-                    }, status=409)
+                    _pad_registration_response(registration_started)
+                    self._send_json(_registration_conflict_payload(), status=409)
                     return
 
                 from core.auth import TenantManager
@@ -5292,11 +5307,8 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                         require_verified_email=1 if enforce_verify else 0,
                     )
                 except DuplicateNormalizedEmailError:
-                    self._send_json({
-                        "error": "Conflict",
-                        "code": "EMAIL_ALREADY_REGISTERED",
-                        "detail": "An active account with this email already exists. Please sign in instead."
-                    }, status=409)
+                    _pad_registration_response(registration_started)
+                    self._send_json(_registration_conflict_payload(), status=409)
                     return
 
                 now = time.time()
@@ -5346,6 +5358,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 }
 
                 if enforce_verify:
+                    _pad_registration_response(registration_started)
                     self._send_json({
                         "requires_email_verification": True,
                         "email_delivery_status": verif_info["delivery_status"],
@@ -5360,6 +5373,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     ip_address=client_ip,
                     user_agent=self.headers.get("User-Agent"),
                 )
+                _pad_registration_response(registration_started)
                 self._send_json({
                     "token": session_bundle["access_token"],
                     "token_type": "Bearer",

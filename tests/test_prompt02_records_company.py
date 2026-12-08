@@ -636,6 +636,32 @@ class Prompt02RecordsCompanyHTTPTests(unittest.TestCase):
         self.assertFalse(cfg.get("configured"))
         self.assertEqual(cfg.get("status"), "NOT_CONFIGURED")
 
+    def test_B14_registration_duplicate_is_generic_timed_and_rate_limited(self):
+        import time
+
+        headers = {"X-Forwarded-For": "198.51.100.77"}
+        email = f"enumeration_{uuid.uuid4().hex[:6]}@example.com"
+        payload = {"email": email, "password": "Password123!", "name": "Enum Owner"}
+
+        started = time.monotonic()
+        st_new, _, body_new = _http(self.base_url, "POST", "/api/auth/register", payload, headers=headers)
+        elapsed_new = time.monotonic() - started
+        self.assertIn(st_new, (200, 201), body_new)
+
+        started = time.monotonic()
+        st_dup, _, body_dup = _http(self.base_url, "POST", "/api/auth/register", payload, headers=headers)
+        elapsed_dup = time.monotonic() - started
+        self.assertEqual(st_dup, 409, body_dup)
+        self.assertNotIn("EMAIL_ALREADY_REGISTERED", str(body_dup))
+        self.assertNotIn("already exists", str(body_dup).lower())
+        self.assertGreaterEqual(elapsed_new, 0.9, f"new signup returned in {elapsed_new:.3f}s")
+        self.assertGreaterEqual(elapsed_dup, 0.9, f"duplicate signup returned in {elapsed_dup:.3f}s")
+
+        st_dup2, _, body_dup2 = _http(self.base_url, "POST", "/api/auth/register", payload, headers=headers)
+        self.assertEqual(st_dup2, 409, body_dup2)
+        st_limited, _, body_limited = _http(self.base_url, "POST", "/api/auth/register", payload, headers=headers)
+        self.assertEqual(st_limited, 429, body_limited)
+
     # ------------------------------------------------------------------ B9-B11
     def test_B9_B10_B11_editable_company_cockpit_autonomy_secrets_history_ceo_event(self):
         ctx = self._clean_tenant_create_company("b9", "Hospitality Prime")
