@@ -4854,6 +4854,13 @@ class PostgresConnectionWrapper:
     def _normalize_sql(self, sql: str) -> str:
         return normalize_sql_for_postgres(sql)
 
+    def _make_pg_cursor(self):
+        try:
+            import psycopg2.extras
+            return self.raw_conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
+        except (ImportError, AttributeError, TypeError):
+            return self.raw_conn.cursor()
+
     def execute(self, sql: str, params: Any = ()):
         if self._is_closed:
             raise RuntimeError("Cannot execute query on closed database connection.")
@@ -4867,21 +4874,12 @@ class PostgresConnectionWrapper:
                 def rowcount(self): return 0
                 def __iter__(self): return iter([])
             return DummyCursor()
-        try:
-            import psycopg2.extras
-            cursor = self.raw_conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
-            if not params:
-                cursor.execute(normalized_sql)
-            else:
-                cursor.execute(normalized_sql, params)
-            return PostgresCursorWrapper(cursor, normalize_fn=self._normalize_sql)
-        except Exception:
-            cursor = self.raw_conn.cursor()
-            if not params:
-                cursor.execute(normalized_sql)
-            else:
-                cursor.execute(normalized_sql, params)
-            return PostgresCursorWrapper(cursor, normalize_fn=self._normalize_sql)
+        cursor = self._make_pg_cursor()
+        if not params:
+            cursor.execute(normalized_sql)
+        else:
+            cursor.execute(normalized_sql, params)
+        return PostgresCursorWrapper(cursor, normalize_fn=self._normalize_sql)
 
     def executemany(self, sql: str, params_seq: Any = ()):
         if self._is_closed:
@@ -4896,15 +4894,9 @@ class PostgresConnectionWrapper:
                 def rowcount(self): return 0
                 def __iter__(self): return iter([])
             return DummyCursor()
-        try:
-            import psycopg2.extras
-            cursor = self.raw_conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
-            cursor.executemany(normalized_sql, params_seq)
-            return PostgresCursorWrapper(cursor, normalize_fn=self._normalize_sql)
-        except Exception:
-            cursor = self.raw_conn.cursor()
-            cursor.executemany(normalized_sql, params_seq)
-            return PostgresCursorWrapper(cursor, normalize_fn=self._normalize_sql)
+        cursor = self._make_pg_cursor()
+        cursor.executemany(normalized_sql, params_seq)
+        return PostgresCursorWrapper(cursor, normalize_fn=self._normalize_sql)
 
     def executescript(self, sql_script: str):
         if self._is_closed:
@@ -4940,11 +4932,7 @@ class PostgresConnectionWrapper:
         if self._is_closed:
             raise RuntimeError("Cannot create cursor on closed database connection.")
         self._apply_rls_context()
-        try:
-            import psycopg2.extras
-            raw_cur = self.raw_conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
-        except Exception:
-            raw_cur = self.raw_conn.cursor()
+        raw_cur = self._make_pg_cursor()
         return PostgresCursorWrapper(raw_cur, normalize_fn=self._normalize_sql)
 
     def commit(self):

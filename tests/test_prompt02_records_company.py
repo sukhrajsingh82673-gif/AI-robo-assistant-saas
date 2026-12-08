@@ -1132,5 +1132,71 @@ class Prompt02RecordsCompanyHTTPTests(unittest.TestCase):
         self.assertEqual(st_obs, 403, body_obs)
 
 
+class PostgresWrapperErrorPropagationTests(unittest.TestCase):
+    def test_execute_and_executemany_do_not_mask_sql_errors_with_fallback_retry(self):
+        import types
+        from core.db import PostgresConnectionWrapper
+
+        fake_extras = types.ModuleType("psycopg2.extras")
+        fake_extras.DictCursor = object()
+        fake_psycopg2 = types.ModuleType("psycopg2")
+        fake_psycopg2.extras = fake_extras
+
+        class UniqueViolationError(Exception):
+            pass
+
+        class InFailedTransactionError(Exception):
+            pass
+
+        class FakeRawConn:
+            def __init__(self):
+                self.aborted = False
+                self.exec_calls = 0
+
+            def cursor(self, cursor_factory=None):
+                conn = self
+
+                class FakeCursor:
+                    def execute(self, sql, params=None):
+                        if "set_config" in sql:
+                            return
+                        conn.exec_calls += 1
+                        if conn.aborted:
+                            raise InFailedTransactionError(
+                                "current transaction is aborted, commands ignored until end of transaction block"
+                            )
+                        conn.aborted = True
+                        raise UniqueViolationError(
+                            'duplicate key value violates unique constraint "tenant_company_locks_pkey"'
+                        )
+
+                    def executemany(self, sql, params_seq):
+                        return self.execute(sql, params_seq)
+
+                    def close(self):
+                        pass
+
+                return FakeCursor()
+
+        with mock.patch.dict(sys.modules, {"psycopg2": fake_psycopg2, "psycopg2.extras": fake_extras}):
+            raw_exec = FakeRawConn()
+            wrapper_exec = PostgresConnectionWrapper(raw_exec)
+            with self.assertRaises(UniqueViolationError):
+                wrapper_exec.execute(
+                    "INSERT INTO tenant_company_locks (tenant_id, company_id, created_at) VALUES (?, ?, ?)",
+                    ("t1", "c1", 1.0),
+                )
+            self.assertEqual(raw_exec.exec_calls, 1)
+
+            raw_many = FakeRawConn()
+            wrapper_many = PostgresConnectionWrapper(raw_many)
+            with self.assertRaises(UniqueViolationError):
+                wrapper_many.executemany(
+                    "INSERT INTO tenant_company_locks (tenant_id, company_id, created_at) VALUES (?, ?, ?)",
+                    [("t1", "c1", 1.0)],
+                )
+            self.assertEqual(raw_many.exec_calls, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
