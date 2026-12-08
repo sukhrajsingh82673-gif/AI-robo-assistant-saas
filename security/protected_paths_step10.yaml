@@ -329,3 +329,7 @@ remediated_step10_paths:
 - tests/test_prompt02_records_company.py
 - web/company_setup_edit.js
 - docs/reviews/02-records-company-handoff.md
+- .github/workflows/ci.yml
+- core/autonomy_ladder.py
+- core/two_step.py
+- tests/conftest.py
