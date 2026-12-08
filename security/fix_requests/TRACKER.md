@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `59` | **Structurally Complete:** `59` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `60` | **Structurally Complete:** `60` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -64,3 +64,4 @@
 | `fix-057` | Prompt 02: run Records and Company tests on PostgreSQL with forced RLS | `core/auth.py`, `core/company_tenancy.py`, `core/cockpit/service.py`, `core/autonomy_ladder.py`, `core/two_step.py`, `tests/conftest.py`, `tests/test_prompt02_records_company.py`, `migrations/common/0045_step12_p2_records_company.sql`, `migrations/pg/0045_step12_p2_records_company.sql`, `.github/workflows/ci.yml` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-058` | Prompt 02 B14: make the registration rate-limit assertion deterministic | `tests/test_prompt02_records_company.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-059` | PostgreSQL wrapper: stop re-executing failed SQL commands on aborted transactions | `core/db.py`, `tests/test_prompt02_records_company.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-060` | Full suite fixes: DocumentGenerator NameError in api_server.py and legacy UserManager.create_user conflict handling | `api_server.py`, `core/auth.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |

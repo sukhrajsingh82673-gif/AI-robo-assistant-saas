@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "f5c6ac070593b1130ec19ced102425f0f8a5f99e397557e079fff404176bd35b",
-      "size": 591126
+      "sha256": "9069d7cec80fdfbea18c14ef281a1d1d0cbf5b2fa17390cb69f09522c133d124",
+      "size": 591103
     },
     "cli.py": {
       "is_symlink": false,
@@ -582,8 +582,8 @@
     },
     "core/auth.py": {
       "is_symlink": false,
-      "sha256": "ed9eda06a1fcc9cd52b962b727538acd94e1d8f25265c16f3b8c8776fed15d5f",
-      "size": 81351
+      "sha256": "cff7c3dce96fd818f9fe9b133f6c9e05e03840bc7812312592c578b0dff326e9",
+      "size": 81393
     },
     "core/authority/__init__.py": {
       "is_symlink": false,

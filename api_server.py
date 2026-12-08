@@ -3383,9 +3383,8 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 self._send_json({"error": "Unknown storage boundary"}, status=403)
                 return
             from core.path_safety import PathSafetyError, assert_safe_existing_file, validate_single_segment
-            gen = DocumentGenerator()
             try:
-                resolved_doc = assert_safe_existing_file(gen.base_dir, doc["file_path"])
+                resolved_doc = assert_safe_existing_file(document_generator.base_dir, doc["file_path"])
             except PathSafetyError as exc:
                 self._send_json({"error": str(exc), "code": exc.code}, status=403)
                 return

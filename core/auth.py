@@ -610,7 +610,7 @@ class UserManager:
                         (user_id, tenant_id, email, name, role, "ACTIVE", now)
                     )
                     conn.execute(
-                        "INSERT INTO user_normalized_emails (normalized_email, user_id, tenant_id, raw_email, created_at) VALUES (?, ?, ?, ?, ?)",
+                        "INSERT INTO user_normalized_emails (normalized_email, user_id, tenant_id, raw_email, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (normalized_email) DO NOTHING",
                         (norm, user_id, tenant_id, email, now),
                     )
                     conn.commit()
