@@ -582,8 +582,8 @@
     },
     "core/auth.py": {
       "is_symlink": false,
-      "sha256": "cff7c3dce96fd818f9fe9b133f6c9e05e03840bc7812312592c578b0dff326e9",
-      "size": 81393
+      "sha256": "a2bf61d88df811d41326e592141935cfe38a734fd4368c3e0ef87770444b1401",
+      "size": 81351
     },
     "core/authority/__init__.py": {
       "is_symlink": false,
@@ -8352,8 +8352,8 @@
     },
     "tests/test_ceo_intelligence.py": {
       "is_symlink": false,
-      "sha256": "2642a8e28fa15814036cd804844026b39868b548e3d145a900b6534c60170b00",
-      "size": 13832
+      "sha256": "2c600a1d339b4cbbbbcd2fb3c9b2bb472bdb5242064b4e15ed5d1400cae06014",
+      "size": 13915
     },
     "tests/test_clean_production_mode.py": {
       "is_symlink": false,

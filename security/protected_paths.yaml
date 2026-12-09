@@ -364,6 +364,9 @@ remediated_step5_paths:
 - docs/reviews/02-records-company-handoff.md
 - core/autonomy_ladder.py
 - core/two_step.py
+- tests/test_ceo_intelligence.py
+- core/readiness/gap_register.py
+- docs/reports/GAP_REGISTER.md
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

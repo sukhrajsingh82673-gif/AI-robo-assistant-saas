@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `60` | **Structurally Complete:** `60` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `64` | **Structurally Complete:** `64` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -65,3 +65,7 @@
 | `fix-058` | Prompt 02 B14: make the registration rate-limit assertion deterministic | `tests/test_prompt02_records_company.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-059` | PostgreSQL wrapper: stop re-executing failed SQL commands on aborted transactions | `core/db.py`, `tests/test_prompt02_records_company.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-060` | Full suite fixes: DocumentGenerator NameError in api_server.py and legacy UserManager.create_user conflict handling | `api_server.py`, `core/auth.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-061` | Auth identity repair: remove ON CONFLICT DO NOTHING bypass from legacy UserManager.create_user | `core/auth.py`, `tests/test_prompt02_records_company.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-062` | Test fixture fix: use unique owner emails per test in tests/test_ceo_intelligence.py | `tests/test_ceo_intelligence.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-063` | Document download fix: pass document_generator.base_dir instead of undefined DocumentGenerator() | `api_server.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-064` | Gap register: record enumeration, clear-text local uploads, and register_company route gaps | `core/readiness/gap_register.py`, `docs/reports/GAP_REGISTER.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
