@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `64` | **Structurally Complete:** `64` | **Strictly Signed (OpenCode + Owner):** `0`
+**Total Fix Requests:** `66` | **Structurally Complete:** `66` | **Strictly Signed (OpenCode + Owner):** `0`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -69,3 +69,5 @@
 | `fix-062` | Test fixture fix: use unique owner emails per test in tests/test_ceo_intelligence.py | `tests/test_ceo_intelligence.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-063` | Document download fix: pass document_generator.base_dir instead of undefined DocumentGenerator() | `api_server.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-064` | Gap register: record enumeration, clear-text local uploads, and register_company route gaps | `core/readiness/gap_register.py`, `docs/reports/GAP_REGISTER.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-065` | POST /api/employees regression: restore if/else company lookup and log RecordFolderService errors | `api_server.py`, `tests/test_prompt02_records_company.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-066` | Enforce one-company lock on POST /api/onboard and require onboarding on POST /api/employees | `api_server.py`, `tests/test_prompt02_records_company.py`, `tests/test_prompt01_hotfix.py`, `tests/test_ui_shell_smoke.py`, `tests/test_step11_p3_hands_coworker.py`, `tests/step11_p1_browser_auth.js`, `docs/reports/GAP_REGISTER.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |

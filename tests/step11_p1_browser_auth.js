@@ -173,9 +173,24 @@ async function runViewportJourney(viewport) {
 
   const csrfMatch = dom.window.document.cookie.match(/zonata_csrf_token=([^;]+)/);
   assert(csrfMatch, `[${viewport.name}] zonata_csrf_token cookie missing`);
-  const compRes = await dom.window.fetch('/api/onboard', {
+  const listRes = await dom.window.fetch('/api/v1/companies');
+  assert.strictEqual(listRes.status, 200, `[${viewport.name}] List companies failed`);
+  const listJson = await listRes.json();
+  const existingCompany = (listJson.companies || [])[0];
+  assert(existingCompany && existingCompany.id, `[${viewport.name}] Registered company missing`);
+  const patchRes = await dom.window.fetch(`/api/v1/companies/${existingCompany.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfMatch[1] },
+    body: JSON.stringify({
+      name: `${viewport.name} Co`,
+      industry: 'Technology',
+      country: 'IN',
+    }),
+  });
+  assert.strictEqual(patchRes.status, 200, `[${viewport.name}] Update company failed`);
+  const dupCompRes = await dom.window.fetch('/api/onboard', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfMatch[1] },
     body: JSON.stringify({
       name: `${viewport.name} Co`,
       industry: 'Technology',
@@ -185,7 +200,7 @@ async function runViewportJourney(viewport) {
       timezone: 'Asia/Kolkata',
     }),
   });
-  assert.strictEqual(compRes.status, 200, `[${viewport.name}] Create company failed`);
+  assert.strictEqual(dupCompRes.status, 409, `[${viewport.name}] Duplicate onboard must return 409`);
 
   const revokedCandidate = lastSessionToken;
   await dom.window.revokeServerSession(false);

@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "9069d7cec80fdfbea18c14ef281a1d1d0cbf5b2fa17390cb69f09522c133d124",
-      "size": 591103
+      "sha256": "1bafbbdd54c63d519a13cd1b1350c3764755d8479b1ac830f4120c412a35e6c8",
+      "size": 593613
     },
     "cli.py": {
       "is_symlink": false,
@@ -9072,8 +9072,8 @@
     },
     "tests/test_ui_shell_smoke.py": {
       "is_symlink": false,
-      "sha256": "e67b22d2583f4cea57c731908e366410c45b99fc4fb124abd486da9e11ae50e0",
-      "size": 6204
+      "sha256": "813d642d9c50627bae6b02078d38ce35914ed6ddcdd1419c4f38c32986374915",
+      "size": 6805
     },
     "tests/test_universal_automation_fabric_qualification.py": {
       "is_symlink": false,

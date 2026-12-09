@@ -327,7 +327,7 @@ class Prompt01HotfixHttpSuite(unittest.TestCase):
                 {"name": "ModelCheck Onb", "company_type": "saas", "description": "SaaS"},
                 headers=acct["headers"],
             )
-            self.assertEqual(st_onb, 200)
+            self.assertEqual(st_onb, 409)
             st_chat, _, chat_body = _http(
                 self.base,
                 "POST",

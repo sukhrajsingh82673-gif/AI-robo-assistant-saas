@@ -6109,40 +6109,78 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 self._send_json({"error": "Company name is required"}, status=400)
                 return
 
-            if is_existing:
-                comp = CompanyOnboardingEngine.onboard_existing_company(
-                    name=name,
-                    industry=industry,
-                    initial_data_sources=req_data.get("data_sources", [])
+            from core.company_tenancy import acquire_company_lock, company_state, release_company_lock
+
+            with db_tenant_scope(tenant_id):
+                with db.get_connection() as conn:
+                    tenancy = company_state(conn, tenant_id)
+                    conn.commit()
+                if not tenancy["can_create_company"]:
+                    self._send_json({
+                        "error": "This login already owns a company. One login can own exactly one company.",
+                        "code": "ONE_COMPANY_PER_LOGIN",
+                        "detail": {"company_id": tenancy["primary_company_id"]},
+                    }, status=409)
+                    return
+
+                if is_existing:
+                    comp = CompanyOnboardingEngine.onboard_existing_company(
+                        name=name,
+                        industry=industry,
+                        initial_data_sources=req_data.get("data_sources", [])
+                    )
+                else:
+                    comp = CompanyOnboardingEngine.onboard_new_company(
+                        name=name,
+                        industry=industry,
+                        business_model=req_data.get("business_model", "Commercial"),
+                        target_revenue=float(req_data.get("target_revenue", 0.0))
+                    )
+
+                comp.status = status
+                if baseline_profile:
+                    comp.baseline_summary = baseline_profile
+
+                with db.get_connection() as conn:
+                    try:
+                        acquire_company_lock(conn, tenant_id, comp.company_id)
+                        conn.commit()
+                    except Exception as exc:
+                        conn.rollback()
+                        msg = str(exc).lower()
+                        if "unique" in msg or "duplicate" in msg or "constraint" in msg:
+                            self._send_json({
+                                "error": "This login already owns a company. One login can own exactly one company.",
+                                "code": "ONE_COMPANY_PER_LOGIN",
+                            }, status=409)
+                            return
+                        raise
+
+                try:
+                    get_portfolio(tenant_id).register_company(comp)
+                except Exception:
+                    try:
+                        with db.get_connection() as conn:
+                            release_company_lock(conn, tenant_id, comp.company_id)
+                            conn.commit()
+                    except Exception:
+                        pass
+                    raise
+
+                try:
+                    from core.records_workspace import RecordFolderService
+                    RecordFolderService(tenant_id, comp.company_id).ensure_system_folders(comp.company_id)
+                except Exception as exc:
+                    logger.warning("RecordFolderService ensure_system_folders failed for %s/%s: %s", tenant_id, comp.company_id, exc)
+
+                # Record in Organizational Memory
+                OrganizationalMemory.store_memory(
+                    tenant_id=tenant_id,
+                    company_id=comp.company_id,
+                    memory_tier=MemoryTier.COMPANY,
+                    memory_type=OrganizationalMemoryType.POLICY,
+                    content=f"Company '{comp.name}' onboarded into operating portfolio as {comp.company_type} entity."
                 )
-            else:
-                comp = CompanyOnboardingEngine.onboard_new_company(
-                    name=name,
-                    industry=industry,
-                    business_model=req_data.get("business_model", "Commercial"),
-                    target_revenue=float(req_data.get("target_revenue", 0.0))
-                )
-
-            comp.status = status
-            if baseline_profile:
-                comp.baseline_summary = baseline_profile
-
-            get_portfolio(tenant_id).register_company(comp)
-
-            try:
-                from core.records_workspace import RecordFolderService
-                RecordFolderService(tenant_id, comp.company_id).ensure_system_folders(comp.company_id)
-            except Exception:
-                pass
-
-            # Record in Organizational Memory
-            OrganizationalMemory.store_memory(
-                tenant_id=tenant_id,
-                company_id=comp.company_id,
-                memory_tier=MemoryTier.COMPANY,
-                memory_type=OrganizationalMemoryType.POLICY,
-                content=f"Company '{comp.name}' onboarded into operating portfolio as {comp.company_type} entity."
-            )
 
             self._send_json({
                 "success": True,
@@ -6262,22 +6300,29 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             role = req_data.get("role", "Specialist Agent")
             dept = req_data.get("department", "Operations")
             target_portfolio = get_portfolio(tenant_id)
-            companies = get_portfolio(tenant_id).list_companies()
+            companies = [
+                c for c in target_portfolio.list_companies()
+                if str(getattr(c, "status", "ACTIVE") or "ACTIVE").upper() != "DELETED"
+            ]
             if not companies:
-                comp = CompanyOnboardingEngine.onboard_new_company(
-                    name="Default Operations",
-                    industry="Services",
-                    tenant_id=tenant_id
-                )
-                get_portfolio(tenant_id).register_company(comp)
+                target_portfolio._load_existing_from_db()
+                companies = [
+                    c for c in target_portfolio.list_companies()
+                    if str(getattr(c, "status", "ACTIVE") or "ACTIVE").upper() != "DELETED"
+                ]
+            if not companies:
+                self._send_json({
+                    "error": "No company exists for this login. Please onboard a company first.",
+                    "code": "COMPANY_REQUIRED",
+                }, status=409)
+                return
+            comp = companies[0]
 
             try:
                 from core.records_workspace import RecordFolderService
                 RecordFolderService(tenant_id, comp.company_id).ensure_system_folders(comp.company_id)
-            except Exception:
-                pass
-            else:
-                comp = companies[0]
+            except Exception as exc:
+                logger.warning("RecordFolderService ensure_system_folders failed for %s/%s: %s", tenant_id, comp.company_id, exc)
 
             contract = DynamicAgentFactory.create_employment_contract(
                 role=role,

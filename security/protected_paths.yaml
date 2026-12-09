@@ -367,6 +367,9 @@ remediated_step5_paths:
 - tests/test_ceo_intelligence.py
 - core/readiness/gap_register.py
 - docs/reports/GAP_REGISTER.md
+- tests/step11_p1_browser_auth.js
+- tests/test_step11_p3_hands_coworker.py
+- tests/test_ui_shell_smoke.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

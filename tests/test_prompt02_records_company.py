@@ -17,6 +17,7 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -1230,6 +1231,173 @@ class LegacyCreateUserNormalizedEmailTests(unittest.TestCase):
                         conn.execute("DELETE FROM user_normalized_emails WHERE tenant_id = ?", (tid,))
                         conn.execute("DELETE FROM users WHERE tenant_id = ?", (tid,))
                         conn.commit()
+
+
+class EmployeesAndOnboardRoutesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from api_server import RoboAssistantRequestHandler, ThreadedHTTPServer
+
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            cls.port = s.getsockname()[1]
+        cls.base_url = f"http://127.0.0.1:{cls.port}"
+        cls.server = ThreadedHTTPServer(("127.0.0.1", cls.port), RoboAssistantRequestHandler)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        time.sleep(0.2)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def _clean_owner(self, prefix: str):
+        from core.auth import SessionManager, TenantManager, UserManager, UserRole
+
+        tenant = TenantManager.create_tenant(name=f"{prefix} Tenant {uuid.uuid4().hex[:6]}", plan="ENTERPRISE")
+        tid = tenant["tenant_id"]
+        email = f"{prefix}_{uuid.uuid4().hex[:8]}@example.com"
+        user = UserManager.create_user_with_credentials(
+            tenant_id=tid,
+            email=email,
+            name=prefix.title(),
+            password="Password123!",
+            role=UserRole.OWNER,
+            company_id=f"comp_{tid}",
+            email_verified=1,
+        )
+        sess = SessionManager.create_session(
+            {
+                "user_id": user["user_id"],
+                "tenant_id": tid,
+                "company_id": f"comp_{tid}",
+                "email": email,
+                "name": prefix.title(),
+                "role": UserRole.OWNER,
+                "principal_type": "HUMAN",
+                "permissions": ["*"],
+            },
+            auth_method="password",
+        )
+        return {"tenant_id": tid, "user_id": user["user_id"], "headers": {"Authorization": f"Bearer {sess['access_token']}"}}
+
+    def test_fix065_employees_existing_company_creates_system_folders(self):
+        from core.db import tenant_scope as db_tenant_scope
+
+        acct = self._clean_owner("fix065")
+        tid, hdrs = acct["tenant_id"], acct["headers"]
+        st_c, _, c_body = _http(
+            self.base_url, "POST", "/api/v1/companies",
+            {"name": "Fix065 Co", "type": "NEW", "country": "IN"}, headers=hdrs,
+        )
+        self.assertEqual(st_c, 201, c_body)
+        cid = (c_body.get("company") or c_body)["id"]
+
+        # Remove folders to simulate a company without initialized system folders
+        with db_tenant_scope(tid):
+            with db.get_connection() as conn:
+                conn.execute("DELETE FROM record_folders WHERE tenant_id = ? AND company_id = ?", (tid, cid))
+                conn.commit()
+
+        st_emp, _, emp_body = _http(
+            self.base_url, "POST", "/api/employees",
+            {"role": "Ops Analyst", "department": "Operations"}, headers=hdrs,
+        )
+        self.assertEqual(st_emp, 200, emp_body)
+        self.assertTrue(emp_body.get("success"), emp_body)
+
+        st_f, _, folders_body = _http(
+            self.base_url, "GET", f"/api/records/folders?company_id={cid}", headers=hdrs,
+        )
+        self.assertEqual(st_f, 200, folders_body)
+        names = [f["name"] for f in folders_body.get("folders", [])]
+        for expected in EXPECTED_SYSTEM_FOLDERS:
+            self.assertIn(expected, names, f"System folder missing after POST /api/employees: {names}")
+
+    def test_fix066_onboard_rejects_second_company_and_enforces_concurrent_lock(self):
+        # 1. Login with no company can onboard, then 2nd /api/onboard returns 409 ONE_COMPANY_PER_LOGIN
+        acct = self._clean_owner("onb1")
+        st1, _, b1 = _http(
+            self.base_url, "POST", "/api/onboard",
+            {"name": "First Onboarded Co", "industry": "Hospitality"}, headers=acct["headers"],
+        )
+        self.assertEqual(st1, 200, b1)
+        self.assertTrue(b1.get("company_id"), b1)
+
+        st2, _, b2 = _http(
+            self.base_url, "POST", "/api/onboard",
+            {"name": "Second Onboarded Co", "industry": "Retail"}, headers=acct["headers"],
+        )
+        self.assertEqual(st2, 409, b2)
+        self.assertEqual(b2.get("code"), "ONE_COMPANY_PER_LOGIN", b2)
+
+        # 2. Login created via /api/auth/register (already owns primary company) cannot /api/onboard a 2nd
+        em = f"reg_onb_{uuid.uuid4().hex[:8]}@example.com"
+        st_r, _, r_body = _http(
+            self.base_url, "POST", "/api/auth/register",
+            {"email": em, "password": "Password123!", "name": "Reg Onb", "tenant_name": "Reg Co"},
+            headers={"X-Forwarded-For": "198.51.100.88"},
+        )
+        self.assertEqual(st_r, 201, r_body)
+        reg_hdrs = {"Authorization": f"Bearer {r_body['token']}"}
+        st_dup, _, b_dup = _http(
+            self.base_url, "POST", "/api/onboard",
+            {"name": "Duplicate Via Onboard", "industry": "Tech"}, headers=reg_hdrs,
+        )
+        self.assertEqual(st_dup, 409, b_dup)
+        self.assertEqual(b_dup.get("code"), "ONE_COMPANY_PER_LOGIN", b_dup)
+
+        # 3. Race of two parallel /api/onboard calls for a company-less login -> exactly one 200, one 409
+        racer = self._clean_owner("onbrace")
+        barrier = threading.Barrier(2)
+
+        def _call(idx: int):
+            barrier.wait(timeout=5)
+            return _http(
+                self.base_url, "POST", "/api/onboard",
+                {"name": f"Race Onboard {idx}", "industry": "Logistics"}, headers=racer["headers"],
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            res1, res2 = list(pool.map(_call, [1, 2]))
+        statuses = sorted([res1[0], res2[0]])
+        self.assertEqual(statuses, [200, 409], f"Expected [200, 409], got {res1}, {res2}")
+        conflict = res1[2] if res1[0] == 409 else res2[2]
+        self.assertEqual(conflict.get("code"), "ONE_COMPANY_PER_LOGIN", conflict)
+        with db.get_connection() as conn:
+            cnt = conn.execute(
+                "SELECT COUNT(*) FROM companies WHERE tenant_id = ? AND status <> 'DELETED'",
+                (racer["tenant_id"],),
+            ).fetchone()[0]
+        self.assertEqual(int(cnt), 1)
+
+    def test_fix066_employees_requires_company_and_succeeds_after_onboard(self):
+        acct = self._clean_owner("emp_req")
+        st_no, _, b_no = _http(
+            self.base_url, "POST", "/api/employees",
+            {"role": "Ops Agent", "department": "Operations"}, headers=acct["headers"],
+        )
+        self.assertEqual(st_no, 409, b_no)
+        self.assertEqual(b_no.get("code"), "COMPANY_REQUIRED", b_no)
+        self.assertIn("onboard", str(b_no.get("error", "")).lower())
+
+        with db.get_connection() as conn:
+            cnt = conn.execute("SELECT COUNT(*) FROM companies WHERE tenant_id = ?", (acct["tenant_id"],)).fetchone()[0]
+        self.assertEqual(int(cnt), 0)
+
+        st_onb, _, b_onb = _http(
+            self.base_url, "POST", "/api/onboard",
+            {"name": "Proper Onboarded Co", "industry": "Hospitality"}, headers=acct["headers"],
+        )
+        self.assertEqual(st_onb, 200, b_onb)
+
+        st_ok, _, b_ok = _http(
+            self.base_url, "POST", "/api/employees",
+            {"role": "Ops Agent", "department": "Operations"}, headers=acct["headers"],
+        )
+        self.assertEqual(st_ok, 200, b_ok)
+        self.assertTrue(b_ok.get("success"), b_ok)
 
 
 if __name__ == "__main__":

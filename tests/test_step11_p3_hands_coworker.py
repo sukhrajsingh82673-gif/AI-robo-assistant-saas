@@ -554,14 +554,27 @@ process.exit(0);
             token_a = reg_a["token"]
             tid_a = reg_a["user"]["tenant_id"]
             uid_a = reg_a["user"]["user_id"]
-            st_onb, onb_a = req(
-                "POST",
-                "/api/onboard",
-                {"name": "API Co A", "industry": "Software", "business_model": "Subscription"},
-                token=token_a,
-            )
-            self.assertIn(st_onb, (200, 201), onb_a)
-            cid_a = onb_a["company_id"]
+            st_comp, comp_body = req("GET", "/api/v1/companies", token=token_a)
+            self.assertEqual(st_comp, 200, comp_body)
+            existing_companies = comp_body.get("companies") or []
+            if existing_companies:
+                cid_a = existing_companies[0]["id"]
+                st_onb, onb_a = req(
+                    "POST",
+                    "/api/onboard",
+                    {"name": "API Co A", "industry": "Software", "business_model": "Subscription"},
+                    token=token_a,
+                )
+                self.assertEqual(st_onb, 409, onb_a)
+            else:
+                st_onb, onb_a = req(
+                    "POST",
+                    "/api/onboard",
+                    {"name": "API Co A", "industry": "Software", "business_model": "Subscription"},
+                    token=token_a,
+                )
+                self.assertIn(st_onb, (200, 201), onb_a)
+                cid_a = onb_a["company_id"]
 
             st_b, reg_b = req("POST", "/api/auth/register", {
                 "name": "Owner P3 B",
@@ -587,19 +600,27 @@ process.exit(0);
             self.assertEqual(st_hs, 200, body_hs)
             self.assertEqual(body_hs.get("indicator"), "IDLE")
 
-            # Cross-company device grant refusal (default comp_{tid_a} vs onboarded cid_a)
-            st_cross_co, _ = req(
+            # Cross-company device grant refusal (device paired to another company ID vs caller's cid_a)
+            dev_cross, pair_cross_code, _ = PairingManager.initiate_pairing(
+                tid_a, f"comp_other_{tid_a}", uid_a, "Cross Co Laptop", "linux"
+            )
+            PairingManager.complete_pairing(
+                dev_cross, pair_cross_code, ZonataHostAgent().public_key_hex, is_human_step_up_authenticated=True
+            )
+            st_cross_co, body_cross_co = req(
                 "POST",
                 "/api/host/grants",
                 {
-                    "device_id": dev_id,
+                    "device_id": dev_cross,
                     "allowed_apps": ["finder"],
+                    "allowed_folders": ["/home/owner/docs"],
                     "allowed_actions": ["READ_ONLY"],
                     "mode": "AUTONOMOUS_IN_SCOPE",
                 },
                 token=token_a,
+                company_hdr=cid_a,
             )
-            self.assertEqual(st_cross_co, 403)
+            self.assertEqual(st_cross_co, 403, body_cross_co)
 
             st_gr, body_gr = req(
                 "POST",
