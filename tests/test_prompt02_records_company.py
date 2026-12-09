@@ -1198,5 +1198,39 @@ class PostgresWrapperErrorPropagationTests(unittest.TestCase):
             self.assertEqual(raw_many.exec_calls, 1)
 
 
+class LegacyCreateUserNormalizedEmailTests(unittest.TestCase):
+    def test_legacy_create_user_rejects_gmail_alias_and_creates_no_second_row(self):
+        from core.auth import DuplicateNormalizedEmailError, TenantManager, UserManager, UserRole
+        from core.db import tenant_scope as db_tenant_scope
+
+        t1 = TenantManager.create_tenant(name=f"Alias One {uuid.uuid4().hex[:6]}", plan="ENTERPRISE")
+        t2 = TenantManager.create_tenant(name=f"Alias Two {uuid.uuid4().hex[:6]}", plan="ENTERPRISE")
+        try:
+            u1 = UserManager.create_user(
+                t1["tenant_id"], "Ab.Cd+x@gmail.com", "First Alias", UserRole.OWNER
+            )
+            self.assertEqual(u1["normalized_email"], "abcd@gmail.com")
+
+            with self.assertRaises(DuplicateNormalizedEmailError):
+                UserManager.create_user(
+                    t2["tenant_id"], "abcd@gmail.com", "Second Alias", UserRole.OWNER
+                )
+
+            with db_tenant_scope(t2["tenant_id"]):
+                with db.get_connection() as conn:
+                    row_count = conn.execute(
+                        "SELECT COUNT(*) FROM users WHERE tenant_id = ?",
+                        (t2["tenant_id"],),
+                    ).fetchone()[0]
+                    self.assertEqual(int(row_count), 0)
+        finally:
+            for tid in (t1["tenant_id"], t2["tenant_id"]):
+                with db_tenant_scope(tid):
+                    with db.get_connection() as conn:
+                        conn.execute("DELETE FROM user_normalized_emails WHERE tenant_id = ?", (tid,))
+                        conn.execute("DELETE FROM users WHERE tenant_id = ?", (tid,))
+                        conn.commit()
+
+
 if __name__ == "__main__":
     unittest.main()

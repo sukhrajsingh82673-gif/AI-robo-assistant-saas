@@ -606,12 +606,12 @@ class UserManager:
                 _ensure_normalized_email_table(conn)
                 try:
                     conn.execute(
-                        "INSERT INTO users (user_id, tenant_id, email, name, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                        (user_id, tenant_id, email, name, role, "ACTIVE", now)
+                        "INSERT INTO user_normalized_emails (normalized_email, user_id, tenant_id, raw_email, created_at) VALUES (?, ?, ?, ?, ?)",
+                        (norm, user_id, tenant_id, email, now),
                     )
                     conn.execute(
-                        "INSERT INTO user_normalized_emails (normalized_email, user_id, tenant_id, raw_email, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (normalized_email) DO NOTHING",
-                        (norm, user_id, tenant_id, email, now),
+                        "INSERT INTO users (user_id, tenant_id, email, name, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (user_id, tenant_id, email, name, role, "ACTIVE", now)
                     )
                     conn.commit()
                 except Exception as exc:

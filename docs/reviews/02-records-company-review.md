@@ -407,3 +407,98 @@ The local implementation is materially stronger after fix-058. Prompt 02 passes 
 - **CI Full-Suite Catch (`45987d8` run `48061685195`, job `147461103068`):** Ran `pytest -q` (`13 failed, 3014 passed, 32 skipped in 3287.05s`) with 12 `DuplicateNormalizedEmailError` failures in `tests/test_ceo_intelligence.py` (`test_02`..`test_13`) and 1 `NameError: name 'DocumentGenerator' is not defined` (`500 != 200`) in `tests/test_zonata_assistant_api_identity.py::test_upload_is_stored_and_downloadable_only_by_owner`.
 - **Fix (`fix-060`):** Updated `api_server.py:3386` to pass `document_generator.base_dir` (already imported) to `assert_safe_existing_file`, and added `ON CONFLICT (normalized_email) DO NOTHING` solely in legacy `UserManager.create_user` (`core/auth.py:612`) while keeping `create_user_with_credentials` strict.
 - **Verification (`fix-060`):** `tests/test_ceo_intelligence.py` + `tests/test_zonata_assistant_api_identity.py` + `tests/test_prompt02_records_company.py` passed (`38 passed in 36.80s`); `tests/test_preservation_step10.py` + `tests/test_step10b_fix_lane.py` passed (`10 passed in 60.46s`); report freshness passed (`60` fixes structurally valid).
+
+## Final Repair Review (`fix-061`–`fix-063`)
+
+**Reviewed state:** working tree on `d13006b`; `fix-061`–`fix-063` are uncommitted. No code was changed, pushed, or signed by this review.
+
+| # | Check | Verdict | Evidence |
+|:--|:--|:--|:--|
+| 1 | Legacy alias collision | **PASS** | `LegacyCreateUserNormalizedEmailTests` -> `1 passed in 1.08s`; second call raised `DuplicateNormalizedEmailError`; `t2_users=0`, `t2_norm=0`, `norm_total=1`. |
+| 2 | All user-write paths | **FAIL (literal all-repo); PASS for production auth paths** | `core/auth.py` paths are strict; `core/simulation_fixtures.py:188` and `scripts/seed_dev_db.py:91` write users directly with no normalized row. Non-production seed/simulation/test writes remain a gap. |
+| 3 | PostgreSQL rollback | **PASS** | Local PostgreSQL 18.7: second call raised `DuplicateNormalizedEmailError`; follow-up query succeeded (`post_error_query_ok=1`); `users_t2=0`, `norm_t2=0`. |
+| 4 | `register_company` route/scope | **PASS (reported only)** | Reachable from `/api/onboard` (`api_server.py:6131`) and `/api/employees` (`api_server.py:6273`) without `db_tenant_scope`; `core/portfolio.py:109`. No `companies` RLS in migration 0045, so no observed RLS failure; it bypasses `CompanySetupService`'s one-company lock. Non-blocking gap. |
+| 5 | Repair diff scope | **FAIL (literal all-diff); PASS for fix-lane code/test scope** | Code/test: `core/auth.py`, `tests/test_prompt02_records_company.py`, `tests/test_ceo_intelligence.py`; no `api_server.py` diff (`fix-063` hash unchanged from `d13006b`). All three fixes `signed: false`; baseline changes are reseal keys for `core/auth.py`, `tests/test_ceo_intelligence.py`, and cascading baseline/policy files. The working tree also contains an unlisted source change, `core/readiness/gap_register.py`, plus generated gap-register/tracker updates. That is a scope discrepancy, not one of the stop-rule blockers. |
+| 6 | `test_overview_production` | **PASS (host-only failure)** | Host: `2 failed, 8 passed` because the host `storage/roboassistant.db` copy lacks `tnt_primary` companies. Clean worktree with no `storage/roboassistant.db`: `10 passed in 4.18s`. |
+
+### Item 1 detail
+
+After `Ab.Cd+x@gmail.com` is created, `abcd@gmail.com` raises `DuplicateNormalizedEmailError`. The normalized insert is now performed before the users insert, and the transaction is rolled back, leaving no second user and no second normalized row.
+
+```text
+first_norm abcd@gmail.com
+second_raised True
+t2_users 0
+t2_norm 0
+norm_total 1
+```
+
+### Item 2 detail
+
+`rg -n "INSERT INTO users"` finds:
+
+- `core/auth.py:613` — `UserManager.create_user`; normalized insert precedes users insert; strict rollback. **Covered.**
+- `core/auth.py:657` and `core/auth.py:669` — `UserManager.create_user_with_credentials` extended/short insert; normalized insert follows in the same transaction; strict rollback. **Covered.**
+- `core/simulation_fixtures.py:188` — direct simulation insert; no normalized row. **Not covered; non-production.**
+- `scripts/seed_dev_db.py:91` — direct dev seed insert; no normalized row. **Not covered; dev-only.**
+- `tests/test_audit_remediation_security.py:117`, `tests/test_direct_object_access_and_tenant_security.py:221`, `tests/test_phase_16_tenant_fairness.py:74,78`, `tests/test_postgresql_16_live_integration.py:417`, `tests/test_prompt02_records_company.py:154,157,160` — test fixtures; no production path. **Not covered; test-only.**
+- `security/fix_requests/fix-061.md:58` — documentation match, not a write path.
+
+### Item 3 detail
+
+Local PostgreSQL 18.7 run:
+
+```text
+dialect_postgres True
+first abcd@gmail.com usr_6282c99b
+second_raised DuplicateNormalizedEmailError
+raised True
+post_error_query_ok 1
+users_t2 0
+norm_t2 0
+norm_total 1
+```
+
+This confirms the rollback closes the transaction; it does not claim PostgreSQL 16 CI has run.
+
+### Item 4 detail
+
+`CompanyPortfolioManager.register_company` is reachable from production HTTP paths `/api/onboard` and `/api/employees`. Both call it outside `db_tenant_scope`. `companies` is not an RLS-forced table in migration 0045, so this does not fail under row-level security in the current schema. The route also bypasses `CompanySetupService.create_company` and its one-company lock. Recorded as a gap, not a blocker.
+
+### Item 5 detail
+
+```text
+FIX_LANE PASS ERRORS 0
+Generated report freshness: PASS (tracker, gap register, capability table)
+```
+
+`git diff --name-status` shows exactly the three repair code/test files plus generated baseline, policy, tracker, and gap-register files. No signature was added. Baseline key changes are limited to `core/auth.py`, `tests/test_ceo_intelligence.py`, the cascading `STEP1-5`–`STEP1-9` baseline digests, and `security/protected_paths.yaml`.
+
+### Item 6 detail
+
+Host run:
+
+```text
+2 failed, 8 passed in 4.48s
+```
+
+Clean worktree at `d13006b` with no `storage/roboassistant.db`:
+
+```text
+10 passed in 4.18s
+```
+
+The failure is stale host data, not a clean-checkout branch failure.
+
+### Stop-rule disposition
+
+No identity bypass, tenant-isolation bypass, secret leak, or truth-rule violation was found in the repaired paths. No blocker remains under the stated stop rule.
+
+Open items for the gap register, not blockers:
+
+1. Direct user writes in `core/simulation_fixtures.py` and `scripts/seed_dev_db.py` do not populate `user_normalized_emails`.
+2. `CompanyPortfolioManager.register_company` is reachable from `/api/onboard` and `/api/employees`, does not run in `db_tenant_scope`, and bypasses the one-company lock.
+3. Registration success/duplicate responses remain non-uniform (existing gap).
+4. Local storage writes raw record bytes in clear text (existing gap).
+
+CI and staging still need to run after the repair is committed and pushed.

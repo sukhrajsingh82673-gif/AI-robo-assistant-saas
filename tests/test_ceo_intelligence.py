@@ -50,7 +50,12 @@ class TestCEOExecutiveIntelligence(unittest.TestCase):
     def setUp(self):
         self.tenant = TenantManager.create_tenant(f"CEO-2.0 Tenant {uuid.uuid4().hex[:6]}")
         self.tenant_id = self.tenant["tenant_id"]
-        self.owner = UserManager.create_user(self.tenant_id, "owner@enterprise.ai", "Chief Executive", UserRole.OWNER)
+        self.owner = UserManager.create_user(
+            self.tenant_id,
+            f"owner_{uuid.uuid4().hex[:8]}@enterprise.ai",
+            "Chief Executive",
+            UserRole.OWNER,
+        )
 
         self.portfolio_mgr = CompanyPortfolioManager(tenant_id=self.tenant_id, load_from_db=False)
         self.ceo_engine = CeoCommandEngine(self.portfolio_mgr)
