@@ -507,16 +507,16 @@ def _parse_security_posture_gaps(repo_root: str) -> List[GapRow]:
     if os.path.isfile(api_path) and os.path.isfile(portfolio_path):
         with open(portfolio_path, "r", encoding="utf-8", errors="ignore") as f:
             pf_txt = f.read()
-        if "def register_company" in pf_txt and ".register_company(" in api_txt:
+        if "def register_company" in pf_txt and "acquire_company_lock" not in pf_txt:
             rows.append(GapRow(
                 item="security_posture:register_company_route_scope_and_one_company_lock",
                 category="security_exposure",
                 source="core/portfolio.py",
                 status="PARTIAL",
-                clearing_action="Route /api/onboard and /api/employees through CompanySetupService.create_company, or wrap CompanyPortfolioManager.register_company in db_tenant_scope and enforce the one-company lock.",
+                clearing_action="Enforce db_tenant_scope and acquire_company_lock inside CompanyPortfolioManager.register_company (and internal bootstrappers or migration RLS) so direct Python callers cannot bypass caller-enforced HTTP route locks.",
                 owner="builder",
                 blocking=False,
-                blocking_reason="Production routes call CompanyPortfolioManager.register_company outside db_tenant_scope and bypass CompanySetupService's one-company lock; companies is not RLS-forced in migration 0045, so no RLS failure was observed.",
+                blocking_reason="HTTP /api/onboard (fix-066) enforces db_tenant_scope + acquire_company_lock and /api/employees returns 409 COMPANY_REQUIRED, but CompanyPortfolioManager.register_company itself still lacks internal lock/scope enforcement for direct Python callers and companies is not RLS-forced in migration 0045.",
                 target_date="2026-12-12",
             ))
     return rows

@@ -9392,8 +9392,8 @@
     },
     "web/company_workspace.js": {
       "is_symlink": false,
-      "sha256": "705b4b771b845a315c19d61d53566f7b40fe825ef6c57cb0b8c1894deb8bfc78",
-      "size": 160045
+      "sha256": "dc832c2a26a8c62002e1a11aec514f3e6cd9268b368c1a0345186b84137750c0",
+      "size": 170013
     },
     "web/components.css": {
       "is_symlink": false,
@@ -9507,8 +9507,8 @@
     },
     "web/people_workspace.js": {
       "is_symlink": false,
-      "sha256": "c487a0f5ff176fe587863163bca40fc999026065e79c6a4b103f8a64760ab49f",
-      "size": 10821
+      "sha256": "2084a3795999b71adc554b0736a8d4158a3c605b3b6176fc1fc77f5c23404138",
+      "size": 12501
     },
     "web/plugins_workspace.js": {
       "is_symlink": false,

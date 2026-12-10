@@ -1399,6 +1399,232 @@ class EmployeesAndOnboardRoutesTests(unittest.TestCase):
         self.assertEqual(st_ok, 200, b_ok)
         self.assertTrue(b_ok.get("success"), b_ok)
 
+    def test_fix067_wizard_continues_existing_and_people_shows_409_error(self):
+        import shutil
+        import subprocess
+        from core.readiness.gap_register import collect_gap_rows
+
+        if not shutil.which("node"):
+            self.fail("Node.js required to verify web/company_workspace.js and web/people_workspace.js")
+
+        # 1) Registered owner (already owns 1 primary company via /api/auth/register)
+        reg_email = f"fix02c_reg_{uuid.uuid4().hex[:8]}@example.com"
+        st_reg, _, b_reg = _http(
+            self.base_url,
+            "POST",
+            "/api/auth/register",
+            {
+                "name": "Fix02c Owner",
+                "email": reg_email,
+                "password": "Password123!",
+                "tenant_name": "Fix02c Org",
+            },
+        )
+        self.assertEqual(st_reg, 201, b_reg)
+        reg_token = b_reg["token"]
+        reg_cid = b_reg["user"]["company_id"]
+
+        # 2) Company-less owner for testing People POST /api/employees 409 COMPANY_REQUIRED
+        noco = self._clean_owner("fix02c_noco")
+        noco_token = noco["headers"]["Authorization"].split(" ", 1)[1]
+
+        js_code = r"""
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const { JSDOM } = require('jsdom');
+
+(async () => {
+  const baseUrl = process.env.FIX02C_BASE_URL;
+  const regToken = process.env.FIX02C_REG_TOKEN;
+  const regCid = process.env.FIX02C_REG_CID;
+  const nocoToken = process.env.FIX02C_NOCO_TOKEN;
+
+  const dom = new JSDOM(
+    '<!doctype html><html><body>' +
+    '<div id="toastContainer"></div>' +
+    '<div id="view-company"></div>' +
+    '<div id="view-people"></div>' +
+    '<div id="modalRoot"></div>' +
+    '</body></html>',
+    { url: baseUrl + '/', runScripts: 'outside-only' }
+  );
+  const w = dom.window;
+  let activeToken = regToken;
+  const toasts = [];
+  const navs = [];
+  let modalClosed = false;
+
+  w.showToast = (msg, type) => { toasts.push({ msg: String(msg), type }); };
+  w.navigateTo = (route) => { navs.push(route); };
+  w.scrollTo = () => {};
+  w.openModal = (title, body) => {
+    modalClosed = false;
+    w.document.getElementById('modalRoot').innerHTML = '<h3>' + title + '</h3>' + body;
+  };
+  w.closeModal = () => {
+    modalClosed = true;
+    w.document.getElementById('modalRoot').innerHTML = '';
+  };
+
+  let forceEmptyCompaniesOnce = false;
+  let forceNonOkStatus = null;
+  w.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (forceEmptyCompaniesOnce && u === '/api/v1/companies') {
+      forceEmptyCompaniesOnce = false;
+      return new global.Response(JSON.stringify({ companies: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (forceNonOkStatus !== null && u === '/api/employees') {
+      const s = forceNonOkStatus;
+      forceNonOkStatus = null;
+      return new global.Response(JSON.stringify({ error: 'Database offline for maintenance' }), {
+        status: s,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    const target = u.startsWith('http') ? u : baseUrl + u;
+    const headers = Object.assign({}, init.headers || {}, {
+      Authorization: 'Bearer ' + activeToken,
+    });
+    return global.fetch(target, Object.assign({}, init, { headers }));
+  };
+
+  // Load real scripts into JSDOM context
+  w.state = { companies: [{ id: regCid, name: 'Fix02c Org', industry: 'General Business', status: 'ACTIVE' }] };
+  w.getCanonicalCompanies = () => w.state.companies;
+  w.syncWithBackend = async () => {
+    const r = await w.fetch('/api/v1/companies');
+    if (r.ok) {
+      const j = await r.json();
+      w.state.companies = j.companies || [];
+    }
+  };
+
+  w.eval(fs.readFileSync(path.join(process.cwd(), 'web', 'company_workspace.js'), 'utf8'));
+  w.eval(fs.readFileSync(path.join(process.cwd(), 'web', 'people_workspace.js'), 'utf8'));
+
+  // --- Test A0: Missing legalName shows visible banner even after jumping back to stage 1 ---
+  w.CompanyWorkspace.startNewOnboarding('existing');
+  w.CompanyWorkspace.render('/company/new');
+  w.CompanyWorkspace.chooseMode('existing');
+  w.CompanyWorkspace.updateField('legalName', '');
+  await w.CompanyWorkspace.activateCompany();
+  const emptyErrEl = w.document.getElementById('onboardingErrorBanner');
+  assert(
+    emptyErrEl && emptyErrEl.style.display !== 'none' && /Legal company name is required/i.test(emptyErrEl.textContent),
+    'Expected visible error banner for empty legalName; got=' + (emptyErrEl ? emptyErrEl.textContent : 'null')
+  );
+
+  // --- Test A1: Onboarding wizard continues/updates registered company via PATCH /api/v1/companies/{id} even if local cache empty ---
+  navs.length = 0;
+  toasts.length = 0;
+  w.state.companies = [];
+  w.CompanyWorkspace.startNewOnboarding('existing');
+  w.CompanyWorkspace.render('/company/new');
+  w.CompanyWorkspace.chooseMode('existing');
+  w.CompanyWorkspace.updateField('legalName', 'Fix02c Updated Corp');
+  await w.CompanyWorkspace.activateCompany();
+
+  assert(
+    navs.some(r => r === '/company/' + regCid + '/overview'),
+    'Expected onboarding wizard to continue/update registered company; navs=' + JSON.stringify(navs) + ' toasts=' + JSON.stringify(toasts)
+  );
+
+  // --- Test A2: When POST /api/onboard returns real 409, wizard must show explicit 409 error and Continue button (never silent) ---
+  navs.length = 0;
+  toasts.length = 0;
+  w.state.companies = [];
+  forceEmptyCompaniesOnce = true;
+  w.CompanyWorkspace.startNewOnboarding('new');
+  w.CompanyWorkspace.render('/company/new');
+  w.CompanyWorkspace.chooseMode('new');
+  w.CompanyWorkspace.updateField('legalName', 'Second Company Should Conflict');
+  await w.CompanyWorkspace.activateCompany();
+
+  const errEl = w.document.getElementById('onboardingErrorBanner');
+  const errText = errEl ? errEl.textContent.trim() : '';
+  const has409Toast = toasts.some(t => t.type === 'error' && /409|already owns a company|one login/i.test(t.msg));
+  assert(
+    errEl && errEl.style.display !== 'none' && /409|already owns a company|one login/i.test(errText) && has409Toast,
+    'Expected visible 409 message in wizard banner and toast; banner="' + errText + '" toasts=' + JSON.stringify(toasts)
+  );
+  const contBtn = errEl.querySelector('button');
+  assert(contBtn, 'Expected Continue / Edit Existing Company button in 409 banner');
+  contBtn.click();
+  assert(
+    navs.some(r => r === '/company/' + regCid + '/overview'),
+    'Clicking Continue button on 409 banner must navigate to existing company overview; navs=' + JSON.stringify(navs)
+  );
+
+  // --- Test B1: people_workspace.js Add Employee shows error when real HTTP returns 409 COMPANY_REQUIRED ---
+  activeToken = nocoToken;
+  toasts.length = 0;
+  w.PeopleWorkspace.openAddEmployeeModal();
+  w.document.getElementById('newEmpRole').value = 'Ops Analyst';
+  w.document.getElementById('newEmpDept').value = 'Operations';
+  w.document.getElementById('newEmpBudget').value = '100';
+  await w.PeopleWorkspace.submitAddEmployee({ preventDefault() {} });
+
+  const empErr = w.document.getElementById('addEmployeeError');
+  const empErrTxt = empErr ? empErr.textContent.trim() : '';
+  const hasEmpToast = toasts.some(t => t.type === 'error' && /company|onboard|409/i.test(t.msg));
+  assert.strictEqual(modalClosed, false, 'Modal must stay open on 409 error');
+  assert(
+    empErr && empErr.style.display !== 'none' && /company|onboard/i.test(empErrTxt),
+    'Expected inline error banner in Add Employee modal on 409; got="' + empErrTxt + '"'
+  );
+  assert(hasEmpToast, 'Expected error toast on 409 Add Employee failure; got=' + JSON.stringify(toasts));
+
+  // --- Test B2: people_workspace.js Add Employee shows error on non-OK HTTP 500 ---
+  toasts.length = 0;
+  forceNonOkStatus = 500;
+  await w.PeopleWorkspace.submitAddEmployee({ preventDefault() {} });
+  const empErr500 = w.document.getElementById('addEmployeeError');
+  const empErr500Txt = empErr500 ? empErr500.textContent.trim() : '';
+  assert(
+    empErr500 && empErr500.style.display !== 'none' && /Database offline for maintenance/i.test(empErr500Txt),
+    'Expected inline error banner on HTTP 500; got="' + empErr500Txt + '"'
+  );
+  assert(toasts.some(t => t.type === 'error' && /Database offline for maintenance/i.test(t.msg)));
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+        env = dict(
+            os.environ,
+            FIX02C_BASE_URL=self.base_url,
+            FIX02C_REG_TOKEN=reg_token,
+            FIX02C_REG_CID=reg_cid,
+            FIX02C_NOCO_TOKEN=noco_token,
+        )
+        proc = subprocess.run(
+            ["node", "-e", js_code],
+            cwd=str(REPO_ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, f"JSDOM check failed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}")
+
+        # 3) Verify real backend company name was updated by the onboarding wizard
+        st_comp, _, b_comp = _http(self.base_url, "GET", "/api/v1/companies", headers={"Authorization": f"Bearer {reg_token}"})
+        self.assertEqual(st_comp, 200, b_comp)
+        names = [c.get("name") for c in (b_comp.get("companies") or [])]
+        self.assertIn("Fix02c Updated Corp", names, b_comp)
+
+        # 4) Verify Gap Register row 203 reflects fix-065/fix-066 accurately (no false claim about /api/onboard or /api/employees)
+        gap_rows = {r.item: r for r in collect_gap_rows(str(REPO_ROOT))}
+        row203 = gap_rows.get("security_posture:register_company_route_scope_and_one_company_lock")
+        self.assertIsNotNone(row203)
+        self.assertNotIn("Route /api/onboard and /api/employees", row203.clearing_action)
+        self.assertIn("fix-066", row203.blocking_reason)
+
 
 if __name__ == "__main__":
     unittest.main()

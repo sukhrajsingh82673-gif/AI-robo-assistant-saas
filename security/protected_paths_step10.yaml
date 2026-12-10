@@ -339,3 +339,5 @@ remediated_step10_paths:
 - tests/step11_p1_browser_auth.js
 - tests/test_step11_p3_hands_coworker.py
 - tests/test_ui_shell_smoke.py
+- web/company_workspace.js
+- web/people_workspace.js
