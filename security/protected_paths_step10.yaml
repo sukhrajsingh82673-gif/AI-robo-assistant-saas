@@ -45,6 +45,7 @@ allowed_step10_paths:
 - docs/reports/STEP10_REPORT.md
 - docs/reviews/step10*
 - docs/reviews/02-records-company-review.md
+- docs/reviews/OWNER_SIGNING_TABLE.md
 - docs/runbooks/
 - docs/operations/
 - docs/pilot/
