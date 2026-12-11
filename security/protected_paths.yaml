@@ -372,6 +372,18 @@ remediated_step5_paths:
 - tests/test_ui_shell_smoke.py
 - web/company_workspace.js
 - web/people_workspace.js
+- .gitleaks.toml
+- core/evolution/preservation.py
+- core/readiness/preservation.py
+- docs/reports/HOMEPAGE_401_ROOT_CAUSE_AND_CLOSURE_REPORT.md
+- scripts/run_step2_validation.py
+- scripts/verify_34_views.py
+- security/incidents/2026-12-10-automated-owner-signatures.json
+- security/protected_paths_step10.yaml
+- tests/company_setup_ui_test.js
+- tests/simulate_browser_e2e.js
+- tests/test_step10_preservation_missing_tag.py
+- tests/verify_live_staging_homepage.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

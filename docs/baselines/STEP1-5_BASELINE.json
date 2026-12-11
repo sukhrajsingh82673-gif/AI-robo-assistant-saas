@@ -52,8 +52,8 @@
     },
     ".gitleaks.toml": {
       "is_symlink": false,
-      "sha256": "96a833806d7cc2e1bd05840c41f43dc577a5111c4dfb8b97c2f0b857eedfa435",
-      "size": 392
+      "sha256": "1e73f00c18efbd93575b2f985a7326d4c7684b6e1c2d7af958e92b101539f353",
+      "size": 574
     },
     ".gitleaksignore": {
       "is_symlink": false,
@@ -982,8 +982,8 @@
     },
     "core/company_setup/service.py": {
       "is_symlink": false,
-      "sha256": "fc4484cf876dde9786969d749c478581b2d899eb54288666a62cd29c8684136b",
-      "size": 154516
+      "sha256": "c57bb9e0ae3b7fc75b1d341e68e6e9bbba53f6eea72176ec20c75c642bd461a6",
+      "size": 154643
     },
     "core/company_setup/sources.py": {
       "is_symlink": false,
@@ -2732,8 +2732,8 @@
     },
     "core/ports/storage.py": {
       "is_symlink": false,
-      "sha256": "e8988483c360de6c9a70c0f3ee4599923efcbe90024844d586a4a05898eda20e",
-      "size": 29798
+      "sha256": "4d6c183ff6e321538296f77f116d6bfe5b15dd515308e6798d21a0d943e05f4b",
+      "size": 33826
     },
     "core/ports/terminal.py": {
       "is_symlink": false,
@@ -5382,8 +5382,8 @@
     },
     "docs/reports/HOMEPAGE_401_ROOT_CAUSE_AND_CLOSURE_REPORT.md": {
       "is_symlink": false,
-      "sha256": "3278f4133ac440cebc32fe92c094babb3ce7f1ca7729c933de07002cde5d901b",
-      "size": 11143
+      "sha256": "2e847a6a8406b7ccd6e53db08434bf14750280cec2b1552b997092f361db76ab",
+      "size": 11154
     },
     "docs/reports/LICENSING_SBOM_AUTOMATION_FABRIC.md": {
       "is_symlink": false,
@@ -7762,8 +7762,8 @@
     },
     "scripts/run_step2_validation.py": {
       "is_symlink": false,
-      "sha256": "7b77455ae9c6ca2e6a4b0cf2590a5a8d686cf955791bc5b17be96374464f9833",
-      "size": 26687
+      "sha256": "16da6b62bdb97c47088f9032f552c1370ead59e47581522de145d39c20330afc",
+      "size": 26892
     },
     "scripts/seed_dev_db.py": {
       "is_symlink": false,
@@ -7812,8 +7812,8 @@
     },
     "scripts/verify_34_views.py": {
       "is_symlink": false,
-      "sha256": "7d7c65211636e67335e47457ff48269495de22dc3e7d43a524dc306674fe2e72",
-      "size": 14360
+      "sha256": "09c736dd38888c8697b6950edd4dac84cff992910ec4e3c46ae9e61e6e7c4778",
+      "size": 14603
     },
     "scripts/views_verification_results.json": {
       "is_symlink": false,
@@ -8187,8 +8187,8 @@
     },
     "tests/company_setup_ui_test.js": {
       "is_symlink": false,
-      "sha256": "0939ae0296e2d89f480655eb2d895197c7c6a90fa929f2e342734aa47ca2c3cb",
-      "size": 83395
+      "sha256": "81a04478a0d0eec8b68ab2501a001b8995b495e4d2c11d35a52e4ea3c1528f24",
+      "size": 84362
     },
     "tests/conftest.py": {
       "is_symlink": false,
@@ -8217,8 +8217,8 @@
     },
     "tests/simulate_browser_e2e.js": {
       "is_symlink": false,
-      "sha256": "d13b1b80a6deda0c373ea16affcb1cb4c139f9f2cac7ecb1dec9ecf5c1736dba",
-      "size": 9184
+      "sha256": "d956cd2d6d07f15bd4e4c7db166b54ef31cbab02fdac337913b8b57ace6e6eff",
+      "size": 9385
     },
     "tests/test_a2a_interoperability.py": {
       "is_symlink": false,
@@ -9247,8 +9247,8 @@
     },
     "tests/verify_live_staging_homepage.py": {
       "is_symlink": false,
-      "sha256": "f8a1940286749c1619288850a11413d6fefa260ae3d271ecc4d1316623793aad",
-      "size": 5435
+      "sha256": "1902e2b7440abda66b3b6748a143cadea54740fbf07f55900fea432dc29fce99",
+      "size": 5643
     },
     "web/agent_factory_workspace.js": {
       "is_symlink": false,

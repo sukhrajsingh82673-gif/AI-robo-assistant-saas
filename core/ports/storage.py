@@ -9,6 +9,7 @@ Implements OpenCode Step 1D.1:
 """
 
 from __future__ import annotations
+import base64
 import datetime
 import hashlib
 import hmac
@@ -21,6 +22,8 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional, Tuple
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from core.path_safety import (
     PathSafetyError,
@@ -573,24 +576,60 @@ class SandboxStorageProvider(StoragePort):
         ), match
 
 
-class LocalStorageProvider(StoragePort):
-    """Filesystem storage adapter for dev/local testing with strict safe-join confinement.
+_LOCAL_MAGIC_HEADER = b"ZLOC1"
 
-    Refuses with ``NOT_CONFIGURED`` when ``APP_ENV`` / ``ZONATA_ENV`` is
-    ``staging`` or ``production`` unless ``ZONATA_ALLOW_LOCAL_STORAGE_DEV=1``.
+
+def _decode_aes256_key(raw: str) -> Optional[bytes]:
+    candidate = str(raw or "").strip()
+    if not candidate:
+        return None
+    if len(candidate) == 64:
+        try:
+            key = bytes.fromhex(candidate)
+            if len(key) == 32:
+                return key
+        except ValueError:
+            pass
+    for decoder in (base64.urlsafe_b64decode, base64.b64decode):
+        try:
+            padded = candidate + "=" * (-len(candidate) % 4)
+            key = decoder(padded.encode("ascii"))
+            if len(key) == 32:
+                return key
+        except Exception:
+            continue
+    return None
+
+
+class LocalStorageProvider(StoragePort):
+    """Encrypted filesystem storage adapter for local/dev testing only.
+
+    Always refuses ``staging`` / ``production`` / ``prod`` (cannot be bypassed
+    via environment flags) and encrypts every object at rest with AES-256-GCM
+    bound to ``(bucket, key)`` AAD.
     """
 
-    def __init__(self, root_dir: Optional[str] = None):
+    def __init__(self, root_dir: Optional[str] = None, encryption_key: Optional[bytes] = None):
         self.root_dir = pathlib.Path(
             root_dir or os.environ.get("ZONATA_LOCAL_STORAGE_DIR") or os.path.join(".", "storage", "objects")
         )
+        self._explicit_key = encryption_key
         super().__init__(provider_name="local_fs", sandbox=False)
 
     def _allowed_in_env(self) -> bool:
         app_env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
         if app_env in ("staging", "production", "prod"):
-            return os.environ.get("ZONATA_ALLOW_LOCAL_STORAGE_DEV") == "1"
+            return False
         return True
+
+    def _get_encryption_key(self) -> Optional[bytes]:
+        if self._explicit_key is not None:
+            return self._explicit_key if len(self._explicit_key) == 32 else None
+        for env_name in ("ZONATA_LOCAL_STORAGE_KEY", "ZONATA_SETTINGS_MASTER_KEY"):
+            decoded = _decode_aes256_key(os.environ.get(env_name, ""))
+            if decoded is not None:
+                return decoded
+        return None
 
     def _resolve_target(self, bucket: str, key: str) -> pathlib.Path:
         clean_bucket = validate_single_segment(bucket, label="bucket")
@@ -601,9 +640,20 @@ class LocalStorageProvider(StoragePort):
             return safe_tenant_join(self.root_dir / clean_bucket, parts[0], *parts[1:])
         return safe_tenant_join(self.root_dir, clean_bucket, parts[0])
 
+    @staticmethod
+    def _aad(bucket: str, key: str) -> bytes:
+        clean_bucket = validate_single_segment(bucket, label="bucket")
+        clean_key = validate_relative_key(key)
+        return f"{clean_bucket}/{clean_key}".encode("utf-8")
+
     def probe(self) -> ProviderResult:
         if not self._allowed_in_env():
-            return NotConfiguredProvider("storage", "Local storage disabled on staging/production").probe()
+            return NotConfiguredProvider("storage", "Local storage is unconditionally disabled on staging/production").probe()
+        if self._get_encryption_key() is None:
+            return NotConfiguredProvider(
+                "storage",
+                "Local storage requires a 32-byte key in ZONATA_LOCAL_STORAGE_KEY or ZONATA_SETTINGS_MASTER_KEY",
+            ).probe()
         self.root_dir.mkdir(parents=True, exist_ok=True)
         return ProviderResult(
             status=PortStatus.OK,
@@ -612,7 +662,7 @@ class LocalStorageProvider(StoragePort):
             sandbox=False,
             latency_ms=0.1,
             cost=0.0,
-            metadata={"root": str(self.root_dir.resolve())},
+            metadata={"root": str(self.root_dir.resolve()), "encrypted": True, "cipher": "AES-256-GCM"},
         )
 
     def put(
@@ -623,14 +673,32 @@ class LocalStorageProvider(StoragePort):
         content_type: str = "application/octet-stream",
     ) -> ProviderResult:
         if not self._allowed_in_env():
-            return NotConfiguredProvider("storage", "Local storage disabled on staging/production").probe()
+            return NotConfiguredProvider("storage", "Local storage is unconditionally disabled on staging/production").probe()
+        key_bytes = self._get_encryption_key()
+        if key_bytes is None:
+            return NotConfiguredProvider(
+                "storage",
+                "Refusing plaintext local storage write without ZONATA_LOCAL_STORAGE_KEY or ZONATA_SETTINGS_MASTER_KEY",
+            ).probe()
         t0 = time.perf_counter()
         target = self._resolve_target(bucket, key)
         target.parent.mkdir(parents=True, exist_ok=True)
         expected_sha = hashlib.sha256(data).hexdigest()
-        target.write_bytes(data)
-        read_back = target.read_bytes()
-        actual_sha = hashlib.sha256(read_back).hexdigest()
+        nonce = os.urandom(12)
+        aad = self._aad(bucket, key)
+        aes = AESGCM(key_bytes)
+        ciphertext = aes.encrypt(nonce, data, aad)
+        envelope = _LOCAL_MAGIC_HEADER + nonce + ciphertext
+        target.write_bytes(envelope)
+
+        # Read-back & decrypt integrity check
+        read_envelope = target.read_bytes()
+        if not read_envelope.startswith(_LOCAL_MAGIC_HEADER) or len(read_envelope) < len(_LOCAL_MAGIC_HEADER) + 12 + 16:
+            return ProviderResult(status=PortStatus.FAILED, provider=self.provider_name, error="Encrypted envelope verification failed")
+        read_nonce = read_envelope[len(_LOCAL_MAGIC_HEADER) : len(_LOCAL_MAGIC_HEADER) + 12]
+        read_ct = read_envelope[len(_LOCAL_MAGIC_HEADER) + 12 :]
+        decrypted = aes.decrypt(read_nonce, read_ct, aad)
+        actual_sha = hashlib.sha256(decrypted).hexdigest()
         if actual_sha != expected_sha:
             return ProviderResult(
                 status=PortStatus.FAILED,
@@ -649,19 +717,43 @@ class LocalStorageProvider(StoragePort):
                 "bucket": bucket,
                 "key": key,
                 "sha256": actual_sha,
-                "size_bytes": len(read_back),
+                "size_bytes": len(decrypted),
                 "stored": True,
+                "encrypted": True,
+                "cipher": "AES-256-GCM",
             },
         )
 
     def get(self, bucket: str, key: str) -> Tuple[ProviderResult, Optional[bytes]]:
         if not self._allowed_in_env():
-            return NotConfiguredProvider("storage", "Local storage disabled on staging/production").probe(), None
+            return NotConfiguredProvider("storage", "Local storage is unconditionally disabled on staging/production").probe(), None
+        key_bytes = self._get_encryption_key()
+        if key_bytes is None:
+            return NotConfiguredProvider(
+                "storage",
+                "Local storage requires a 32-byte key in ZONATA_LOCAL_STORAGE_KEY or ZONATA_SETTINGS_MASTER_KEY",
+            ).probe(), None
         t0 = time.perf_counter()
         target = self._resolve_target(bucket, key)
         if not target.is_file():
             return ProviderResult(status=PortStatus.FAILED, provider=self.provider_name, error=f"Not found: {key}"), None
-        data = target.read_bytes()
+        envelope = target.read_bytes()
+        if not envelope.startswith(_LOCAL_MAGIC_HEADER) or len(envelope) < len(_LOCAL_MAGIC_HEADER) + 12 + 16:
+            return ProviderResult(
+                status=PortStatus.FAILED,
+                provider=self.provider_name,
+                error="Corrupt or unencrypted object rejected",
+            ), None
+        nonce = envelope[len(_LOCAL_MAGIC_HEADER) : len(_LOCAL_MAGIC_HEADER) + 12]
+        ct = envelope[len(_LOCAL_MAGIC_HEADER) + 12 :]
+        try:
+            data = AESGCM(key_bytes).decrypt(nonce, ct, self._aad(bucket, key))
+        except Exception:
+            return ProviderResult(
+                status=PortStatus.FAILED,
+                provider=self.provider_name,
+                error="Decryption or AAD authentication failed",
+            ), None
         digest = hashlib.sha256(data).hexdigest()
         return ProviderResult(
             status=PortStatus.OK,
@@ -669,12 +761,12 @@ class LocalStorageProvider(StoragePort):
             provider_ref=f"local_{digest[:16]}",
             sandbox=False,
             latency_ms=(time.perf_counter() - t0) * 1000.0,
-            metadata={"sha256": digest, "size_bytes": len(data)},
+            metadata={"sha256": digest, "size_bytes": len(data), "encrypted": True},
         ), data
 
     def head(self, bucket: str, key: str) -> ProviderResult:
         if not self._allowed_in_env():
-            return NotConfiguredProvider("storage", "Local storage disabled on staging/production").probe()
+            return NotConfiguredProvider("storage", "Local storage is unconditionally disabled on staging/production").probe()
         target = self._resolve_target(bucket, key)
         if not target.is_file():
             return ProviderResult(status=PortStatus.FAILED, provider=self.provider_name, error="Not found")
@@ -688,7 +780,7 @@ class LocalStorageProvider(StoragePort):
 
     def delete(self, bucket: str, key: str) -> ProviderResult:
         if not self._allowed_in_env():
-            return NotConfiguredProvider("storage", "Local storage disabled on staging/production").probe()
+            return NotConfiguredProvider("storage", "Local storage is unconditionally disabled on staging/production").probe()
         target = self._resolve_target(bucket, key)
         if target.exists():
             target.unlink()
@@ -696,7 +788,7 @@ class LocalStorageProvider(StoragePort):
 
     def list(self, bucket: str, prefix: str = "") -> Tuple[ProviderResult, List[Dict[str, Any]]]:
         if not self._allowed_in_env():
-            return NotConfiguredProvider("storage", "Local storage disabled on staging/production").probe(), []
+            return NotConfiguredProvider("storage", "Local storage is unconditionally disabled on staging/production").probe(), []
         clean_bucket = validate_single_segment(bucket, label="bucket")
         bucket_dir = safe_tenant_join(self.root_dir, clean_bucket, "__list__").parent
         if not bucket_dir.exists():
@@ -720,8 +812,8 @@ def resolve_storage_provider() -> StoragePort:
     is_staging_or_prod = app_env in ("staging", "production", "prod")
     backend = (os.environ.get("ZONATA_STORAGE_BACKEND") or os.environ.get("STORAGE_BACKEND") or "").strip().lower()
     if backend == "local":
-        if is_staging_or_prod and os.environ.get("ZONATA_ALLOW_LOCAL_STORAGE_DEV") != "1":
-            return NotConfiguredStorageProvider("Local storage is refused on staging/production; configure S3/R2")
+        if is_staging_or_prod:
+            return NotConfiguredStorageProvider("Local storage is unconditionally refused on staging/production; configure S3/R2")
         return LocalStorageProvider()
     if is_staging_or_prod:
         return NotConfiguredStorageProvider("S3_ENDPOINT / R2_ENDPOINT not configured for staging/production")

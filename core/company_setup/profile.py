@@ -15,15 +15,16 @@ from __future__ import annotations
 
 import base64
 import datetime
+import http.client
 import ipaddress
 import json
 import os
 import socket
+import ssl
 import threading
 import time
 import urllib.error
 import urllib.parse
-import urllib.request
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -237,84 +238,198 @@ def _store_secret(conn, tenant_id: str, company_id: str, label: str, plaintext: 
     return f"vault:{ref.scope_type.value}:{ref.scope_id}:{ref.name}"
 
 
-def _validate_public_target(url_str: str) -> Optional[str]:
+_LOOPBACK_TEST_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+
+
+def _resolve_and_validate_target(url_str: str) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
+    """Resolves a target URL once and validates every returned IP before connecting.
+
+    - In staging/production or outside ``ZONATA_TEST_MODE=1``, rejects all non-global IPs
+      including loopback.
+    - Even in ``ZONATA_TEST_MODE=1``, only literal loopback hostnames resolving strictly to
+      loopback addresses are permitted; private, link-local, CGNAT, and reserved ranges
+      (such as cloud metadata 169.254.169.254 / 100.100.100.200) are always rejected.
+    - Returns the pinned IP so the caller connects directly without a second DNS lookup
+      (preventing DNS rebinding TOCTOU).
+    """
     parsed = urllib.parse.urlparse(str(url_str or "").strip())
-    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
-        return "INVALID_URL"
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not parsed.netloc:
+        return "INVALID_URL", None
     host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return "INVALID_URL", None
+    try:
+        port = parsed.port or (443 if scheme == "https" else 80)
+    except ValueError:
+        return "INVALID_URL", None
+
     app_env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
     is_staging_or_prod = app_env in ("staging", "production", "prod")
-    allow_loopback = (os.environ.get("ZONATA_TEST_MODE") == "1") and not is_staging_or_prod
-    if allow_loopback:
-        return None
-    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    allow_test_loopback = (
+        os.environ.get("ZONATA_TEST_MODE") == "1"
+        and not is_staging_or_prod
+        and host in _LOOPBACK_TEST_HOSTS
+    )
+
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except Exception:
-        return "DNS_RESOLUTION_FAILED"
+        return "DNS_RESOLUTION_FAILED", None
     if not infos:
-        return "DNS_RESOLUTION_FAILED"
+        return "DNS_RESOLUTION_FAILED", None
+
+    validated_ips: List[str] = []
     for _, _, _, _, sockaddr in infos:
         ip_raw = sockaddr[0].split("%", 1)[0]
         try:
             addr = ipaddress.ip_address(ip_raw)
-            if not addr.is_global:
-                return "BLOCKED_PRIVATE_HOST"
         except ValueError:
-            return "BLOCKED_PRIVATE_HOST"
-    return None
+            return "BLOCKED_PRIVATE_HOST", None
+        if addr.is_loopback:
+            if not allow_test_loopback:
+                return "BLOCKED_PRIVATE_HOST", None
+        elif not addr.is_global:
+            return "BLOCKED_PRIVATE_HOST", None
+        validated_ips.append(str(addr))
+
+    if not validated_ips:
+        return "DNS_RESOLUTION_FAILED", None
+
+    path_query = parsed.path or "/"
+    if parsed.query:
+        path_query = f"{path_query}?{parsed.query}"
+    return None, {
+        "scheme": scheme,
+        "host": host,
+        "netloc": parsed.netloc,
+        "port": port,
+        "path_query": path_query,
+        "pinned_ip": validated_ips[0],
+        "validated_ips": validated_ips,
+    }
 
 
-class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        err = _validate_public_target(newurl)
-        if err:
-            raise urllib.error.URLError(err)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+def _validate_public_target(url_str: str) -> Optional[str]:
+    err_code, _ = _resolve_and_validate_target(url_str)
+    return err_code
+
+
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    """HTTPConnection whose TCP socket connects strictly to a pre-validated IP."""
+
+    def __init__(self, pinned_ip: str, host_header: str, port: int, timeout: float = 5.0):
+        super().__init__(host_header, port=port, timeout=timeout)
+        self._pinned_ip = pinned_ip
+
+    def connect(self) -> None:
+        self.sock = socket.create_connection((self._pinned_ip, self.port), self.timeout, self.source_address)
+        if self._tunnel_host:
+            self._tunnel()
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPSConnection whose TCP socket connects strictly to a pre-validated IP while verifying TLS SNI."""
+
+    def __init__(self, pinned_ip: str, sni_host: str, port: int, timeout: float = 5.0):
+        ctx = ssl.create_default_context()
+        super().__init__(sni_host, port=port, timeout=timeout, context=ctx)
+        self._pinned_ip = pinned_ip
+        self._sni_host = sni_host
+
+    def connect(self) -> None:
+        raw_sock = socket.create_connection((self._pinned_ip, self.port), self.timeout, self.source_address)
+        if self._tunnel_host:
+            self.sock = raw_sock
+            self._tunnel()
+            server_hostname = self._tunnel_host
+        else:
+            server_hostname = self._sni_host
+        self.sock = self._context.wrap_socket(raw_sock, server_hostname=server_hostname)
+
+
+def _open_pinned_request(target: Dict[str, Any], method: str) -> http.client.HTTPResponse:
+    conn: http.client.HTTPConnection
+    if target["scheme"] == "https":
+        conn = _PinnedHTTPSConnection(target["pinned_ip"], target["host"], target["port"], timeout=5.0)
+    else:
+        conn = _PinnedHTTPConnection(target["pinned_ip"], target["host"], target["port"], timeout=5.0)
+    try:
+        conn.request(
+            method,
+            target["path_query"],
+            headers={
+                "Host": target["netloc"],
+                "User-Agent": "ZONATA-SiteCheck/1.0",
+                "Connection": "close",
+            },
+        )
+        return conn.getresponse()
+    except Exception:
+        conn.close()
+        raise
 
 
 def check_website_reachability(url: str) -> Dict[str, Any]:
     now = time.time()
-    err_code = _validate_public_target(url)
-    if err_code:
-        return {
-            "reachability_status": err_code,
-            "http_status": None,
-            "last_checked_at": now,
-            "error_detail": "Invalid URL or blocked non-public target",
-        }
-    opener = urllib.request.build_opener(_SafeRedirectHandler())
+    max_redirects = 3
     for method in ("HEAD", "GET"):
-        req = urllib.request.Request(
-            str(url).strip(),
-            method=method,
-            headers={"User-Agent": "ZONATA-SiteCheck/1.0"},
-        )
-        try:
-            with opener.open(req, timeout=5) as resp:
-                code = int(getattr(resp, "status", 200) or 200)
+        current_url = str(url or "").strip()
+        redirects_followed = 0
+        while True:
+            err_code, target = _resolve_and_validate_target(current_url)
+            if err_code or not target:
                 return {
-                    "reachability_status": "REACHABLE" if code < 400 else "HTTP_ERROR",
+                    "reachability_status": err_code or "BLOCKED_PRIVATE_HOST",
+                    "http_status": None,
+                    "last_checked_at": now,
+                    "error_detail": "Invalid URL or blocked non-public target",
+                }
+            try:
+                resp = _open_pinned_request(target, method)
+                try:
+                    code = int(resp.status)
+                    location = resp.getheader("Location")
+                finally:
+                    resp.close()
+            except Exception as exc:
+                return {
+                    "reachability_status": "UNREACHABLE",
+                    "http_status": None,
+                    "last_checked_at": now,
+                    "error_detail": type(exc).__name__,
+                }
+
+            if code in _REDIRECT_STATUSES and location:
+                if redirects_followed >= max_redirects:
+                    return {
+                        "reachability_status": "UNREACHABLE",
+                        "http_status": code,
+                        "last_checked_at": now,
+                        "error_detail": "Too many redirects",
+                    }
+                current_url = urllib.parse.urljoin(current_url, location)
+                redirects_followed += 1
+                continue
+
+            if code == 405 and method == "HEAD":
+                break
+
+            if code >= 400:
+                status_label = "REACHABLE" if code in (401, 403) else "HTTP_ERROR"
+                return {
+                    "reachability_status": status_label,
                     "http_status": code,
                     "last_checked_at": now,
-                    "error_detail": None,
+                    "error_detail": f"HTTP {code}",
                 }
-        except urllib.error.HTTPError as exc:
-            if exc.code == 405 and method == "HEAD":
-                continue
-            status_label = "REACHABLE" if exc.code in (401, 403) else "HTTP_ERROR"
+
             return {
-                "reachability_status": status_label,
-                "http_status": int(exc.code),
+                "reachability_status": "REACHABLE",
+                "http_status": code,
                 "last_checked_at": now,
-                "error_detail": f"HTTP {exc.code}",
-            }
-        except Exception as exc:
-            return {
-                "reachability_status": "UNREACHABLE",
-                "http_status": None,
-                "last_checked_at": now,
-                "error_detail": type(exc).__name__,
+                "error_detail": None,
             }
     return {"reachability_status": "UNREACHABLE", "http_status": None, "last_checked_at": now, "error_detail": "Check failed"}
 

@@ -20,6 +20,7 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from core.auth import verify_password
+from core.path_safety import PathSafetyError, assert_safe_existing_file
 from core.company_setup import audit
 from core.company_setup import ingestion as ingestion_module
 from core.company_setup import readiness as readiness_module
@@ -2689,14 +2690,17 @@ class CompanySetupService:
             raw = None
             if fpath:
                 candidate = fpath if os.path.isabs(fpath) else os.path.join(repo_root, fpath)
-                if not os.path.islink(candidate):
-                    real = os.path.realpath(candidate)
-                    if real.startswith(tenant_files_root + os.sep) and os.path.isfile(real):
-                        try:
-                            with open(real, "rb") as fh:
-                                raw = fh.read()
-                        except OSError:
-                            raw = None
+                try:
+                    real_path = assert_safe_existing_file(tenant_files_root, candidate)
+                    real = str(real_path)
+                except PathSafetyError:
+                    real = None
+                if real and os.path.isfile(real):
+                    try:
+                        with open(real, "rb") as fh:
+                            raw = fh.read()
+                    except OSError:
+                        raw = None
             fname = ef.get("name") or f"{ef.get('file_id') or 'file'}.json"
             entry: Dict[str, Any] = {
                 "source": "enterprise_files",
