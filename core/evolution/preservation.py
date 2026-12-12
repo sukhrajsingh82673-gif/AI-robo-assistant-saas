@@ -201,12 +201,12 @@ class PreservationEngine:
             if check_sha and check_sha.returncode == 0:
                 base_ref = base_sha
             else:
-                # Shallow clone without commit history: rely on verified baseline file hashes on disk.
                 return {
-                    "status": "PASS",
-                    "base_ref": "baseline_manifest_fallback",
+                    "status": "UNVERIFIED",
+                    "base_ref": base_ref,
+                    "checked": 0,
                     "inspected_changes": 0,
-                    "allowed_additions": len(baseline_files),
+                    "allowed_additions": 0,
                 }
 
         cmd = ["git", "diff", "--name-status", base_ref]

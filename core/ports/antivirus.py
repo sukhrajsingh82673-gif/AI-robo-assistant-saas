@@ -262,7 +262,10 @@ def resolve_antivirus_provider() -> AntivirusPort:
     clamav_port = os.environ.get("CLAMAV_PORT")
     if clamav_host and clamav_port:
         return ClamAVDaemonProvider(clamav_host, int(clamav_port))
-    is_test = os.environ.get("ZONATA_TEST_MODE") == "1" or os.environ.get("APP_ENV") in ("test", "testing")
+    app_env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
+    if app_env in ("staging", "production", "prod"):
+        return NotConfiguredAntivirusProvider()
+    is_test = os.environ.get("ZONATA_TEST_MODE") == "1" or app_env in ("test", "testing")
     if is_test:
         return SandboxAntivirusProvider()
     return NotConfiguredAntivirusProvider()

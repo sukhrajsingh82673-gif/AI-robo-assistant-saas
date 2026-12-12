@@ -1093,8 +1093,10 @@ test('existing flow renders the business, revenue and role fields', () => {
     button.click();
     assert.strictEqual(button.getAttribute('aria-expanded'), 'true');
     assert.strictEqual(menu.hidden, false);
-    assert.strictEqual(menu.querySelectorAll('[role="menuitem"]').length, 2);
-    assert.ok(window.document.activeElement.textContent.includes('Edit company'), 'focus enters the menu');
+    assert.strictEqual(menu.querySelectorAll('[role="menuitem"]').length, 3);
+    const menuActions = Array.from(menu.querySelectorAll('[role="menuitem"]')).map((el) => el.getAttribute('data-overview-action'));
+    assert.deepStrictEqual(menuActions, ['details', 'export', 'delete']);
+    assert.ok(window.document.activeElement.textContent.includes('Company details'), 'focus enters the menu');
 
     menu.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     assert.strictEqual(menu.hidden, true);
@@ -1152,11 +1154,30 @@ test('existing flow renders the business, revenue and role fields', () => {
     assert.ok(banner.textContent.includes('Waiting for the export to be downloaded'), 'honest countdown without email');
     assert.ok(banner.textContent.includes('Waiting for the recovery window'), 'real deletion status');
 
+    let exportDownloads = 0;
+    const origFetch = window.fetch;
+    window.fetch = (url, init) => {
+      if (url === '/api/v1/companies/comp_1/export') {
+        exportDownloads += 1;
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          blob: () => Promise.resolve(new window.Blob(['zip-bytes']))
+        });
+      }
+      return origFetch(url, init);
+    };
+    window.URL.createObjectURL = window.URL.createObjectURL || (() => 'blob:mock-export');
+    window.URL.revokeObjectURL = window.URL.revokeObjectURL || (() => {});
+
     let opened = null;
     window.CompanySetupDelete = { open: (opts) => { opened = opts; } };
     banner.querySelector('[data-overview-action="download"]').click();
-    assert.ok(opened, 'download action opened the wizard');
-    assert.strictEqual(opened.startAt, 'export');
+    await settle(() => exportDownloads > 0, 'export download fetch');
+    assert.strictEqual(exportDownloads, 1, 'download action requests authenticated export');
+
+    banner.querySelector('[data-overview-action="delete"]').click();
+    assert.ok(opened, 'review deletion action opened the delete modal');
     assert.strictEqual(opened.companyId, 'comp_1');
 
     overview.destroy();

@@ -202,6 +202,29 @@ _TABLES = [
     """,
     "CREATE INDEX IF NOT EXISTS idx_company_audit_events_company ON company_audit_events(company_id, created_at)",
     "CREATE INDEX IF NOT EXISTS idx_company_audit_events_tenant ON company_audit_events(tenant_id, created_at)",
+    """
+    CREATE TABLE IF NOT EXISTS company_export_jobs (
+        job_id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        company_id TEXT NOT NULL,
+        requested_by TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'STANDALONE',
+        status TEXT NOT NULL DEFAULT 'PENDING',
+        export_ref TEXT,
+        filename TEXT,
+        content_type TEXT,
+        export_sha256 TEXT,
+        size_bytes INTEGER,
+        file_count INTEGER NOT NULL DEFAULT 0,
+        table_count INTEGER NOT NULL DEFAULT 0,
+        error_detail TEXT,
+        created_at REAL NOT NULL,
+        completed_at REAL,
+        downloaded_at REAL,
+        updated_at REAL NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_company_export_jobs_tenant ON company_export_jobs(tenant_id, company_id, created_at)",
 ]
 
 

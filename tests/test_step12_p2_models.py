@@ -22,9 +22,14 @@ from core.model_catalog import (
 def test_registry_snapshot_has_defaults_pricing_and_no_secrets():
     snapshot = registry_snapshot()
 
-    assert snapshot["default"]["provider"]
-    assert snapshot["default"]["model"] in snapshot["models"]
-    assert snapshot["canary"] in snapshot["models"]
+    assert snapshot["default"]["provider"] == "NOT_CONFIGURED"
+    assert snapshot["default"]["model"] == "NOT_CONFIGURED"
+    assert snapshot["canary"] == "NOT_CONFIGURED"
+    for info in snapshot["models"].values():
+        assert "source_url" in info
+        assert "checked_on" in info
+        if not info["source_url"] or not info["checked_on"]:
+            assert info["verification_status"] == "UNVERIFIED"
     assert "hermes-3-llama-3.1-8b" in snapshot["models"]
     assert snapshot["models"]["gpt-4o"]["pricing"]["input"] > 0
 

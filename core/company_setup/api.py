@@ -42,6 +42,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.company_setup.permissions import PermissionDenied, Principal
 from core.company_setup.service import CompanySetupError, CompanySetupService
 from core.company_setup.status import InvalidTransition
+from core.db import tenant_scope as db_tenant_scope
 
 logger = logging.getLogger("zonata.company_setup")
 
@@ -83,12 +84,13 @@ class CompanySetupAPI:
         if not isinstance(body, dict):
             return 400, {"error": "Request body must be a JSON object", "code": "INVALID_BODY"}
 
-        service = CompanySetupService(principal.tenant_id, tenant_scope_id=principal.company_id)
         segments = [seg for seg in path[len(BASE):].split("/") if seg]
         method = method.upper()
 
         try:
-            return self._route(method, segments, query_params, body or {}, principal, service, default_company_id)
+            with db_tenant_scope(principal.tenant_id, principal.company_id):
+                service = CompanySetupService(principal.tenant_id, tenant_scope_id=principal.company_id)
+                return self._route(method, segments, query_params, body or {}, principal, service, default_company_id)
         except CompanySetupError as exc:
             return exc.status, exc.to_dict()
         except PermissionDenied as exc:
@@ -258,8 +260,16 @@ class CompanySetupAPI:
                 return 200, service.purge_now(principal, company_id)
             return 404, {"error": "Unknown delete step", "code": "NOT_FOUND"}
 
-        if action == "export" and method == "GET":
-            return 200, service.download_export_file(principal, company_id)
+        if action == "export":
+            if method == "POST" and third is None:
+                return 202, service.start_export(principal, company_id)
+            if method == "GET" and third is None:
+                return 200, service.download_export_file(principal, company_id)
+            if method == "GET" and third and fourth is None:
+                return 200, service.get_export_job(principal, company_id, third)
+            if method == "GET" and third and fourth == "download":
+                return 200, service.download_export_job(principal, company_id, third)
+            return 405, {"error": "Method not allowed", "code": "METHOD_NOT_ALLOWED"}
 
         if action == "legal" and method == "GET":
             return 200, {"legal_items": service.list_legal_items(principal, company_id)}
@@ -271,6 +281,19 @@ class CompanySetupAPI:
                 limit=int(_q(query, "limit", "50") or 50),
                 offset=int(_q(query, "offset", "0") or 0),
             )
+
+        if action == "history" and method == "GET":
+            service.require_company(principal, company_id)
+            from core.company_setup.profile import list_profile_history
+            return 200, {"history": list_profile_history(principal.tenant_id, company_id, limit=int(_q(query, "limit", "100") or 100))}
+
+        if action == "ceo-events" and method == "GET":
+            service.require_company(principal, company_id)
+            from core.company_setup.profile import list_ceo_events
+            return 200, {"events": list_ceo_events(principal.tenant_id, company_id, limit=int(_q(query, "limit", "50") or 50))}
+
+        if action == "websites" and third == "check" and method == "POST":
+            return 200, service.check_website_url(principal, company_id, str(body.get("url") or ""))
 
         if action == "admins":
             if method == "GET":

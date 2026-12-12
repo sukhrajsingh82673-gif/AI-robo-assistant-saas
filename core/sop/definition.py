@@ -75,6 +75,18 @@ class SOPDefinitionService:
             action_id=f"reg_sop_{sop_id}"
         )
 
+        from core.records_workspace import auto_file_record
+        auto_file_record(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            system_folder_name="SOP library",
+            record_type="sop",
+            title=title,
+            payload={"sop_id": sop_id, "sop_code": sop_code, "department_id": department_id, "category": category},
+            filename=f"sop_{sop_id}.json",
+            created_by="agent",
+        )
+
         return cls.get_sop(tenant_id, company_id, sop_id)
 
     @classmethod

@@ -1,0 +1,1310 @@
+{
+  "schema_version": "zonata.governance.incident_registry/v1",
+  "incident_id": "2026-12-10-automated-owner-signatures",
+  "title": "Automated owner_signature and opencode_review metadata generated without individual human authorization",
+  "discovered_at": "2026-12-10",
+  "remediation_phase": "Phase 1 \u2014 Preserve Evidence, Correct Classification & Prepare Genuine Authorization Architecture",
+  "affected_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+  "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+  "reason": "generated_by_opencode_without_individual_human_authorization",
+  "treated_as_valid_authorization": false,
+  "verification_method": "Verified directly from repository security/fix_requests/fix-*.md YAML frontmatter and git diff against 8727a3ee8bcea9cbc981c27f0f672df658d55241 and 8727a3ee8bcea9cbc981c27f0f672df658d55241^; corroborated against docs/reviews/OWNER_SIGNING_TABLE.md.",
+  "affected_count": 38,
+  "affected_fix_ids": [
+    "fix-004",
+    "fix-005",
+    "fix-009",
+    "fix-019",
+    "fix-022",
+    "fix-027",
+    "fix-028",
+    "fix-029",
+    "fix-030",
+    "fix-031",
+    "fix-032",
+    "fix-033",
+    "fix-034",
+    "fix-035",
+    "fix-036",
+    "fix-037",
+    "fix-038",
+    "fix-041",
+    "fix-045",
+    "fix-046",
+    "fix-047",
+    "fix-048",
+    "fix-049",
+    "fix-050",
+    "fix-051",
+    "fix-053",
+    "fix-054",
+    "fix-055",
+    "fix-057",
+    "fix-058",
+    "fix-059",
+    "fix-061",
+    "fix-062",
+    "fix-063",
+    "fix-064",
+    "fix-065",
+    "fix-066",
+    "fix-067"
+  ],
+  "non_affected_notes": {
+    "fix-068": "Created in 8727a3ee8bcea9cbc981c27f0f672df658d55241 with opencode_review.status=PENDING_EXTERNAL_OPENCODE_REVIEW and owner_signature.signed=False; preserved untouched.",
+    "pre_existing_unsigned_count": 29,
+    "pre_existing_unsigned_fix_ids": [
+      "fix-001",
+      "fix-002",
+      "fix-003",
+      "fix-006",
+      "fix-007",
+      "fix-008",
+      "fix-010",
+      "fix-011",
+      "fix-012",
+      "fix-013",
+      "fix-014",
+      "fix-015",
+      "fix-016",
+      "fix-017",
+      "fix-018",
+      "fix-020",
+      "fix-021",
+      "fix-023",
+      "fix-024",
+      "fix-025",
+      "fix-026",
+      "fix-039",
+      "fix-040",
+      "fix-042",
+      "fix-043",
+      "fix-044",
+      "fix-052",
+      "fix-056",
+      "fix-060"
+    ]
+  },
+  "records": [
+    {
+      "fix_id": "fix-004",
+      "file_path": "security/fix_requests/fix-004.md",
+      "file_sha256": "f3e3f120983fccd680e6f11aec28fe11813bca449df58b3f14740fed588fd100",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null,
+        "status": "PENDING_OWNER_SIGNATURE"
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "9b047062e640881d10e7167422e761fa1b4e1cf73b69d092aead6d0d8fe51413",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "72f41b08b47df9ab7fbba6c309a8ec72f09c57c66e62286ca66efa375c4d0a9c"
+      }
+    },
+    {
+      "fix_id": "fix-005",
+      "file_path": "security/fix_requests/fix-005.md",
+      "file_sha256": "f11e6bc23652d9f2790a0b937455f79c1782846a56a4511bfe24616c21586e96",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null,
+        "status": "PENDING_OWNER_SIGNATURE"
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "7eedbc1b5965966d9ecdc7be24ad9b9fdd58d01a07499011984cdb4ff8d9a04c",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "044bd0a1a30d83446a77747f9abc553dc340358e75e90213bd3450162866a111"
+      }
+    },
+    {
+      "fix_id": "fix-009",
+      "file_path": "security/fix_requests/fix-009.md",
+      "file_sha256": "7e82e80f328d699679aa0e6cb1650f2995f8081380a64f03e6677e511f21b70c",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null,
+        "status": "PENDING_OWNER_SIGNATURE"
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "a6e87466041ed4997faf84c5f0d9abba2d64344e1729cffef112888288f0feac",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "61adb2c54f809f8d1d5209c1fd7da5f07f7d3feb03dcc5a9f360b848c1a5762b"
+      }
+    },
+    {
+      "fix_id": "fix-019",
+      "file_path": "security/fix_requests/fix-019.md",
+      "file_sha256": "c544191bcf2c28c079b75886f806fe2bc64678281b87bdd3c276b0da1b724f30",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null,
+        "status": "PENDING_OWNER_SIGNATURE"
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "79b0a94ab2ac100579abcc4ec64842828e4ddd103e97c1a7470525801e44f8cd",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "7166db8236e35b10166aef5b6bc5bc0b67fb0fb19020374f6a7abe9596d48043"
+      }
+    },
+    {
+      "fix_id": "fix-022",
+      "file_path": "security/fix_requests/fix-022.md",
+      "file_sha256": "4346d67d8e195c3da9bb06e16505625a5e07984d4b4809f3e8a5810b35201302",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "f1c8eeefcedda367b58657190bf0d7a98a36e82ff5909fceab01c9ce1f3ab73e",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "af459a10e6c7528fbe911b9dc9528fe6663ade9518ab22aca4eab342b03483f2"
+      }
+    },
+    {
+      "fix_id": "fix-027",
+      "file_path": "security/fix_requests/fix-027.md",
+      "file_sha256": "37593b9b0a6ea3b2b8d0a5045a1cf647a8ee798b28e1b21bbb3e4384a904b988",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "097514210fe1da9006a9f70ae1beb5abcd77d8530bc7f3c2fc437ca240f5f9b1",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "7375c83925b96553304053b236ab87622574d3dcb8222d365bc00743164b48d5"
+      }
+    },
+    {
+      "fix_id": "fix-028",
+      "file_path": "security/fix_requests/fix-028.md",
+      "file_sha256": "0fca9fb947354cee43f821cd139b0c043576eb1a29f771f47f8d9a48bd1d9b43",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "176d14b7d580729c9ae6069ab388338cc00ef26beea3b17f6ec4ace4934984e6",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "8a37006c0b147a8697e0b65e4855105a7a2229b212d43e4bffd2e3d1ee64ae13"
+      }
+    },
+    {
+      "fix_id": "fix-029",
+      "file_path": "security/fix_requests/fix-029.md",
+      "file_sha256": "47e4f42f267e3f0599dc5f08589164c4af30cfb7c63ebefacd588d2520da06c4",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "8454f297590751552c458547ecf835fb96090fc2eaf90f97e72aaf28bee63c53",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "9a83e2987a35cce9e1644099f37ec425d906ee904411e8bebf2ac314d60f9a97"
+      }
+    },
+    {
+      "fix_id": "fix-030",
+      "file_path": "security/fix_requests/fix-030.md",
+      "file_sha256": "9d5d08bf820f284f5e48c4aecab7830e997ea4f028b124b659091465680ae104",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "50e5b33d695b906300b8b1454e3f1b94efd9834b81795f255710410b7ad82ff2",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "af10d6e39f52f483f0319b0539b7d0dc099f37126566b79ce8f37afa146ae109"
+      }
+    },
+    {
+      "fix_id": "fix-031",
+      "file_path": "security/fix_requests/fix-031.md",
+      "file_sha256": "0b29254c0526864459908a42d24147a85ae0591ac92ab1bb7e798f312bdc0297",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "950b5be4ac6b985066db7b9352734c0f69e9990c2eeac85472bc265561317895",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "2e10253c470fb12e7b6a51a4f293ec8c6bac290d1c8c0c6b03fdc065c7617973"
+      }
+    },
+    {
+      "fix_id": "fix-032",
+      "file_path": "security/fix_requests/fix-032.md",
+      "file_sha256": "60cda452ab974f096660c673d4c4fdf0b20dd8d55da9667e1e47040d5921993c",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "7436bf5c32a47fc4bc4d6091f9324af9475f07b4c8d7b4be298afec8d411a6d3",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "3a6b07a1f2ea56b26304432b0fd086e5a5f5d2559ad3df51af038cb00fb86d68"
+      }
+    },
+    {
+      "fix_id": "fix-033",
+      "file_path": "security/fix_requests/fix-033.md",
+      "file_sha256": "b4de803e5ed9fa1a9cf044cfaf70920c68ce5d830b04b096f0836a2b0c5b32dc",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "5c00bd35f201158d3159cf39ed79caf3393e09efde7a7ca11b599bff6bddc3a8",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "dfddac81b0b2d2bb81804bd6111896b0e9a6951dc66bfd17372fe0d951d6797c"
+      }
+    },
+    {
+      "fix_id": "fix-034",
+      "file_path": "security/fix_requests/fix-034.md",
+      "file_sha256": "1f54b18064ed4876812afa09bcc1944920d9b5b60bd1c595cab158a2b75d85d4",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "ab50cc8d5ce9d06f6849592d8231b9fdbec203ea293278a7931688886b818e32",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "5afef6cb3e29fca5308f615f5996b310390aa8286c8a991830f665d435897892"
+      }
+    },
+    {
+      "fix_id": "fix-035",
+      "file_path": "security/fix_requests/fix-035.md",
+      "file_sha256": "fb70e5deb0debc1f6b4b2ec495ac958e47e59076417021ba1b6e41ea6764f5cc",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "2d9f63a4067090fd4f87a89354b0d3386b6eedb89380e95bb1d8ce95c71a48d9",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "8c4d4b1b25156a35bdaf162004d56d50186b8e326fe23e4a9d83aef616feb310"
+      }
+    },
+    {
+      "fix_id": "fix-036",
+      "file_path": "security/fix_requests/fix-036.md",
+      "file_sha256": "080ae4d50fe4addc0b4c758de3da626cd06ae2051923382b7baf675d715e929a",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "d460ac648073a11cd607667631d21be223ffe72de9b52fea49ff460bddf86b42",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "74db2d129a559ac9100658a9866071e95df5288d21b7368d6133d083f40fc4b1"
+      }
+    },
+    {
+      "fix_id": "fix-037",
+      "file_path": "security/fix_requests/fix-037.md",
+      "file_sha256": "90a254a4362ad22b6e1134169bd8455d3d2e777f4ddb2e30027ac4bd374c982f",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "1ebd4854039b2b16b57ace26e450b2a9048d0772e49550bcfdf8f6f3f4bc0bbd",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "675e25d34d86a5a08688e5e858ee45e031a8d37504b2ae08bf3324de85f08487"
+      }
+    },
+    {
+      "fix_id": "fix-038",
+      "file_path": "security/fix_requests/fix-038.md",
+      "file_sha256": "f111b020b084b0817464a7458f81dad2c4749ed0fc4b917b088b8756019e0c53",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "bcaf568432559179988f460d6b99927a149c9d905f53c4e447f1f8f3845effa0",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "62b8f16e32f63f5594120842c74cf7393f314fdfa35da981090ffd65ef716645"
+      }
+    },
+    {
+      "fix_id": "fix-041",
+      "file_path": "security/fix_requests/fix-041.md",
+      "file_sha256": "068edd93ee075d997393cd7edeb58473ab412324f2d8181822ac5d86b5129a8b",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "ad75801d57f7dc10667ed7eda4ce6e20743a0213092dcdc60e8f2c71daa25a06",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "2867c909b70be205e033c0046992d1a4c2622dada8dd8b873e4b0247c86c4dfe"
+      }
+    },
+    {
+      "fix_id": "fix-045",
+      "file_path": "security/fix_requests/fix-045.md",
+      "file_sha256": "8ee3b7f029d8e7c6078f05c13c6d736a5d908966229ef8d83931e2062d49c8e7",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "df348326d76890f68a9bf444124f1f979c1733492e98270468f3ddaf5bf38700",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "e0b0f15d0f14ac4adf6fc09cf5f6b61ac0e539702051e26a91a2a21c6e7c3ef5"
+      }
+    },
+    {
+      "fix_id": "fix-046",
+      "file_path": "security/fix_requests/fix-046.md",
+      "file_sha256": "4aa61a1ed241ef26aa44bac6a68b7f2ffa6db4284a93db0004f551ce0d98a6ea",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "228e81cfe72fc712b0dd9d2f228b88a067ffc27fa3d1c4c028d743d1e1e3ec37",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "d8686c2b6110587da037ff9974c67304de95c74786076655b1605ccae49c6482"
+      }
+    },
+    {
+      "fix_id": "fix-047",
+      "file_path": "security/fix_requests/fix-047.md",
+      "file_sha256": "7785afceaab0a74c4df0bf4b36a69c7d52bd22c545e4e9b0425f3e84ef421488",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "1bef0c74220bf7a3583d43b1d0ac19306b2e69d67fd46de4182d48e59757b4d0",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "cfaae23d099dbcb44a34c9aa4c84d30ac104ca2193360f59238cb58d85032e92"
+      }
+    },
+    {
+      "fix_id": "fix-048",
+      "file_path": "security/fix_requests/fix-048.md",
+      "file_sha256": "37a78c94ea12afdae8a617f2bd641dbfae35fca666a47fd7b5ea9f293d840301",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "e6da96e8683d116423e6ccd46a1577f482eb15c0",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "5f1b6c8353afa7d1c7fb2221fc95b71fc3f6c32879283e14251b7b132f14599c"
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "f1daa067f855f518d74ace893a0a088f0ac365ae2fa553352f276c516a906765",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "5f1b6c8353afa7d1c7fb2221fc95b71fc3f6c32879283e14251b7b132f14599c"
+      }
+    },
+    {
+      "fix_id": "fix-049",
+      "file_path": "security/fix_requests/fix-049.md",
+      "file_sha256": "49252ecd1ace905aa2c800f427e08408966f0ce65364685eb6cdf04257cfb6c1",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "211af0037003205d57262ef19ad47d00fb9ff4f0",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "ccd26c838f42f9f1870c2fa07842adb286e4d7504b4db20025f44545e790ee56"
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "6403dff723f3d2510effd97ad61059bd3493b80c85d65119e0848e2694e084b2",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "ccd26c838f42f9f1870c2fa07842adb286e4d7504b4db20025f44545e790ee56"
+      }
+    },
+    {
+      "fix_id": "fix-050",
+      "file_path": "security/fix_requests/fix-050.md",
+      "file_sha256": "25826b2a9717f6de6a88b0248178614a7190137d27751f2d8fd3084fdc8fae6c",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "3a296ba9c89650824366105bc2636f4521387d78",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "630306cdfdef0251d18ea8c39c424b30c7cda7172eb0d8afbaea3df744d0cfa4"
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "df0a6ac9da53efd6a2fd90fa1ef43ea2286ca0171fd806b833894f33afe68ae1",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "630306cdfdef0251d18ea8c39c424b30c7cda7172eb0d8afbaea3df744d0cfa4"
+      }
+    },
+    {
+      "fix_id": "fix-051",
+      "file_path": "security/fix_requests/fix-051.md",
+      "file_sha256": "e8c126b89d41e896c9206b24821f8c5a13854aad295af6cbe75b890cb7ea36d9",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8bf9c724d81752883fd3a021310ceaed6dc3c750",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "4ae183ed115d61d2c54e24bb18fa20631fd75fb58f3f14472f82d7ee41c0a70e"
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "c46ee10b7e781e8961c602cb93bbf31db7d203da5e2b0bb5bd734d2c664f8a64",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "4ae183ed115d61d2c54e24bb18fa20631fd75fb58f3f14472f82d7ee41c0a70e"
+      }
+    },
+    {
+      "fix_id": "fix-053",
+      "file_path": "security/fix_requests/fix-053.md",
+      "file_sha256": "6218f6c8ffeccabccf49147a3818fc201ad05f2167830b8219af41d83f580315",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "e02fd6aa47c91d069e1a8fff081240866afe2c380f251635e231014bbe321783",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "f24349ca826496d296e33d5e9c5098072a79274cb028ac7929bfee3a19cfb2e3"
+      }
+    },
+    {
+      "fix_id": "fix-054",
+      "file_path": "security/fix_requests/fix-054.md",
+      "file_sha256": "03a1d1fad6e3ef1557fab0677f715b60d48c80e2d91468375f992711dd889712",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "4d01a6d93939d89cc5b3d7be82151fe1932f2afd494005d154d634242082a4e0",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "257d134aff1e1ca35649f35eacca50c9b9d232d6c9e0e7b0536043b2ff997b03"
+      }
+    },
+    {
+      "fix_id": "fix-055",
+      "file_path": "security/fix_requests/fix-055.md",
+      "file_sha256": "d97dbe1acdd648bef3c28da7ef8b18cb94d33d7382268f224ec5c246d73aa3ce",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "65b44bb1f8e5dc10c0814364a4b9defbd408a147758861fb339fd23f28764ccc",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "3d8703cb7db4fd36b72e20cb4148526fa89f5eeb09c71f257df95fdf6132bf92"
+      }
+    },
+    {
+      "fix_id": "fix-057",
+      "file_path": "security/fix_requests/fix-057.md",
+      "file_sha256": "17b2db37ca05a000063b65ebfac36d37955feb2c4bf141daed5769ee692573b8",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "0bc9d42c4c4c6cbdced4cdde5ab2adaf38c178915ff63f66f9c2afd3f64749fa",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "c09b67eb66fa56d22edbba682ca0722791db6f783d463cc5d979b7c661ba07fe"
+      }
+    },
+    {
+      "fix_id": "fix-058",
+      "file_path": "security/fix_requests/fix-058.md",
+      "file_sha256": "b56ac3c85b32628a3deba2309251e5f32f532c0651c0d87ff299fff72aa6b30d",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "f24cf9e8561dea4c52cfc2d16ca3a8ea232827d460675af6b967822b0e29af1e",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "1ad6411ecbd22fee93ae897f8fd755b9cc6fa715f867978d79e0b720b3d46668"
+      }
+    },
+    {
+      "fix_id": "fix-059",
+      "file_path": "security/fix_requests/fix-059.md",
+      "file_sha256": "9f058b089dccbba13ffb0f716cc91d8b38d99998f2d61188edc1e2c06f0f1aa7",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "750252056d754afd2f1b5918db395dca7e8bfbe13e6411baa7f56e63a7691944",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "4d22a1bb723b8514a216217f8848b1328f1bb58fb3a0277cfb5b7303faa44408"
+      }
+    },
+    {
+      "fix_id": "fix-061",
+      "file_path": "security/fix_requests/fix-061.md",
+      "file_sha256": "5c4b86c434763a967d6f0a5c2512b3d152b77643113718ea72ebc4f6a720fd55",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "767370ef5c654e527ce3403c08334cb53a1c7513667f1047cc5c3083bbbc5d33",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "9951f621067fc8eddae67fd28d64477e1c31cb36fdf64dc1ca5b2acd04b22557"
+      }
+    },
+    {
+      "fix_id": "fix-062",
+      "file_path": "security/fix_requests/fix-062.md",
+      "file_sha256": "fc6ac41f803e9fd8c54e4a9ac7b57ec3f60184b7518ec15140e60bd51707d86e",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "1903c8e8814d7563359528a8099dc0dbf8583adab1838a18bb652eccffa309f6",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "0996fa68d8fe35865b7ab33e87cb9e8a37e2df2f221e6f8d5dcf8f23b066c00e"
+      }
+    },
+    {
+      "fix_id": "fix-063",
+      "file_path": "security/fix_requests/fix-063.md",
+      "file_sha256": "7d9a9e28b4bd3decf5a981b77c1ac0db93900dbdfff7fe2284cb5a4b6353caf2",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "b1145a845386c3c469c297ef3687acfadda57a0de9ac525a916b6e43bbe5a5b7",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "3ecf2fcb44e6706caa10af2829c6aa280fd01ec1704d7eab1cf8f1236db0bbae"
+      }
+    },
+    {
+      "fix_id": "fix-064",
+      "file_path": "security/fix_requests/fix-064.md",
+      "file_sha256": "dd949098304a58a881f8a5f0ec027c11afa5804db55f44c0cec5ed503f74acb5",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "639bfe69e6ffdbf58f35a076811656fd22e88c551ab0dfeb5c815ffc47315c3c",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "e45714db960e525e07431523b43003d5075ac34e564a369b9e67c5e4f51d2b24"
+      }
+    },
+    {
+      "fix_id": "fix-065",
+      "file_path": "security/fix_requests/fix-065.md",
+      "file_sha256": "544dd44e376114b61cc7964135fc20ef0ddc5f763ca561e716c9102f15b565fb",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "abf66cc4f2ab445d6fc8708e12fa21120fb177b96059d6b486c2c685cf393478",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "3f7f009cd5d10b8c892f024bc19b4cd7e49ead5ba59e8d1ac2d7eeb0a21f3678"
+      }
+    },
+    {
+      "fix_id": "fix-066",
+      "file_path": "security/fix_requests/fix-066.md",
+      "file_sha256": "bc88ad7dac2a0c35b0cf7d69d863d900673568d39d1e6762a1355569e842630e",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "27c98ae9d54e300d4088d02b79d6cfe80c753f666878f6dca435778a996dcb7b",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "2f16665d6272194017b61e976e0c4eb5d445c2ebe56f90518c8db47d1f64d180"
+      }
+    },
+    {
+      "fix_id": "fix-067",
+      "file_path": "security/fix_requests/fix-067.md",
+      "file_sha256": "30d087d0ea0fadd0764cf6953776115f95de670fb1ba28516c0334a293a28cf3",
+      "introducing_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "effective_status": "UNVERIFIED_AUTOMATED_OWNER_SIGNATURE",
+      "reason": "generated_by_opencode_without_individual_human_authorization",
+      "treated_as_valid_authorization": false,
+      "owner_signature_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "opencode_review_introduced_in_commit": "8727a3ee8bcea9cbc981c27f0f672df658d55241",
+      "prior_owner_signature": {
+        "signed": false,
+        "signer": null,
+        "signature_digest": null
+      },
+      "prior_opencode_review": {
+        "status": "PENDING_EXTERNAL_OPENCODE_REVIEW",
+        "reviewer": null,
+        "review_digest": null
+      },
+      "original_owner_signature": {
+        "signed": true,
+        "signer": "owner",
+        "signature_digest": "cbe196718271142aee907c3c18aea503ffd3bfbcb130d7e71379583692fed20b",
+        "status": "APPROVED"
+      },
+      "original_opencode_review": {
+        "status": "APPROVED",
+        "reviewer": "opencode-supervisor",
+        "review_digest": "376ed10ea9db634784fd148b5cd5bcd57cbd8e4f7191a237f5d9cd8f3238d44a"
+      }
+    }
+  ]
+}

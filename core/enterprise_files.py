@@ -10,7 +10,9 @@ import uuid
 import json
 import hashlib
 import os
+import re
 from .db import db
+from .path_safety import PathSafetyError, safe_tenant_join, validate_relative_key, validate_single_segment
 
 class EnterpriseFilesEngine:
     """Enterprise file & document repository with departmental taxonomy and evidence tracking."""
@@ -129,7 +131,29 @@ class EnterpriseFilesEngine:
         size = int(data.get("size_bytes", 1024))
         content_str = data.get("content", name)
         sha = hashlib.sha256(content_str.encode("utf-8")).hexdigest()
-        storage_path = data.get("storage_path") or f"storage/files/{dept.lower()}/{fid}_{name}"
+        safe_tenant = validate_single_segment(re.sub(r"[^A-Za-z0-9._-]+", "_", str(self.tenant_id or "default")).strip("._") or "default", label="tenant_id")
+        safe_company = validate_single_segment(re.sub(r"[^A-Za-z0-9._-]+", "_", str(data.get("company_id", "comp_primary"))).strip("._") or "comp_primary", label="company_id")
+        safe_dept = validate_single_segment(re.sub(r"[^A-Za-z0-9._-]+", "_", str(dept or "corporate")).strip("._").lower() or "corporate", label="department")
+        raw_name = str(name or "untitled_document.pdf").strip()
+        if raw_name.startswith("/") or raw_name.startswith("\\") or ".." in raw_name.replace("\\", "/").split("/") or "/" in raw_name or "\\" in raw_name:
+            raise PathSafetyError("PATH_TRAVERSAL", f"Invalid file name rejected: {raw_name!r}")
+        safe_name = validate_single_segment(re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name).strip("._") or "document", label="filename")
+        tenant_rel_prefix = f"storage/files/{safe_tenant}/{safe_company}/"
+        raw_supplied = data.get("storage_path")
+        storage_path = ""
+        if raw_supplied:
+            try:
+                cleaned_supplied = validate_relative_key(str(raw_supplied))
+                if cleaned_supplied.startswith(tenant_rel_prefix):
+                    rel_parts = cleaned_supplied[len("storage/files/"):].split("/")
+                    _ = safe_tenant_join(os.path.abspath("storage/files"), *rel_parts)
+                    storage_path = cleaned_supplied
+            except PathSafetyError:
+                storage_path = ""
+        if not storage_path:
+            # Ignore untrusted traversal paths by forcing strict safe-join confinement inside tenant prefix
+            _ = safe_tenant_join(os.path.abspath("storage/files"), safe_tenant, safe_company, safe_dept, f"{fid}_{safe_name}")
+            storage_path = validate_relative_key("storage", "files", safe_tenant, safe_company, safe_dept, f"{fid}_{safe_name}")
 
         with db.get_connection() as conn:
             conn.execute("""

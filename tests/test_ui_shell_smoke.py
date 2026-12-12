@@ -51,6 +51,15 @@ def _wait_for_health(base_url: str, process: subprocess.Popen, timeout: float = 
     raise AssertionError(f"API server did not become healthy in {timeout}s: {last_error}")
 
 
+def _get_json(url: str, token: str | None = None) -> dict:
+    headers = {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, headers=headers, method="GET")
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
 def _post_json(url: str, payload: dict, token: str | None = None) -> dict:
     headers = {"Content-Type": "application/json"}
     if token:
@@ -129,19 +138,24 @@ def test_ura_ui_shell_smoke() -> None:
         assert registration.get("token"), f"registration returned no token: {registration}"
         assert registration.get("user"), f"registration returned no user: {registration}"
 
-        # A freshly registered owner has no company in the operating portfolio
-        # yet. Onboard one so the shell has a real company context to render.
-        onboarded = _post_json(
-            base_url + "/api/onboard",
-            {
-                "name": "UI Smoke Enterprise",
-                "industry": "Software",
-                "business_model": "Subscription",
-            },
-            token=registration["token"],
-        )
-        company_id = onboarded.get("company_id")
-        assert company_id, f"onboarding returned no company id: {onboarded}"
+        # /api/auth/register already creates the single primary company for this login.
+        # Reuse it if present; otherwise onboard one.
+        companies_resp = _get_json(base_url + "/api/v1/companies", token=registration["token"])
+        companies = companies_resp.get("companies") or []
+        if companies:
+            company_id = companies[0].get("id")
+        else:
+            onboarded = _post_json(
+                base_url + "/api/onboard",
+                {
+                    "name": "UI Smoke Enterprise",
+                    "industry": "Software",
+                    "business_model": "Subscription",
+                },
+                token=registration["token"],
+            )
+            company_id = onboarded.get("company_id")
+        assert company_id, f"no company id available: {companies_resp}"
         registration["user"]["company_id"] = company_id
 
         with open(auth_path, "w", encoding="utf-8") as handle:

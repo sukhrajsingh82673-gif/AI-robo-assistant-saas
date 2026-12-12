@@ -83,6 +83,18 @@ class WorkforceWorkService:
             action_id=f"create_mission_{mission_id}"
         )
 
+        from core.records_workspace import auto_file_record
+        auto_file_record(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            system_folder_name="Operations",
+            record_type="operation_record",
+            title=request.title,
+            payload={"mission_id": mission_id, "objective": request.objective, "status": "PLANNING"},
+            filename=f"mission_{mission_id}.json",
+            created_by="agent",
+        )
+
         return cls.get_mission(tenant_id, company_id, mission_id)
 
     @classmethod

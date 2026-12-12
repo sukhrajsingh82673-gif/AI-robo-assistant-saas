@@ -12,8 +12,11 @@ import json
 import requests
 
 STAGING_URL = os.environ.get("STAGING_URL", "https://zonata-staging.onrender.com").rstrip("/")
-TEST_EMAIL = "zonata.qa.step2@example.com"
-TEST_PASSWORD = "Step2_Secure_QA_2026!"
+TEST_EMAIL = os.environ.get("ZONATA_QA_EMAIL", "zonata.qa.step2@example.com")
+TEST_PASSWORD = os.environ.get("ZONATA_QA_PASSWORD", "")
+if not TEST_PASSWORD:
+    print("ERROR: Set ZONATA_QA_PASSWORD in environment before running run_step2_validation.py.", file=sys.stderr)
+    sys.exit(2)
 TEST_TENANT_NAME = "ZONATA QA LAB — STEP 2"
 
 results = {

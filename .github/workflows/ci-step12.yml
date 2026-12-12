@@ -45,7 +45,9 @@ jobs:
             tests/test_step12_p0_reports.py \
             tests/test_preservation_step10.py \
             tests/test_step10a_gap_register.py \
-            tests/test_step10b_fix_lane.py
+            tests/test_step10b_fix_lane.py \
+            tests/test_company_build_workflow.py \
+            tests/test_prompt01_hotfix.py
 
   phase2-model-registry-and-live-probe:
     name: Phase 2 model registry and live LLM probe

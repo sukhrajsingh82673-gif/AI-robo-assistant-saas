@@ -185,8 +185,7 @@ class TestInputAbuse(AbuseTestBase):
         self.assertTrue(self.service.list_companies()["total"] >= 1)
 
     def test_pagination_is_clamped(self):
-        for _ in range(3):
-            self.make_company()
+        self.make_company()
         result = self.service.list_companies(page=1, page_size=100000)
         self.assertLessEqual(result["page_size"], 100)
         result = self.service.list_companies(page=-5, page_size=-2)

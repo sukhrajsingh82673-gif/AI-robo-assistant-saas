@@ -6,9 +6,13 @@
 const https = require('https');
 const http = require('http');
 
-const STAGING_HOST = 'zonata-staging.onrender.com';
-const PILOT_EMAIL = 'zonata.qa.step2@example.com';
-const PILOT_PASS = 'Step2_Secure_QA_2026!';
+const STAGING_HOST = process.env.STAGING_HOST || 'zonata-staging.onrender.com';
+const PILOT_EMAIL = process.env.ZONATA_QA_EMAIL || 'zonata.qa.step2@example.com';
+const PILOT_PASS = process.env.ZONATA_QA_PASSWORD || '';
+if (!PILOT_PASS) {
+  console.error('ERROR: Set ZONATA_QA_PASSWORD before running simulate_browser_e2e.js');
+  process.exit(2);
+}
 
 function fetchStaging(urlPath, options = {}) {
   return new Promise((resolve, reject) => {

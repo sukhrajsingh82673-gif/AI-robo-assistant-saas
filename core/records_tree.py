@@ -108,3 +108,10 @@ def records_in_folder(records: Iterable[Dict[str, Any]], target: str) -> List[Di
         dept = target[len("dept:") :]
         return [r for r in records if str(r.get("department") or "Unfiled") == dept]
     return list(records)
+
+
+def __getattr__(name: str):
+    if name in ("STANDARD_SYSTEM_FOLDERS", "RECORD_TYPE_SCHEMAS", "RecordFolderService", "auto_file_record"):
+        from core import records_workspace
+        return getattr(records_workspace, name)
+    raise AttributeError(name)

@@ -50,6 +50,8 @@ class OwnerCockpit:
         self.tenant_id = tenant_id
         self.company_id = company_id
         with db.get_connection() as conn:
+            if db.is_postgresql() and db.pg_tables_ready(conn, "owner_cockpit_snapshots"):
+                return
             for statement in _COCKPIT_SCHEMA:
                 conn.execute(statement)
             conn.commit()
@@ -135,6 +137,22 @@ class OwnerCockpit:
         if forecast < 0:
             risks.append({"type": "NEGATIVE_FORECAST", "detail": f"30-day forecast {forecast:.2f} {currency}"})
 
+        expiring: List[Dict[str, Any]] = []
+        try:
+            from core.company_setup.profile import expiring_licences
+            expiring = expiring_licences(self.tenant_id, self.company_id, within_days=30)
+            for lic in expiring:
+                days_rem = lic.get("days_remaining")
+                risks.append({
+                    "type": "EXPIRING_LICENCE",
+                    "licence_id": lic.get("id"),
+                    "expiry_date": lic.get("expiry_date"),
+                    "days_remaining": days_rem,
+                    "detail": f"Licence '{lic.get('licence_type')}' expires on {lic.get('expiry_date')} ({days_rem}d remaining)",
+                })
+        except Exception:
+            expiring = []
+
         decisions = self._goal_decisions()
         kpis = {
             "cash": cash,
@@ -142,6 +160,7 @@ class OwnerCockpit:
             "forecast_next_30d": forecast,
             "blocked_tasks": len(blocked),
             "open_decisions": len(decisions),
+            "expiring_licences": len(expiring),
             "currency": currency,
         }
         snapshot_id = f"cockpit_{uuid.uuid4().hex}"
@@ -180,6 +199,7 @@ class OwnerCockpit:
             "forecast_next_30d": forecast,
             "kpis": kpis,
             "risks": risks,
+            "expiring_licences": expiring,
             "decisions": decisions,
             "created_at": created_at,
         }

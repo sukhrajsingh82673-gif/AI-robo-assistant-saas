@@ -40,9 +40,9 @@ _DEFAULT_PRICING: Dict[str, Dict[str, float]] = {
     "local-model": {"input": 0.0, "output": 0.0},
 }
 
-DEFAULT_MODEL_PROVIDER = os.environ.get("ZONATA_DEFAULT_MODEL_PROVIDER", "gemini")
-DEFAULT_MODEL_NAME = os.environ.get("ZONATA_DEFAULT_MODEL_NAME", "gemini-1.5-flash")
-CANARY_MODEL_NAME = os.environ.get("ZONATA_CANARY_MODEL_NAME", "claude-3-5-sonnet")
+DEFAULT_MODEL_PROVIDER = os.environ.get("ZONATA_DEFAULT_MODEL_PROVIDER") or "NOT_CONFIGURED"
+DEFAULT_MODEL_NAME = os.environ.get("ZONATA_DEFAULT_MODEL_NAME") or "NOT_CONFIGURED"
+CANARY_MODEL_NAME = os.environ.get("ZONATA_CANARY_MODEL_NAME") or "NOT_CONFIGURED"
 HERMES_MODEL_NAME = os.environ.get("ZONATA_HERMES_MODEL_NAME", "hermes-3-llama-3.1-8b")
 
 # Older call sites and docs used the short Hermes name; resolve it to the
@@ -80,24 +80,32 @@ def model_pricing() -> Dict[str, Dict[str, float]]:
 
 
 def default_model_policy() -> Dict[str, str]:
-    return {"provider": DEFAULT_MODEL_PROVIDER, "model": DEFAULT_MODEL_NAME}
+    provider = os.environ.get("ZONATA_DEFAULT_MODEL_PROVIDER") or DEFAULT_MODEL_PROVIDER or "NOT_CONFIGURED"
+    model = os.environ.get("ZONATA_DEFAULT_MODEL_NAME") or DEFAULT_MODEL_NAME or "NOT_CONFIGURED"
+    return {"provider": provider, "model": model}
 
 
 def registry_snapshot() -> Dict[str, Any]:
     """Read-only registry view: approved models, pricing, defaults, aliases.
 
     Contains no credentials or endpoints; safe to return to an authenticated
-    client.
+    client. Every entry carries ``source_url`` and ``checked_on`` and reports
+    ``UNVERIFIED`` if either is absent.
     """
     approved = approved_enterprise_models()
     pricing = model_pricing()
     models: Dict[str, Dict[str, Any]] = {}
     for name, config in approved.items():
+        source_url = config.get("source_url")
+        checked_on = config.get("checked_on")
         models[name] = {
             "approved": True,
             "max_classification": config.get("max_classification"),
             "allows_pii": bool(config.get("allows_pii")),
             "pricing": pricing.get(name),
+            "source_url": source_url,
+            "checked_on": checked_on,
+            "verification_status": "VERIFIED" if (source_url and checked_on) else "UNVERIFIED",
         }
     for name, price in pricing.items():
         if name not in models:
@@ -106,10 +114,14 @@ def registry_snapshot() -> Dict[str, Any]:
                 "max_classification": None,
                 "allows_pii": None,
                 "pricing": price,
+                "source_url": None,
+                "checked_on": None,
+                "verification_status": "UNVERIFIED",
             }
+    canary = os.environ.get("ZONATA_CANARY_MODEL_NAME") or CANARY_MODEL_NAME or "NOT_CONFIGURED"
     return {
         "default": default_model_policy(),
-        "canary": CANARY_MODEL_NAME,
+        "canary": canary,
         "models": models,
         "aliases": dict(MODEL_ALIASES),
     }

@@ -238,7 +238,7 @@ def verify_step10_git_diff(
         text=True,
     )
     if check_ref.returncode != 0:
-        return {"status": "PASS", "base_ref": "baseline_manifest_fallback", "checked": 0}
+        return {"status": "UNVERIFIED", "base_ref": base_ref, "checked": 0}
 
     res = subprocess.run(
         ["git", "diff", "--name-status", base_ref],

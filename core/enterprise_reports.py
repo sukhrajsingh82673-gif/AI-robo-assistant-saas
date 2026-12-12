@@ -178,6 +178,18 @@ class EnterpriseReportsEngine:
             ))
             conn.commit()
 
+        from core.records_workspace import auto_file_record
+        auto_file_record(
+            tenant_id=self.tenant_id,
+            company_id=data.get("company_id", "comp_primary"),
+            system_folder_name="Reports",
+            record_type="report",
+            title=title,
+            payload={"report_id": rid, "category": cat, "summary": summary, "metrics": metrics},
+            filename=f"report_{rid}.json",
+            created_by="agent",
+        )
+
         return self.get_report(rid)
 
     def export_report_csv(self, report_id: str) -> str:

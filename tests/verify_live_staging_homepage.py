@@ -4,15 +4,18 @@ ZONATA SaaS — Live Staging Homepage & Executive Overview Verification Suite
 Tests the deployed staging service (https://zonata-staging.onrender.com) end-to-end.
 """
 
+import os
 import sys
 import json
 import time
 import urllib.request
 import urllib.error
 
-STAGING_BASE_URL = "https://zonata-staging.onrender.com"
-PILOT_EMAIL = "zonata.qa.step2@example.com"
-PILOT_PASS = "Step2_Secure_QA_2026!"
+STAGING_BASE_URL = os.environ.get("STAGING_BASE_URL", "https://zonata-staging.onrender.com")
+PILOT_EMAIL = os.environ.get("ZONATA_QA_EMAIL", "zonata.qa.step2@example.com")
+PILOT_PASS = os.environ.get("ZONATA_QA_PASSWORD", "")
+if not PILOT_PASS:
+    raise RuntimeError("Set ZONATA_QA_PASSWORD before running live staging verification.")
 
 def log_test(name, passed, detail=""):
     mark = "✅ PASS" if passed else "❌ FAIL"

@@ -1,14 +1,19 @@
 # Gitleaks configuration file for ZONATA
 title = "ZONATA Gitleaks Config"
 
+[extend]
+# Restore all built-in Gitleaks secret detection rules (API keys, private keys,
+# tokens, database credentials, generic high-entropy secrets, etc.).
+useDefault = true
+
 [allowlist]
-description = "Global allowlist for simulated host agent key generation and test fixtures"
-commits = [
-    "5ccbdd63346951081dbc1a7fa58650717b62ca75",
-    "92a4c7de27912f9288721d1745f3e3108571f95f"
+description = "Narrow allowlist only for verified non-secret test placeholders"
+# Note: Historical simulated host-agent false positive on core/host/agent.py:52
+# is scoped via .gitleaksignore line fingerprint rather than blanket commits/paths.
+regexes = [
+  '''(test-dummy|placeholder|not-a-real-secret|s3cr3t-pass-never-leak)''',
 ]
 paths = [
-    '''core/host/.*''',
-    '''tests/test_step3_host_agent\.py''',
-    '''docs/reviews/.*'''
+  # Baseline manifests contain SHA-256 file hashes, not credentials.
+  '''docs/baselines/STEP1-[0-9]+_BASELINE\.json''',
 ]

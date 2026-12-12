@@ -336,6 +336,7 @@
           ${this._progressCardHtml()}
           ${this._sourcesCardHtml()}
           ${this._legalCardHtml()}
+          ${this._profileSectionsCardHtml()}
           ${this._activityCardHtml()}
         </div>
 
@@ -517,6 +518,31 @@
       `;
     }
 
+    _profileSectionsCardHtml() {
+      const c = this.company || {};
+      const legal = c.legal || {};
+      const taxText = Array.isArray(legal.tax_ids) && legal.tax_ids.length ? legal.tax_ids.map((x) => `${x.label}: ${x.masked}`).join(', ') : '—';
+      const lics = Array.isArray(c.licences) ? c.licences : [];
+      const locs = Array.isArray(c.locations) ? c.locations : [];
+      const webs = Array.isArray(c.websites) ? c.websites : [];
+      const socs = Array.isArray(c.social_accounts) ? c.social_accounts : [];
+      const tools = Array.isArray(c.tools) ? c.tools : [];
+      return `
+        <section class="zc-overview-card">
+          <h2 class="zc-section-title">Company Profile &amp; Registrations</h2>
+          <dl class="zc-overview-list">
+            <div><dt>Legal entity</dt><dd>${escapeHtml(legal.legal_name || '—')}</dd></div>
+            <div><dt>Tax IDs</dt><dd>${escapeHtml(taxText)}</dd></div>
+            <div><dt>Licences</dt><dd>${lics.length} (${lics.map((l) => `${escapeHtml(l.licence_type)} · exp ${escapeHtml(l.expiry_date || 'none')}`).join('; ') || 'none'})</dd></div>
+            <div><dt>Locations</dt><dd>${locs.length}</dd></div>
+            <div><dt>Websites</dt><dd>${webs.map((w) => `${escapeHtml(w.purpose)}: ${escapeHtml(w.reachability_status || 'UNCHECKED')}`).join(', ') || '—'}</dd></div>
+            <div><dt>Social accounts</dt><dd>${socs.map((s) => `${escapeHtml(s.platform)} (${escapeHtml(s.access_mode)})`).join(', ') || '—'}</dd></div>
+            <div><dt>Tools</dt><dd>${tools.map((tItem) => escapeHtml(tItem.name)).join(', ') || '—'}</dd></div>
+          </dl>
+        </section>
+      `;
+    }
+
     _activityCardHtml() {
       const events = this.events && Array.isArray(this.events.events) ? this.events.events : [];
       return `
@@ -633,30 +659,19 @@
         this._go(`/company/${encodeURIComponent(this.companyId)}/edit`);
         return;
       }
-      if (action === 'export') {
-        if (window.CompanySetupDelete && window.CompanySetupDelete.open) {
-          window.CompanySetupDelete.open({
-            companyId: this.companyId,
-            companyName: this.company ? this.company.name : '',
-            startAt: 'export',
-            onDone: () => this.render(this.containerId, this.companyId)
-          });
-        }
-        return;
-      }
       if (action === 'build') {
         this._go(`/company/${encodeURIComponent(this.companyId)}/build`);
         return;
       }
+      if (action === 'export') {
+        this._exportStandalone();
+        return;
+      }
       if (action === 'download') {
-        if (window.CompanySetupDelete && window.CompanySetupDelete.open) {
-          window.CompanySetupDelete.open({
-            companyId: this.companyId,
-            companyName: this.company ? this.company.name : '',
-            startAt: 'export',
-            onDone: () => this.render(this.containerId, this.companyId)
-          });
-        }
+        const cid = encodeURIComponent(this.companyId);
+        this._downloadWithAuth(`/api/v1/companies/${cid}/export`, 'company-deletion-export.zip', () => {
+          this.render(this.containerId, this.companyId);
+        });
         return;
       }
       if (action === 'delete') {
@@ -667,6 +682,76 @@
             onDone: () => this.render(this.containerId, this.companyId)
           });
         }
+      }
+    }
+
+    _authHeaders(extra) {
+      const headers = Object.assign({}, extra || {});
+      try {
+        const token = localStorage.getItem('zonata_token') || localStorage.getItem('auth_token') || '';
+        if (token) headers.Authorization = `Bearer ${token}`;
+      } catch (err) { /* ignore storage errors */ }
+      return headers;
+    }
+
+    async _downloadWithAuth(url, fallbackFilename, afterDone) {
+      const res = await fetch(url, {
+        credentials: 'same-origin',
+        headers: this._authHeaders()
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        if (typeof window.showToast === 'function') window.showToast(errData.error || 'Download failed', 'error');
+        return false;
+      }
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objUrl;
+      link.download = fallbackFilename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 2000);
+      if (typeof afterDone === 'function') afterDone();
+      return true;
+    }
+
+    async _exportStandalone() {
+      const cid = encodeURIComponent(this.companyId);
+      try {
+        if (typeof window.showToast === 'function') window.showToast('Preparing company export archive...', 'info');
+        const res = await fetch(`/api/v1/companies/${cid}/export`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: this._authHeaders({ 'Content-Type': 'application/json' }),
+          body: '{}'
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.job_id) {
+          if (typeof window.showToast === 'function') window.showToast(data.error || 'Export could not be started', 'error');
+          return;
+        }
+        const jobId = encodeURIComponent(data.job_id);
+        let status = data.status;
+        for (let attempt = 0; attempt < 15 && status !== 'READY' && status !== 'FAILED'; attempt += 1) {
+          await new Promise((r) => setTimeout(r, 400));
+          const poll = await fetch(`/api/v1/companies/${cid}/export/${jobId}`, {
+            credentials: 'same-origin',
+            headers: this._authHeaders()
+          });
+          const pollData = await poll.json().catch(() => ({}));
+          status = pollData.job && pollData.job.status ? pollData.job.status : status;
+        }
+        if (status !== 'READY') {
+          if (typeof window.showToast === 'function') window.showToast('Export did not become ready', 'error');
+          return;
+        }
+        const filename = (data.job && data.job.filename) || 'company-export.zip';
+        const ok = await this._downloadWithAuth(`/api/v1/companies/${cid}/export/${jobId}/download`, filename);
+        if (ok && typeof window.showToast === 'function') window.showToast('Company export ZIP downloaded', 'success');
+      } catch (err) {
+        if (typeof window.showToast === 'function') window.showToast('Export failed', 'error');
       }
     }
 

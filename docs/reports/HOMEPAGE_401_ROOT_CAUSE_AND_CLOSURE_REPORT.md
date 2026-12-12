@@ -97,7 +97,7 @@ flowchart TD
    - **Strict Session Invariant**: In `loadStoredSession()`, if `!state.host || !state.host.token`, `clearSession()` is called immediately. Unauthenticated users never enter `appShell`.
    - **Safe Token Expiration Extraction**: Uses `token.lastIndexOf('.')` to safely isolate the JSON payload from the signature without colliding with timestamp decimal points.
    - **Reactive 401 Interception**: Global `window.fetch` interceptor detects 401 status on protected API routes, automatically invalidating stale sessions, notifying the user via toast, and rendering the sign-in container.
-   - **Pilot Quick Sign-In Accessibility**: Added `autofillPilotCredentials()` to the sign-in view for authorized evaluators (`zonata.qa.step2@example.com` / `Step2_Secure_QA_2026!`).
+   - **Pilot Quick Sign-In Accessibility**: Added `autofillPilotCredentials()` to the sign-in view for authorized evaluators (`zonata.qa.step2@example.com` / `[REDACTED_ROTATED_QA_CREDENTIAL]`).
    - **Context Synchronization on Login**: Refreshes `CurrentCompanyContext` and triggers `syncWithBackend()` immediately upon authentication.
 
 2. **[web/overview_workspace.js](../../web/overview_workspace.js)**:

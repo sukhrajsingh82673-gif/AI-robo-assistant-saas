@@ -10,9 +10,12 @@ import time
 import json
 import requests
 
-STAGING_URL = "https://zonata-staging.onrender.com"
-TEST_EMAIL = "zonata.qa.step2@example.com"
-TEST_PASSWORD = "Step2_Secure_QA_2026!"
+STAGING_URL = os.environ.get("STAGING_URL", "https://zonata-staging.onrender.com").rstrip("/")
+TEST_EMAIL = os.environ.get("ZONATA_QA_EMAIL", "zonata.qa.step2@example.com")
+TEST_PASSWORD = os.environ.get("ZONATA_QA_PASSWORD", "")
+if not TEST_PASSWORD:
+    print("ERROR: Set ZONATA_QA_PASSWORD in environment before running verify_34_views.py.", file=sys.stderr)
+    sys.exit(2)
 
 session = requests.Session()
 

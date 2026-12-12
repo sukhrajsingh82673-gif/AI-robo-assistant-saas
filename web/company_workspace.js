@@ -262,12 +262,133 @@ const CompanyWorkspace = (function() {
     }
   }
 
+  function escHtml(v) {
+    return String(v == null ? '' : v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function getExistingOwnedCompanySync() {
+    const list = window.getCanonicalCompanies
+      ? window.getCanonicalCompanies()
+      : (window.state && Array.isArray(window.state.companies) ? window.state.companies : []);
+    if (!Array.isArray(list)) return null;
+    const match = list.find(c => c && (c.id || c.company_id) && String(c.status || 'ACTIVE').toUpperCase() !== 'DELETED');
+    if (!match) return null;
+    return { id: String(match.id || match.company_id), company: match };
+  }
+
+  async function resolveExistingOwnedCompany(forceRemote = false) {
+    const local = getExistingOwnedCompanySync();
+    if (local) return local;
+    if (!forceRemote) return null;
+    try {
+      const res = await fetch('/api/v1/companies');
+      if (!res.ok) return null;
+      const body = await res.json().catch(() => ({}));
+      const list = Array.isArray(body.companies) ? body.companies : [];
+      const match = list.find(c => c && (c.id || c.company_id) && String(c.status || 'ACTIVE').toUpperCase() !== 'DELETED');
+      if (!match) return null;
+      return { id: String(match.id || match.company_id), company: match };
+    } catch (err) {
+      console.warn('Unable to query existing companies:', err);
+      return null;
+    }
+  }
+
+  function showOnboardingError(message, existingCompanyId = null) {
+    const msg = String(message || 'Failed to save company profile.');
+    const toastFn = typeof showToast === 'function' ? showToast : window.showToast;
+    if (typeof toastFn === 'function') toastFn(msg, 'error');
+
+    let banner = document.getElementById('onboardingErrorBanner');
+    if (!banner) {
+      const host = document.querySelector('.onboarding-form-card')
+        || document.querySelector('.onboarding-workspace')
+        || document.getElementById('view-company');
+      if (host) {
+        banner = document.createElement('div');
+        banner.id = 'onboardingErrorBanner';
+        banner.setAttribute('role', 'alert');
+        host.insertBefore(banner, host.firstChild);
+      }
+    }
+    if (banner) {
+      banner.style.display = 'flex';
+      banner.style.flexWrap = 'wrap';
+      banner.style.alignItems = 'center';
+      banner.style.justifyContent = 'space-between';
+      banner.style.gap = '10px';
+      banner.style.marginBottom = '16px';
+      banner.style.padding = '12px 14px';
+      banner.style.borderRadius = 'var(--radius-sm, 8px)';
+      banner.style.border = '1px solid var(--accent-rose, #ef4444)';
+      banner.style.background = 'rgba(239,68,68,0.12)';
+      banner.style.color = 'var(--accent-rose, #ef4444)';
+      banner.style.fontSize = '13px';
+      banner.innerHTML = '';
+
+      const textSpan = document.createElement('span');
+      textSpan.textContent = msg;
+      banner.appendChild(textSpan);
+
+      if (existingCompanyId) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-secondary';
+        btn.style.fontSize = '12px';
+        btn.style.padding = '6px 12px';
+        btn.textContent = 'Continue / Edit Existing Company →';
+        btn.onclick = () => continueExistingCompany(existingCompanyId);
+        banner.appendChild(btn);
+      }
+    }
+  }
+
+  function clearOnboardingError() {
+    const banner = document.getElementById('onboardingErrorBanner');
+    if (banner) {
+      banner.style.display = 'none';
+      banner.textContent = '';
+    }
+  }
+
+  function continueExistingCompany(companyId) {
+    if (!companyId) return;
+    clearOnboardingError();
+    currentOnboarding.companyId = String(companyId);
+    currentOnboarding.editingExisting = true;
+    const existing = getExistingOwnedCompanySync();
+    if (existing && existing.company && !currentOnboarding.data.legalName) {
+      currentOnboarding.data.legalName = existing.company.name || '';
+      currentOnboarding.data.industry = existing.company.industry || currentOnboarding.data.industry;
+      currentOnboarding.data.website = existing.company.website || currentOnboarding.data.website;
+      currentOnboarding.data.country = existing.company.country || currentOnboarding.data.country;
+    }
+    window.navigateTo(`/company/${encodeURIComponent(companyId)}/overview`);
+  }
+
   // ------------------------------------------------------------------------
   // SCREEN 10: TWO ONBOARDING MODES
   // ------------------------------------------------------------------------
   function renderModeSelection(container) {
+    const existingOwned = getExistingOwnedCompanySync();
     container.innerHTML = `
       <div style="max-width:960px; margin:0 auto; padding:32px 16px;">
+        <div id="onboardingErrorBanner" role="alert" style="display:none;"></div>
+        ${existingOwned ? `
+          <div id="onboardingExistingCompanyBanner" style="background:rgba(59,130,246,0.1); border:1px solid rgba(59,130,246,0.35); border-radius:var(--radius-md); padding:14px 18px; margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+            <div style="font-size:13px; color:var(--text-primary);">
+              <strong>Existing organization detected:</strong> One login owns one company. Completing setup will update and continue <strong>${escHtml(existingOwned.company.name || existingOwned.id)}</strong>.
+            </div>
+            <button type="button" class="btn-secondary" style="font-size:12px; padding:6px 12px;" onclick="CompanyWorkspace.continueExistingCompany('${escHtml(existingOwned.id)}')">
+              Open Company Overview →
+            </button>
+          </div>
+        ` : ''}
         <div style="margin-bottom:28px;">
           <div style="font-size:12px; font-weight:700; text-transform:uppercase; color:var(--accent-blue); letter-spacing:0.06em; margin-bottom:4px;">
             Step 0 • Initialization
@@ -572,9 +693,21 @@ const CompanyWorkspace = (function() {
   function renderOnboardingWorkspace(container) {
     const compData = currentOnboarding.data;
     const completeness = calculateCompleteness(compData);
+    const existingOwned = getExistingOwnedCompanySync();
 
     container.innerHTML = `
       <div class="onboarding-workspace">
+        <div id="onboardingErrorBanner" role="alert" style="display:none;"></div>
+        ${existingOwned ? `
+          <div id="onboardingExistingCompanyBanner" style="background:rgba(59,130,246,0.08); border:1px solid rgba(59,130,246,0.3); border-radius:var(--radius-md); padding:12px 16px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+            <div style="font-size:12.5px; color:var(--text-primary);">
+              Continuing your organization <strong>${escHtml(existingOwned.company.name || existingOwned.id)}</strong> — saving/activating updates this company profile.
+            </div>
+            <button type="button" class="btn-secondary" style="font-size:12px; padding:6px 12px;" onclick="CompanyWorkspace.continueExistingCompany('${escHtml(existingOwned.id)}')">
+              Open Overview →
+            </button>
+          </div>
+        ` : ''}
         <!-- Top Workspace Bar -->
         <div class="onboarding-top-banner">
           <div>
@@ -2408,11 +2541,24 @@ const CompanyWorkspace = (function() {
   // ACTIONS, FORM HANDLERS & DRAFT PERSISTENCE
   // ------------------------------------------------------------------------
   function startNewOnboarding(mode) {
+    const existingOwned = getExistingOwnedCompanySync();
     currentOnboarding.modeChosen = false;
     currentOnboarding.mode = mode || 'existing';
     currentOnboarding.currentStage = 1;
-    currentOnboarding.companyId = `comp_${Date.now().toString(36)}`;
-    currentOnboarding.isDraft = true;
+    if (existingOwned) {
+      currentOnboarding.companyId = existingOwned.id;
+      currentOnboarding.editingExisting = true;
+      currentOnboarding.isDraft = false;
+      const c = existingOwned.company || {};
+      if (!currentOnboarding.data.legalName && c.name) currentOnboarding.data.legalName = c.name;
+      if (!currentOnboarding.data.industry && c.industry) currentOnboarding.data.industry = c.industry;
+      if (!currentOnboarding.data.country && c.country) currentOnboarding.data.country = c.country;
+      if (!currentOnboarding.data.website && c.website) currentOnboarding.data.website = c.website;
+    } else {
+      currentOnboarding.companyId = `comp_${Date.now().toString(36)}`;
+      currentOnboarding.editingExisting = false;
+      currentOnboarding.isDraft = true;
+    }
     window.navigateTo('/company/new');
   }
 
@@ -2485,14 +2631,59 @@ const CompanyWorkspace = (function() {
   }
 
   async function activateCompany() {
+    clearOnboardingError();
     const d = currentOnboarding.data;
     if (!d.legalName) {
-      showToast('Legal company name is required before activation.', 'error');
       goToStage(1);
+      showOnboardingError('Legal company name is required before activation.');
       return;
     }
 
+    const toastFn = typeof showToast === 'function' ? showToast : window.showToast;
     try {
+      const existingOwned = await resolveExistingOwnedCompany(true);
+      if (existingOwned && existingOwned.id) {
+        const patchPayload = {
+          name: d.legalName,
+          industry: d.industry || 'General Business',
+        };
+        if (d.brandName) patchPayload.title = d.brandName;
+        if (d.shortDescription || d.detailedDescription) {
+          patchPayload.description = d.shortDescription || d.detailedDescription;
+        }
+        if (d.country && /^[A-Za-z]{2,80}$/.test(String(d.country).trim())) {
+          patchPayload.country = String(d.country).trim().toUpperCase();
+        }
+        if (d.website && /^https?:\/\/.+/i.test(String(d.website).trim())) {
+          patchPayload.website = String(d.website).trim();
+        }
+        if (d.timezone) patchPayload.timezone = d.timezone;
+
+        const patchRes = await fetch(`/api/v1/companies/${encodeURIComponent(existingOwned.id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patchPayload),
+        });
+        const patchJson = await patchRes.json().catch(() => ({}));
+        if (patchRes.ok) {
+          localStorage.removeItem('zonata_company_draft');
+          currentOnboarding.dirty = false;
+          currentOnboarding.companyId = existingOwned.id;
+          if (typeof toastFn === 'function') {
+            toastFn(`Company '${d.legalName}' updated and continued in ZONATA OS!`, 'success');
+          }
+          if (window.syncWithBackend) await window.syncWithBackend();
+          window.navigateTo(`/company/${existingOwned.id}/overview`);
+          return;
+        }
+        const patchErr = (typeof patchJson.error === 'string' && patchJson.error)
+          || (typeof patchJson.detail === 'string' && patchJson.detail)
+          || (patchJson.detail && typeof patchJson.detail === 'object' ? JSON.stringify(patchJson.detail) : '')
+          || `Failed to update existing company (HTTP ${patchRes.status}).`;
+        showOnboardingError(patchErr, existingOwned.id);
+        return;
+      }
+
       const payload = {
         name: d.legalName,
         industry: d.industry,
@@ -2506,22 +2697,28 @@ const CompanyWorkspace = (function() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
+      const json = await res.json().catch(() => ({}));
 
       if (res.ok) {
-        const json = await res.json();
         localStorage.removeItem('zonata_company_draft');
-        showToast(`Company '${d.legalName}' successfully activated into ZONATA OS!`, 'success');
-        
-        // Refresh canonical companies store
+        currentOnboarding.dirty = false;
+        if (typeof toastFn === 'function') {
+          toastFn(`Company '${d.legalName}' successfully activated into ZONATA OS!`, 'success');
+        }
         if (window.syncWithBackend) await window.syncWithBackend();
-        
         const targetId = json.company_id || currentOnboarding.companyId;
         window.navigateTo(`/company/${targetId}/overview`);
       } else {
-        showToast('Activation failed on backend API.', 'error');
+        const localOwned = getExistingOwnedCompanySync();
+        const conflictCid = (json && json.detail && json.detail.company_id) || (localOwned && localOwned.id) || null;
+        const msg = (json && ((typeof json.error === 'string' && json.error) || (typeof json.detail === 'string' && json.detail)))
+          || (res.status === 409
+            ? '409 Conflict: This login already owns a company. One login can own exactly one company.'
+            : `Activation failed on backend API (HTTP ${res.status}).`);
+        showOnboardingError(msg, conflictCid);
       }
-    } catch(e) {
-      showToast('Network error activating company profile.', 'error');
+    } catch (e) {
+      showOnboardingError(`Network error activating company profile: ${e && e.message ? e.message : 'Request failed'}`);
     }
   }
 
@@ -2921,6 +3118,7 @@ const CompanyWorkspace = (function() {
     resumeDraft,
     discardDraft,
     activateCompany,
+    continueExistingCompany,
     updateField,
     openLeaderDrawer,
     openProductDrawer,

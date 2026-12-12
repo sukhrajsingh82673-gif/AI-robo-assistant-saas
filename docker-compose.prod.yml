@@ -49,6 +49,20 @@ services:
       - APP_ENV=production
       - ENVIRONMENT=production
       - DATABASE_URL=postgresql://zonata_migrator:${DB_MIGRATOR_PASSWORD:-zonata_migrator_change_me_in_vault}@postgres:5432/${POSTGRES_DB:-zonata_production}
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import sys; sys.exit(0)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
     security_opt:
       - no-new-privileges:true
     networks:

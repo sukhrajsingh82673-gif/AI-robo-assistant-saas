@@ -468,6 +468,57 @@ def _parse_security_posture_gaps(repo_root: str) -> List[GapRow]:
                 blocking_reason="GitHub repository protection settings cannot be enforced by git files alone",
                 target_date="2026-12-02",
             ))
+
+    api_path = os.path.join(repo_root, "api_server.py")
+    if os.path.isfile(api_path):
+        with open(api_path, "r", encoding="utf-8", errors="ignore") as f:
+            api_txt = f.read()
+        if "_pad_registration_response" in api_txt:
+            rows.append(GapRow(
+                item="security_posture:registration_enumeration_requires_email_verified_signup",
+                category="security_exposure",
+                source="api_server.py",
+                status="PARTIAL",
+                clearing_action="Replace instant session token issuance on /api/auth/register with an email-verified signup flow returning a uniform response for both new and existing normalized emails.",
+                owner="builder",
+                blocking=True,
+                blocking_reason="New registration returns a live session token while duplicate normalized emails return generic 409, leaving timing/outcome differentiation until email-verified signup is enforced",
+                target_date="2026-12-12",
+            ))
+
+    storage_port_path = os.path.join(repo_root, "core", "ports", "storage.py")
+    if os.path.isfile(storage_port_path):
+        with open(storage_port_path, "r", encoding="utf-8", errors="ignore") as f:
+            st_txt = f.read()
+        if "class LocalStorageProvider" in st_txt and "target.write_bytes(data)" in st_txt:
+            rows.append(GapRow(
+                item="security_posture:local_storage_cleartext_raw_record_uploads",
+                category="security_exposure",
+                source="core/ports/storage.py",
+                status="PARTIAL",
+                clearing_action="Add at-rest envelope encryption for LocalStorageProvider or keep local storage disabled outside dev/test in favor of SSE-KMS S3/R2 storage.",
+                owner="builder",
+                blocking=True,
+                blocking_reason="LocalStorageProvider writes raw unencrypted record upload bytes directly to local disk (target.write_bytes(data))",
+                target_date="2026-12-12",
+            ))
+
+    portfolio_path = os.path.join(repo_root, "core", "portfolio.py")
+    if os.path.isfile(api_path) and os.path.isfile(portfolio_path):
+        with open(portfolio_path, "r", encoding="utf-8", errors="ignore") as f:
+            pf_txt = f.read()
+        if "def register_company" in pf_txt and "acquire_company_lock" not in pf_txt:
+            rows.append(GapRow(
+                item="security_posture:register_company_route_scope_and_one_company_lock",
+                category="security_exposure",
+                source="core/portfolio.py",
+                status="PARTIAL",
+                clearing_action="Enforce db_tenant_scope and acquire_company_lock inside CompanyPortfolioManager.register_company (and internal bootstrappers or migration RLS) so direct Python callers cannot bypass caller-enforced HTTP route locks.",
+                owner="builder",
+                blocking=False,
+                blocking_reason="HTTP /api/onboard (fix-066) enforces db_tenant_scope + acquire_company_lock and /api/employees returns 409 COMPANY_REQUIRED, but CompanyPortfolioManager.register_company itself still lacks internal lock/scope enforcement for direct Python callers and companies is not RLS-forced in migration 0045.",
+                target_date="2026-12-12",
+            ))
     return rows
 
 

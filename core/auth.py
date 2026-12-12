@@ -21,7 +21,7 @@ import unicodedata
 from collections import deque
 from email.message import EmailMessage
 from typing import Optional, Dict, Any, List, Set, Tuple
-from .db import db
+from .db import db, tenant_scope as db_tenant_scope
 
 def get_auth_secret_key() -> bytes:
     """
@@ -529,22 +529,103 @@ def verify_password(password: str, salt: str, expected_hash: str) -> bool:
     return is_valid
 
 
+def normalize_email(email: Optional[str]) -> str:
+    """Canonicalize email for identity uniqueness (case + Gmail/Googlemail aliases)."""
+    clean = str(email or "").strip().lower()
+    if "@" not in clean:
+        return clean
+    local, domain = clean.rsplit("@", 1)
+    if domain in ("gmail.com", "googlemail.com"):
+        local = local.split("+", 1)[0].replace(".", "")
+        domain = "gmail.com"
+    return f"{local}@{domain}"
+
+
+class DuplicateNormalizedEmailError(ValueError):
+    """Raised when a normalized email already maps to an active user."""
+
+
+def _ensure_normalized_email_table(conn) -> None:
+    if db.is_postgresql():
+        return
+    try:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_normalized_emails (
+                normalized_email TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL UNIQUE,
+                tenant_id TEXT NOT NULL,
+                raw_email TEXT NOT NULL,
+                created_at REAL NOT NULL
+            )
+            """
+        )
+    except Exception:
+        pass
+
+
 class UserManager:
+    @staticmethod
+    def find_active_by_normalized_email(email: str, tenant_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        norm = normalize_email(email)
+        if not norm:
+            return None
+        with db.get_connection() as conn:
+            _ensure_normalized_email_table(conn)
+            sql = (
+                "SELECT u.* FROM users u "
+                "LEFT JOIN user_normalized_emails une ON une.user_id = u.user_id "
+                "WHERE u.status = 'ACTIVE' AND (lower(u.email) = ? OR une.normalized_email = ?)"
+            )
+            params: List[Any] = [str(email or "").strip().lower(), norm]
+            if tenant_id:
+                sql += " AND u.tenant_id = ?"
+                params.append(tenant_id)
+            row = conn.execute(sql, tuple(params)).fetchone()
+            if row:
+                return dict(row)
+            # Legacy fallback when user existed before user_normalized_emails tracking
+            q = "SELECT * FROM users WHERE status = 'ACTIVE'"
+            q_params: List[Any] = []
+            if tenant_id:
+                q += " AND tenant_id = ?"
+                q_params.append(tenant_id)
+            for candidate in conn.execute(q, tuple(q_params)).fetchall():
+                c_dict = dict(candidate)
+                if normalize_email(c_dict.get("email")) == norm:
+                    return c_dict
+        return None
+
     @staticmethod
     def create_user(tenant_id: str, email: str, name: str, role: str = UserRole.OWNER, company_id: Optional[str] = None) -> Dict[str, Any]:
         user_id = f"usr_{uuid.uuid4().hex[:8]}"
         now = time.time()
-        with db.get_connection() as conn:
-            conn.execute(
-                "INSERT INTO users (user_id, tenant_id, email, name, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (user_id, tenant_id, email, name, role, "ACTIVE", now)
-            )
-            conn.commit()
+        norm = normalize_email(email)
+        with db_tenant_scope(tenant_id):
+            with db.get_connection() as conn:
+                _ensure_normalized_email_table(conn)
+                try:
+                    conn.execute(
+                        "INSERT INTO user_normalized_emails (normalized_email, user_id, tenant_id, raw_email, created_at) VALUES (?, ?, ?, ?, ?)",
+                        (norm, user_id, tenant_id, email, now),
+                    )
+                    conn.execute(
+                        "INSERT INTO users (user_id, tenant_id, email, name, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (user_id, tenant_id, email, name, role, "ACTIVE", now)
+                    )
+                    conn.commit()
+                except Exception as exc:
+                    conn.rollback()
+                    msg = str(exc).lower()
+                    if "unique" in msg or "duplicate" in msg or "constraint" in msg:
+                        raise DuplicateNormalizedEmailError("An active account with this email already exists") from exc
+                    raise
         return {
             "user_id": user_id,
             "tenant_id": tenant_id,
             "company_id": company_id or "comp_primary",
             "email": email,
+            "normalized_email": norm,
             "name": name,
             "role": role
         }
@@ -563,37 +644,52 @@ class UserManager:
     ) -> Dict[str, Any]:
         user_id = f"usr_{uuid.uuid4().hex[:8]}"
         now = time.time()
+        norm = normalize_email(email)
         pw_hash, salt = hash_password(password)
         verified_at = now if email_verified else None
-        with db.get_connection() as conn:
-            try:
-                conn.execute(
-                    """
-                    INSERT INTO users (
-                        user_id, tenant_id, email, name, role, status, created_at,
-                        email_verified, email_verified_at, principal_type, require_verified_email
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        user_id, tenant_id, email, name, role, "ACTIVE", now,
-                        int(bool(email_verified)), verified_at, principal_type, int(bool(require_verified_email)),
-                    ),
-                )
-            except Exception:
-                conn.execute(
-                    "INSERT INTO users (user_id, tenant_id, email, name, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (user_id, tenant_id, email, name, role, "ACTIVE", now)
-                )
-            conn.execute(
-                "INSERT INTO auth_credentials (user_id, password_hash, salt, failed_attempts, locked_until, created_at, updated_at) VALUES (?, ?, ?, 0, 0, ?, ?)",
-                (user_id, pw_hash, salt, now, now)
-            )
-            conn.commit()
+        with db_tenant_scope(tenant_id):
+            with db.get_connection() as conn:
+                _ensure_normalized_email_table(conn)
+                try:
+                    try:
+                        conn.execute(
+                            """
+                            INSERT INTO users (
+                                user_id, tenant_id, email, name, role, status, created_at,
+                                email_verified, email_verified_at, principal_type, require_verified_email
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                user_id, tenant_id, email, name, role, "ACTIVE", now,
+                                int(bool(email_verified)), verified_at, principal_type, int(bool(require_verified_email)),
+                            ),
+                        )
+                    except Exception:
+                        conn.execute(
+                            "INSERT INTO users (user_id, tenant_id, email, name, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (user_id, tenant_id, email, name, role, "ACTIVE", now)
+                        )
+                    conn.execute(
+                        "INSERT INTO user_normalized_emails (normalized_email, user_id, tenant_id, raw_email, created_at) VALUES (?, ?, ?, ?, ?)",
+                        (norm, user_id, tenant_id, email, now),
+                    )
+                    conn.execute(
+                        "INSERT INTO auth_credentials (user_id, password_hash, salt, failed_attempts, locked_until, created_at, updated_at) VALUES (?, ?, ?, 0, 0, ?, ?)",
+                        (user_id, pw_hash, salt, now, now)
+                    )
+                    conn.commit()
+                except Exception as exc:
+                    conn.rollback()
+                    msg = str(exc).lower()
+                    if "unique" in msg or "duplicate" in msg or "constraint" in msg:
+                        raise DuplicateNormalizedEmailError("An active account with this email already exists") from exc
+                    raise
         return {
             "user_id": user_id,
             "tenant_id": tenant_id,
             "company_id": company_id or "comp_primary",
             "email": email,
+            "normalized_email": norm,
             "name": name,
             "role": role,
             "principal_type": principal_type,
@@ -607,22 +703,10 @@ class UserManager:
         tenant_id: Optional[str] = None
     ) -> Tuple[bool, Optional[Dict[str, Any]], str]:
         now = time.time()
+        user_dict = UserManager.find_active_by_normalized_email(email, tenant_id=tenant_id)
+        if not user_dict:
+            return False, None, "Invalid email or password"
         with db.get_connection() as conn:
-            if tenant_id:
-                user_row = conn.execute(
-                    "SELECT * FROM users WHERE email = ? AND tenant_id = ? AND status = 'ACTIVE'",
-                    (email, tenant_id)
-                ).fetchone()
-            else:
-                user_row = conn.execute(
-                    "SELECT * FROM users WHERE email = ? AND status = 'ACTIVE'",
-                    (email,)
-                ).fetchone()
-
-            if not user_row:
-                return False, None, "Invalid email or password"
-
-            user_dict = dict(user_row)
             uid = user_dict["user_id"]
 
             if str(user_dict.get("principal_type") or "HUMAN").upper() in ("AI_EMPLOYEE", "AGENT", "SYSTEM_AGENT"):

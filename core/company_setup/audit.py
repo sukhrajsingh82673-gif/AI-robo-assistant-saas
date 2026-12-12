@@ -28,6 +28,12 @@ SENSITIVE_KEYS = (
     "nonce",
     "two_step_code",
     "otp",
+    "tax_id",
+    "gstin",
+    "ein",
+    "tin",
+    "ssn",
+    "vat",
 )
 
 MAX_DETAIL_CHARS = 4000

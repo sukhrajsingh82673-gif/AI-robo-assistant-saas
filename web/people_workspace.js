@@ -162,6 +162,7 @@
     openAddEmployeeModal() {
       const body = `
         <form onsubmit="window.PeopleWorkspace.submitAddEmployee(event)" style="display:flex; flex-direction:column; gap:12px;">
+          <div id="addEmployeeError" role="alert" style="display:none; padding:10px 12px; border-radius:var(--radius-sm, 8px); border:1px solid var(--accent-rose, #ef4444); background:rgba(239,68,68,0.12); color:var(--accent-rose, #ef4444); font-size:12.5px;"></div>
           <div>
             <label class="form-label">Role / Job Title *</label>
             <input type="text" class="form-input" id="newEmpRole" placeholder="e.g. Operations Specialist, Financial Analyst" required />
@@ -195,8 +196,31 @@
       }
     }
 
+    showAddEmployeeError(message) {
+      const msg = String(message || 'Failed to add employee profile.');
+      const errEl = document.getElementById('addEmployeeError');
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.style.display = 'block';
+      }
+      if (window.showToast) {
+        window.showToast(msg, 'error');
+      } else if (window.UI && typeof window.UI.showToast === 'function') {
+        window.UI.showToast(msg, 'error');
+      }
+    }
+
+    clearAddEmployeeError() {
+      const errEl = document.getElementById('addEmployeeError');
+      if (errEl) {
+        errEl.textContent = '';
+        errEl.style.display = 'none';
+      }
+    }
+
     async submitAddEmployee(e) {
       e.preventDefault();
+      this.clearAddEmployeeError();
       const role = document.getElementById('newEmpRole').value;
       const dept = document.getElementById('newEmpDept').value;
       const budget = parseFloat(document.getElementById('newEmpBudget').value || '0');
@@ -217,9 +241,21 @@
           if (window.closeModal) window.closeModal();
           if (window.showToast) window.showToast('Employee profile added successfully', 'success');
           await this.render();
+          return;
         }
+
+        const errData = await res.json().catch(() => ({}));
+        const msg = (errData && (
+          (typeof errData.error === 'string' && errData.error)
+          || (typeof errData.detail === 'string' && errData.detail)
+          || (errData.detail && typeof errData.detail === 'object' ? JSON.stringify(errData.detail) : '')
+        )) || (res.status === 409
+          ? 'No company exists for this login (409). Please onboard a company first.'
+          : `Failed to add employee profile (HTTP ${res.status}).`);
+        this.showAddEmployeeError(msg);
       } catch (err) {
         console.error('Failed to add employee:', err);
+        this.showAddEmployeeError(`Failed to add employee profile: ${err && err.message ? err.message : 'Network error'}`);
       }
     }
   }

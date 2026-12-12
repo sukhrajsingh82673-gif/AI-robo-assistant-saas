@@ -185,6 +185,12 @@ def build_company_context(tenant_id: str, company_id: str) -> Dict[str, Any]:
                 }
             except Exception:
                 pass
+            try:
+                from core.company_setup.profile import list_ceo_events, read_profile_sections
+                ctx["profile"] = read_profile_sections(tenant_id, company_id)
+                ctx["recent_ceo_events"] = list_ceo_events(tenant_id, company_id, limit=10)
+            except Exception:
+                pass
     except Exception:
         pass
     return ctx
