@@ -637,8 +637,14 @@ class LocalStorageProvider(StoragePort):
         parts = clean_key.split("/")
         # Route strictly through safe_tenant_join using tenant segment (parts[0] if prefixed, else clean_bucket)
         if len(parts) >= 2:
-            return safe_tenant_join(self.root_dir / clean_bucket, parts[0], *parts[1:])
-        return safe_tenant_join(self.root_dir, clean_bucket, parts[0])
+            target = safe_tenant_join(self.root_dir / clean_bucket, parts[0], *parts[1:])
+        else:
+            target = safe_tenant_join(self.root_dir, clean_bucket, parts[0])
+        root_real = os.path.realpath(os.path.abspath(str(self.root_dir)))
+        target_abs = os.path.abspath(str(target))
+        if not target_abs.startswith(root_real + os.sep):
+            raise PathSafetyError("OUTSIDE_TENANT_ROOT", f"Storage target escapes root: {target_abs}")
+        return pathlib.Path(target_abs)
 
     @staticmethod
     def _aad(bucket: str, key: str) -> bytes:
@@ -682,20 +688,17 @@ class LocalStorageProvider(StoragePort):
             ).probe()
         t0 = time.perf_counter()
         target = self._resolve_target(bucket, key)
-        # lgtm[py/path-injection]
-        target.parent.mkdir(parents=True, exist_ok=True)  # lgtm[py/path-injection]
+        target.parent.mkdir(parents=True, exist_ok=True)
         expected_sha = hashlib.sha256(data).hexdigest()
         nonce = os.urandom(12)
         aad = self._aad(bucket, key)
         aes = AESGCM(key_bytes)
         ciphertext = aes.encrypt(nonce, data, aad)
         envelope = _LOCAL_MAGIC_HEADER + nonce + ciphertext
-        # lgtm[py/path-injection]
-        target.write_bytes(envelope)  # lgtm[py/path-injection]
+        target.write_bytes(envelope)
 
         # Read-back & decrypt integrity check
-        # lgtm[py/path-injection]
-        read_envelope = target.read_bytes()  # lgtm[py/path-injection]
+        read_envelope = target.read_bytes()
         if not read_envelope.startswith(_LOCAL_MAGIC_HEADER) or len(read_envelope) < len(_LOCAL_MAGIC_HEADER) + 12 + 16:
             return ProviderResult(status=PortStatus.FAILED, provider=self.provider_name, error="Encrypted envelope verification failed")
         read_nonce = read_envelope[len(_LOCAL_MAGIC_HEADER) : len(_LOCAL_MAGIC_HEADER) + 12]

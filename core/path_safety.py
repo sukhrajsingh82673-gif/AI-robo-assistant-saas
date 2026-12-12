@@ -73,21 +73,6 @@ def validate_relative_key(*parts: str) -> str:
     return "/".join(cleaned)
 
 
-def _check_no_symlinks(start: pathlib.Path, end: pathlib.Path) -> None:
-    """Ensure neither ``start`` nor any descendant up to ``end`` is a symlink."""
-    # Check existing ancestors along the relative chain
-    cur = start
-    # lgtm[py/path-injection]
-    if cur.is_symlink():  # lgtm[py/path-injection]
-        raise PathSafetyError("SYMLINK_FORBIDDEN", f"Symlink disallowed in storage path: {cur}")
-    rel = end.relative_to(start)
-    for part in rel.parts:
-        cur = cur / part
-        # lgtm[py/path-injection]
-        if cur.is_symlink():  # lgtm[py/path-injection]
-            raise PathSafetyError("SYMLINK_FORBIDDEN", f"Symlink disallowed in storage path: {cur}")
-
-
 def safe_tenant_join(
     base_dir: Union[str, os.PathLike[str]],
     tenant_id: str,
@@ -100,32 +85,25 @@ def safe_tenant_join(
     tenant root.
     """
     safe_tenant = validate_single_segment(tenant_id, label="tenant_id")
-    base_path = pathlib.Path(base_dir)
-    if base_path.is_symlink():
-        raise PathSafetyError("SYMLINK_FORBIDDEN", f"Base storage path cannot be a symlink: {base_path}")
-    resolved_base = base_path.resolve(strict=False)
-    tenant_root_unres = resolved_base / safe_tenant
-    if tenant_root_unres.is_symlink():
-        raise PathSafetyError("SYMLINK_FORBIDDEN", f"Tenant directory cannot be a symlink: {tenant_root_unres}")
-    tenant_root = tenant_root_unres.resolve(strict=False)
+    base_unres = os.path.abspath(str(base_dir))
+    tenant_root_unres = os.path.join(base_unres, safe_tenant)
 
     cleaned = _split_clean_parts(parts)
     if not cleaned:
         raise PathSafetyError("INVALID_PATH_COMPONENT", "Target path under tenant directory is required")
 
-    target_unres = tenant_root_unres
-    for seg in cleaned:
-        target_unres = target_unres / seg
+    target_unres = os.path.abspath(os.path.join(tenant_root_unres, *cleaned))
+    if target_unres != tenant_root_unres and not target_unres.startswith(tenant_root_unres + os.sep):
+        raise PathSafetyError("OUTSIDE_TENANT_ROOT", f"Resolved path escapes tenant root: {target_unres}")
 
-    _check_no_symlinks(resolved_base, target_unres)
-    resolved_target = target_unres.resolve(strict=False)
-    try:
-        inside = resolved_target.is_relative_to(tenant_root)
-    except AttributeError:  # pragma: no cover (Python <3.9 fallback)
-        inside = str(resolved_target).startswith(str(tenant_root) + os.sep)
-    if not inside or resolved_target == tenant_root:
-        raise PathSafetyError("OUTSIDE_TENANT_ROOT", f"Resolved path escapes tenant root: {resolved_target}")
-    return resolved_target
+    target_real = os.path.realpath(target_unres)
+    if target_real != tenant_root_unres and not target_real.startswith(tenant_root_unres + os.sep):
+        raise PathSafetyError("OUTSIDE_TENANT_ROOT", f"Resolved path escapes tenant root: {target_real}")
+    if target_real == tenant_root_unres:
+        raise PathSafetyError("INVALID_PATH_COMPONENT", "Target path under tenant directory is required")
+    if target_real != target_unres:
+        raise PathSafetyError("SYMLINK_FORBIDDEN", f"Symlink disallowed in storage path: {target_unres}")
+    return pathlib.Path(target_real)
 
 
 def assert_safe_existing_file(
@@ -133,45 +111,22 @@ def assert_safe_existing_file(
     file_path: Union[str, os.PathLike[str]],
     tenant_id: Optional[str] = None,
 ) -> pathlib.Path:
-    """Validate an existing target path strictly via unresolved prefix symlink checks + containment."""
-    base_p = pathlib.Path(base_dir)
-    # lgtm[py/path-injection]
-    if base_p.is_symlink():  # lgtm[py/path-injection]
-        raise PathSafetyError("SYMLINK_FORBIDDEN", f"Symlink disallowed in base path: {base_p}")
-    # lgtm[py/path-injection]
-    resolved_base = base_p.resolve(strict=False)  # lgtm[py/path-injection]
-    expected_root = (
-        (resolved_base / validate_single_segment(tenant_id, label="tenant_id")).resolve(strict=False)
-        if tenant_id
-        else resolved_base
-    )
+    """Validate an existing target path strictly via unresolved prefix checks + containment."""
+    base_unres = os.path.abspath(str(base_dir))
+    expected_root = base_unres
+    if tenant_id:
+        expected_root = os.path.join(base_unres, validate_single_segment(tenant_id, label="tenant_id"))
+    expected_root = os.path.abspath(expected_root)
 
-    raw_p = pathlib.Path(file_path)
-    if raw_p.is_symlink():
-        raise PathSafetyError("SYMLINK_FORBIDDEN", f"Symlink disallowed in target path: {raw_p}")
+    raw_abs = os.path.abspath(str(file_path))
+    if raw_abs != expected_root and not raw_abs.startswith(expected_root + os.sep):
+        raise PathSafetyError("OUTSIDE_TENANT_ROOT", f"Target path escapes base root: {file_path}")
+    if raw_abs == expected_root:
+        raise PathSafetyError("INVALID_PATH_COMPONENT", "Target path must name a file under the root")
 
-    # Normalize lexical '..' WITHOUT resolving symlinks when checking component chain under base_dir
-    abs_unres = pathlib.Path(os.path.abspath(str(raw_p)))
-    try:
-        rel_from_base = abs_unres.relative_to(resolved_base)
-    except ValueError:
-        try:
-            abs_base = pathlib.Path(os.path.abspath(str(base_dir)))
-            rel_from_base = abs_unres.relative_to(abs_base)
-            cur_chk = abs_base
-        except ValueError as exc:
-            raise PathSafetyError("OUTSIDE_TENANT_ROOT", f"Target path escapes base root: {file_path}") from exc
-    else:
-        cur_chk = resolved_base
-
-    for part in rel_from_base.parts:
-        cur_chk = cur_chk / part
-        # lgtm[py/path-injection]
-        if cur_chk.is_symlink():  # lgtm[py/path-injection]
-            raise PathSafetyError("SYMLINK_FORBIDDEN", f"Symlink disallowed in path chain: {cur_chk}")
-
-    resolved_target = abs_unres.resolve(strict=False)
-    if not resolved_target.is_relative_to(expected_root):
-        raise PathSafetyError("OUTSIDE_TENANT_ROOT", f"Resolved path escapes tenant root: {resolved_target}")
-    _check_no_symlinks(resolved_base, resolved_target)
-    return resolved_target
+    target_real = os.path.realpath(raw_abs)
+    if not target_real.startswith(expected_root + os.sep):
+        raise PathSafetyError("OUTSIDE_TENANT_ROOT", f"Resolved path escapes tenant root: {target_real}")
+    if target_real != raw_abs:
+        raise PathSafetyError("SYMLINK_FORBIDDEN", f"Symlink disallowed in target path: {raw_abs}")
+    return pathlib.Path(target_real)
