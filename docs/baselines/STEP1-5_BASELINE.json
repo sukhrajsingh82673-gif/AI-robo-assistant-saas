@@ -17,8 +17,8 @@
     },
     ".github/workflows/ci.yml": {
       "is_symlink": false,
-      "sha256": "73f3cafa6b9bede4069c777a4e09860e6ad68ac7d7cde0d332e6a4de08aa4105",
-      "size": 22585
+      "sha256": "446f4a39f5ddf786bed0251e3dabde4568ad6ab77e1609c58c4e1c298a435242",
+      "size": 22775
     },
     ".github/workflows/ci_cd.yml": {
       "is_symlink": false,
@@ -52,8 +52,8 @@
     },
     ".gitleaks.toml": {
       "is_symlink": false,
-      "sha256": "1e73f00c18efbd93575b2f985a7326d4c7684b6e1c2d7af958e92b101539f353",
-      "size": 574
+      "sha256": "fe6292abb4723a63099402f820ab76a0bd58491513618c4b50d3d422f618eb60",
+      "size": 730
     },
     ".gitleaksignore": {
       "is_symlink": false,
@@ -2732,8 +2732,8 @@
     },
     "core/ports/storage.py": {
       "is_symlink": false,
-      "sha256": "4d6c183ff6e321538296f77f116d6bfe5b15dd515308e6798d21a0d943e05f4b",
-      "size": 33826
+      "sha256": "cd5fcfed843a9a1bf7ff7470034b44179a3b6d656504b2d1e2539ee8bbc9ffb0",
+      "size": 34110
     },
     "core/ports/terminal.py": {
       "is_symlink": false,

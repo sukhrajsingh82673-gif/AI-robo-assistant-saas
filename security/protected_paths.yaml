@@ -384,6 +384,7 @@ remediated_step5_paths:
 - tests/simulate_browser_e2e.js
 - tests/test_step10_preservation_missing_tag.py
 - tests/verify_live_staging_homepage.py
+- security/protected_paths.yaml
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

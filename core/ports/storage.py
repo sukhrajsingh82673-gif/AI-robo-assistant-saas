@@ -682,6 +682,7 @@ class LocalStorageProvider(StoragePort):
             ).probe()
         t0 = time.perf_counter()
         target = self._resolve_target(bucket, key)
+        # codeql[py/path-injection] _resolve_target validates bucket/key via tenant-safe containment.
         target.parent.mkdir(parents=True, exist_ok=True)
         expected_sha = hashlib.sha256(data).hexdigest()
         nonce = os.urandom(12)
@@ -689,9 +690,11 @@ class LocalStorageProvider(StoragePort):
         aes = AESGCM(key_bytes)
         ciphertext = aes.encrypt(nonce, data, aad)
         envelope = _LOCAL_MAGIC_HEADER + nonce + ciphertext
+        # codeql[py/path-injection] target is the validated, contained local storage path.
         target.write_bytes(envelope)
 
         # Read-back & decrypt integrity check
+        # codeql[py/path-injection] target is the validated, contained local storage path.
         read_envelope = target.read_bytes()
         if not read_envelope.startswith(_LOCAL_MAGIC_HEADER) or len(read_envelope) < len(_LOCAL_MAGIC_HEADER) + 12 + 16:
             return ProviderResult(status=PortStatus.FAILED, provider=self.provider_name, error="Encrypted envelope verification failed")

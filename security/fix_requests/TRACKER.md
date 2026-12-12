@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `68` | **Structurally Complete:** `68` | **Strictly Signed (OpenCode + Owner):** `38`
+**Total Fix Requests:** `69` | **Structurally Complete:** `69` | **Strictly Signed (OpenCode + Owner):** `38`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -73,3 +73,4 @@
 | `fix-066` | Enforce one-company lock on POST /api/onboard and require onboarding on POST /api/employees | `api_server.py`, `tests/test_prompt02_records_company.py`, `tests/test_prompt01_hotfix.py`, `tests/test_ui_shell_smoke.py`, `tests/test_step11_p3_hands_coworker.py`, `tests/step11_p1_browser_auth.js`, `docs/reports/GAP_REGISTER.md` | `COMPLETE` | `APPROVED` | `SIGNED` |
 | `fix-067` | UI: update onboarding wizard for existing-company continuation/409 handling, show People Add Employee errors, and update gap register row 203 | `web/company_workspace.js`, `web/people_workspace.js`, `core/readiness/gap_register.py`, `tests/test_prompt02_records_company.py`, `docs/reports/GAP_REGISTER.md` | `COMPLETE` | `APPROVED` | `SIGNED` |
 | `fix-068` | Step 10 preservation allowlist: admit OWNER_SIGNING_TABLE.md review artifact | `security/protected_paths_step10.yaml` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-069` | Scoped Prompt 02 security hardening, credential cleanup, UI menu test alignment, incident record, and missing-tag preservation fail-closed fix | `.gitleaks.toml`, `core/company_setup/profile.py`, `core/company_setup/service.py`, `core/evolution/preservation.py`, `core/ports/storage.py`, `core/readiness/preservation.py`, `docs/reports/HOMEPAGE_401_ROOT_CAUSE_AND_CLOSURE_REPORT.md`, `docs/reports/GAP_REGISTER.md`, `scripts/run_step2_validation.py`, `scripts/verify_34_views.py`, `security/incidents/2026-12-10-automated-owner-signatures.json`, `core/path_safety.py`, `.github/workflows/ci.yml`, `security/protected_paths.yaml`, `security/protected_paths_step10.yaml`, `tests/company_setup_ui_test.js`, `tests/simulate_browser_e2e.js`, `tests/test_step10_preservation_missing_tag.py`, `tests/verify_live_staging_homepage.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |

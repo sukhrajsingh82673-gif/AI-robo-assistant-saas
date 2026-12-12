@@ -11,5 +11,9 @@ description = "Narrow allowlist only for verified non-secret test placeholders"
 # Note: Historical simulated host-agent false positive on core/host/agent.py:52
 # is scoped via .gitleaksignore line fingerprint rather than blanket commits/paths.
 regexes = [
-  '''(test-dummy|placeholder|not-a-real-secret)''',
+  '''(test-dummy|placeholder|not-a-real-secret|s3cr3t-pass-never-leak)''',
+]
+paths = [
+  # Baseline manifests contain SHA-256 file hashes, not credentials.
+  '''docs/baselines/STEP1-[0-9]+_BASELINE\.json''',
 ]

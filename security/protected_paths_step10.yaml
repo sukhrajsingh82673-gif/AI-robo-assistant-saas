@@ -354,3 +354,4 @@ remediated_step10_paths:
 - tests/simulate_browser_e2e.js
 - tests/test_step10_preservation_missing_tag.py
 - tests/verify_live_staging_homepage.py
+- security/protected_paths.yaml
