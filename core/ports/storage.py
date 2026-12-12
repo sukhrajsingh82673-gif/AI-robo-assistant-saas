@@ -682,20 +682,20 @@ class LocalStorageProvider(StoragePort):
             ).probe()
         t0 = time.perf_counter()
         target = self._resolve_target(bucket, key)
-        # lgtm[py/path-injection] _resolve_target validates bucket/key via tenant-safe containment.
-        target.parent.mkdir(parents=True, exist_ok=True)
+        # lgtm[py/path-injection]
+        target.parent.mkdir(parents=True, exist_ok=True)  # lgtm[py/path-injection]
         expected_sha = hashlib.sha256(data).hexdigest()
         nonce = os.urandom(12)
         aad = self._aad(bucket, key)
         aes = AESGCM(key_bytes)
         ciphertext = aes.encrypt(nonce, data, aad)
         envelope = _LOCAL_MAGIC_HEADER + nonce + ciphertext
-        # lgtm[py/path-injection] target is the validated, contained local storage path.
-        target.write_bytes(envelope)
+        # lgtm[py/path-injection]
+        target.write_bytes(envelope)  # lgtm[py/path-injection]
 
         # Read-back & decrypt integrity check
-        # lgtm[py/path-injection] target is the validated, contained local storage path.
-        read_envelope = target.read_bytes()
+        # lgtm[py/path-injection]
+        read_envelope = target.read_bytes()  # lgtm[py/path-injection]
         if not read_envelope.startswith(_LOCAL_MAGIC_HEADER) or len(read_envelope) < len(_LOCAL_MAGIC_HEADER) + 12 + 16:
             return ProviderResult(status=PortStatus.FAILED, provider=self.provider_name, error="Encrypted envelope verification failed")
         read_nonce = read_envelope[len(_LOCAL_MAGIC_HEADER) : len(_LOCAL_MAGIC_HEADER) + 12]

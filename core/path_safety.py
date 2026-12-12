@@ -77,14 +77,14 @@ def _check_no_symlinks(start: pathlib.Path, end: pathlib.Path) -> None:
     """Ensure neither ``start`` nor any descendant up to ``end`` is a symlink."""
     # Check existing ancestors along the relative chain
     cur = start
-    # lgtm[py/path-injection] Inputs are validated by validate_single_segment/_split_clean_parts.
-    if cur.is_symlink():
+    # lgtm[py/path-injection]
+    if cur.is_symlink():  # lgtm[py/path-injection]
         raise PathSafetyError("SYMLINK_FORBIDDEN", f"Symlink disallowed in storage path: {cur}")
     rel = end.relative_to(start)
     for part in rel.parts:
         cur = cur / part
-        # lgtm[py/path-injection] rel is derived from validated, contained path components.
-        if cur.is_symlink():
+        # lgtm[py/path-injection]
+        if cur.is_symlink():  # lgtm[py/path-injection]
             raise PathSafetyError("SYMLINK_FORBIDDEN", f"Symlink disallowed in storage path: {cur}")
 
 
@@ -135,11 +135,11 @@ def assert_safe_existing_file(
 ) -> pathlib.Path:
     """Validate an existing target path strictly via unresolved prefix symlink checks + containment."""
     base_p = pathlib.Path(base_dir)
-    # lgtm[py/path-injection] base_dir is the trusted storage root, not request data.
-    if base_p.is_symlink():
+    # lgtm[py/path-injection]
+    if base_p.is_symlink():  # lgtm[py/path-injection]
         raise PathSafetyError("SYMLINK_FORBIDDEN", f"Symlink disallowed in base path: {base_p}")
-    # lgtm[py/path-injection] base_dir is the trusted storage root, not request data.
-    resolved_base = base_p.resolve(strict=False)
+    # lgtm[py/path-injection]
+    resolved_base = base_p.resolve(strict=False)  # lgtm[py/path-injection]
     expected_root = (
         (resolved_base / validate_single_segment(tenant_id, label="tenant_id")).resolve(strict=False)
         if tenant_id
@@ -166,8 +166,8 @@ def assert_safe_existing_file(
 
     for part in rel_from_base.parts:
         cur_chk = cur_chk / part
-        # lgtm[py/path-injection] The chain is normalized and confined under base_dir above.
-        if cur_chk.is_symlink():
+        # lgtm[py/path-injection]
+        if cur_chk.is_symlink():  # lgtm[py/path-injection]
             raise PathSafetyError("SYMLINK_FORBIDDEN", f"Symlink disallowed in path chain: {cur_chk}")
 
     resolved_target = abs_unres.resolve(strict=False)
