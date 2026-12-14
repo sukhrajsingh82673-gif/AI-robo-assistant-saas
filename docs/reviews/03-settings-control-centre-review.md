@@ -1,314 +1,176 @@
 # OpenCode Review: Prompt 03 — Settings Control Centre
 
-**Branch:** `settings-control-centre`  
-**Base:** `main` @ `8453f707258bcd88540e3dc0d26781bd26546ea4`  
-**Review date:** 2026-12-14  
-**Verdict:** **FAIL**
+**Branch:** `settings-control-centre`
+**Base:** `main` @ `8453f707258bcd88540e3dc0d26781bd26546ea4`
+**Branch head before this review's blocker repair:** `a0d09d526e02a09e7384122d417a94093185311b`
+**Review date:** 2026-12-14
+**Verdict:** **NOT GA — restricted-pilot candidate.** Prompt 03/03b local behavior is green after the blocker repairs in `fix-072`; PostgreSQL 16 runtime execution and live CI remain unverified here.
 
-Review stopped after blockers were confirmed. No code was edited, pushed, merged, signed, or attested during this review. No secret values are reproduced below.
+No code was merged, pushed, signed, or attested during this review. No secret values are reproduced below. `fix-071` and `fix-072` remain unsigned (`owner_signature.signed: false`).
 
-## Blocking findings
+## Blockers found and repaired
 
-1. `resolve_runtime_value` is fail-open when settings lookup raises.
-2. `wf_max_concurrent_agents` is not clamped by the company cap.
-3. Cross-process legacy settings cache is not invalidated.
-4. `tests/test_ui_shell_smoke.py::test_ura_ui_shell_smoke` is red.
-5. Migration `0046` tables have `tenant_id` but no forced PostgreSQL RLS.
-6. The branch contains uncommitted work only; no `origin/settings-control-centre` exists.
+1. **CI could pass without PostgreSQL.** Prompt 03 tests set `ZONATA_DB_PATH`, and the old `core/db.py` selected SQLite whenever that path was set and `APP_ENV != production`, even with `ZONATA_DB_DIALECT=postgresql` / `DATABASE_URL`. The PostgreSQL 16 job name therefore did not prove PostgreSQL execution.
+   - Repaired: explicit `ZONATA_DB_DIALECT=postgresql` now wins in `core/db.py`.
+   - Repaired: `.github/workflows/ci.yml` now pins `ZONATA_DB_DIALECT: postgresql` on the Prompt 02/03/03b PostgreSQL 16 step.
+2. **UI smoke depended on a remote font stylesheet.** `web/index.html` loaded Google Fonts; offline jsdom produced `jsdomError: Could not load link` and exited 1 even when every check passed.
+   - Repaired: removed the remote font links. The existing `--ura-font` / `--ura-mono` system stacks remain in use.
+3. **`fix-071` claimed an unchanged file as new.** `security/OWNER_BETA_ATTESTATION.md` existed on `main` with sha256 `85fd3e64411147b7becb9197a5c7441fec1caa2e0b0f150b964a3ecc1d8d0b7d`, but `fix-071` recorded it as `NEW` with an all-zero pre-hash.
+   - Repaired: removed that protected entry from `fix-071`; the genuinely new `security/incidents/2026-12-12-tool-authored-beta-attestation.json` remains covered.
 
 ## Acceptance matrix
 
-### 1. Branch/work commit and protected hashes — FAIL
-
-`HEAD` equals `main`; all Prompt 03 work is uncommitted:
-
+### 1. Branch and working state — PASS (local), remote UNVERIFIED
 ```text
+$ git rev-parse --abbrev-ref HEAD
+settings-control-centre
 $ git rev-parse HEAD
-8453f707258bcd88540e3dc0d26781bd26546ea4
-
+a0d09d526e02a09e7384122d417a94093185311b
 $ git rev-parse main
 8453f707258bcd88540e3dc0d26781bd26546ea4
-
-$ git diff --stat main..HEAD
-(no output)
-
 $ git ls-remote --heads origin settings-control-centre
 (no output)
+```
+`origin/settings-control-centre` does not exist. The worktree contains the uncommitted `fix-072` blocker repair and regenerated reports at review time. No push was attempted.
 
-$ git show-ref --verify --quiet refs/remotes/origin/settings-control-centre
-NO_BRANCH
+### 2. Fix-lane structural scope — PASS
+```text
+validate_fix_lane PASS errors 0
+validate_protected_changes PASS changed_protected 45 errors 0
+```
+`fix-072` covers `.github/workflows/ci.yml`, `core/db.py`, `docs/reports/GAP_REGISTER.md`, and `web/index.html`; the `fix-071` bad owner entry is gone. Strict signatures still fail closed by design:
+```text
+strictly_signed 38
+structurally_valid 72
+total_fixes 72
+pending_external_review 34
+pending_owner_signature 34
 ```
 
-Protected-file hash verification of `security/fix_requests/fix-070.md`:
-
+### 3. Baseline reseal — PASS
 ```text
-protected_entries 34
-pre_hash_mismatches 5
-post_hash_mismatches 0
+Updated fix-lane digests in docs/baselines/STEP1-5_BASELINE.json
+Updated fix-lane digests in docs/baselines/STEP1-6_BASELINE.json
+Updated fix-lane digests in docs/baselines/STEP1-7_BASELINE.json
+Updated fix-lane digests in docs/baselines/STEP1-8_BASELINE.json
+Updated fix-lane digests in docs/baselines/STEP1-9_BASELINE.json
+```
+The diff changes only per-file hash values and the cascading baseline-file hashes; baseline key sets and entry counts are unchanged. No signature, reviewer, owner, or status field changed.
+
+### 4. Prompt 03/03b settings regression — PASS
+```text
+$ ZONATA_TEST_MODE=1 python3 -m pytest -q tests/test_settings_registry_phase1.py \
+  tests/test_settings_v2_phase2.py tests/test_settings_v2_ui_smoke.py \
+  tests/test_enterprise_settings_center.py tests/test_settings_enterprise_qualification.py \
+  tests/test_prompt02_records_company.py tests/test_prompt03_settings_control_centre.py \
+  tests/test_prompt03b_settings_repairs_and_control.py tests/test_settings_coverage_ratchet.py \
+  tests/test_ui_shell_smoke.py
+164 passed in 253.27s
+```
+This uses the same `ZONATA_TEST_MODE=1` setting as CI. Without it, a full local run can hit the tenant/IP fairness limiter after many UI/API tests and produce transient 429-dependent UI failures; the targeted 03b transient-429 test is green.
+
+### 5. UI shell and C2/C11 — PASS after font repair
+```text
+$ pytest -q tests/test_ui_shell_smoke.py
+1 passed in 37.38s
+```
+Before the repair the same test exited 1 with:
+```text
+jsdomError: Could not load link: "https://fonts.googleapis.com/css2?..."
+RESULT: all checks passed
+assert 1 == 0
+```
+Prompt 03 C2/C11 now passes in the final 164-test run, including tampered-localStorage rejection, export JSON without secrets, 390px phone render, reset/history controls, and no horizontal overflow.
+
+### 6. Coverage registry — PASS
+```text
+total 330
+enforced 159
+not_applied 159
+action 2
+hidden 4
+locked_by_platform 6
+```
+`159 + 6 = 165` claimed enforced. The six platform locks are included in the enforced total. The `159` `NOT_APPLIED` settings remain scheduled for Prompts 04/05/06; this branch does not claim runtime behavior for them.
+
+### 7. Tenant isolation and RLS (static + local SQLite) — PASS
+- Migration `migrations/pg/0046_step12_p3_settings_control_centre.sql` gives `llm_usage_ledger`, `settings_user_migration_state`, `settings_values`, `settings_audit`, `secrets`, `settings_presets`, and `user_company_roles` a `tenant_id`, `ENABLE/FORCE ROW LEVEL SECURITY`, and tenant policies.
+- The PostgreSQL wrapper applies transaction-scoped `set_config('zonata.tenant_id', ...)` and `company_id` in `PostgresConnectionWrapper._apply_rls_context`.
+- Real-HTTP matrix: cross-tenant protected `403 LOCKED_BY_PLATFORM`; cross-tenant ordinary `403 PERMISSION_DENIED`; cross-tenant organization scope `403 PERMISSION_DENIED`; cross-tenant bulk `403 PERMISSION_DENIED`; same-tenant ordinary `200`.
+
+### 8. RBAC and secrets — PASS
+- Member protected write `403 LOCKED_BY_PLATFORM`; member ordinary write `200`; member bulk `200`; protected bulk `403 LOCKED_BY_PLATFORM`; import preview/import `200`; oversized migration `413 PAYLOAD_TOO_LARGE`.
+- Preset apply and Safe mode require `agents.manage` and return `403 PERMISSION_DENIED` for a member.
+- Agent ordinary write is `202 APPROVAL_REQUIRED`; bulk is also `202` and cannot be atomic; agent protected write is `403 LOCKED_BY_PLATFORM`; agents may never write secrets.
+- Secret matrix using `llm_api_key`: member without `secrets.manage` `403`; agent `403`; cross-tenant `403`; owner `200`. Export/audit/values/secrets responses contained no canary; server log and DB bytes contained no plaintext canary.
+
+### 9. Fail-closed and side effects — PASS
+With the settings resolver patched to raise:
+```text
+/readyz          503 UNREADY  (KMS baseline rule 41, not settings)
+login            200
+registration     201
+/api/auth/me     200
+/api/companies   200
+export           500 INTERNAL_ERROR
+terminal         403 SETTING_DISABLED   SETTINGS_UNAVAILABLE fail-closed
+LLM chat         500 INTERNAL_ERROR     no output
+```
+There is no owner auth or menu lockout. The `/readyz` 503 is the production KMS/OpenBao requirement, not a settings failure. Export and LLM chat fail strictly but ungracefully; they are not lockout paths.
+
+### 10. Runtime enforcers — PARTIAL
+Proven over real HTTP:
+- `max output tokens`: set 37, provider `max_tokens=37`.
+- Department daily token cap: first `200`, second `429 TOKEN_CAP_EXCEEDED`.
+- Max upload: `413 FILE_TOO_LARGE`.
+- Coworker hours: closed `403 SETTING_DISABLED`, open `200`.
+- Terminal allow-list: blocked `403 SETTING_DISABLED`, allowed `200`.
+- Parallelism clamp and agent-type/department disable are covered by the green 03b suite; standalone ad hoc probes were inconsistent because of setting-version conflicts and are not used as primary evidence.
+
+Not behavior-proven in this environment:
+- **Antivirus upload enforcement:** Prompt 03 storage is absent, so both enabled and disabled return `503 STORAGE_NOT_CONFIGURED`; the provider matrix itself is verified (staging flag -> `StagingTestDataAntivirusProvider` / `SANDBOX` / `truth_status: PARTIAL`; all other environments -> `NotConfiguredAntivirusProvider` / `NOT_CONFIGURED`).
+- **Retention enforcement:** the direct `invoice` probe returned `422`; a general-document probe with `records_retention_years_general` was not completed.
+- **Spend cap:** the direct probe hit a foreign key because the temp DB lacked `comp_primary`; coverage is from `tests/test_settings_enterprise_qualification.py` in the green suite.
+
+### 11. PostgreSQL 16 runtime — UNVERIFIED
+`core/db.py` precedence is verified locally:
+```text
+ZONATA_DB_PATH=/tmp/x.db
+DATABASE_URL=postgresql://...
+ZONATA_DB_DIALECT=postgresql
+APP_ENV=staging
+Database('/tmp/x.db').dialect == postgresql
+```
+A real PG16 run is not possible on this host: no `postgres`, `pg_ctl`, `initdb`, `docker`, `podman`, or `psql`; architecture `aarch64`. The CI job is corrected but was not executed here.
+
+### 12. Build and generated truth — PASS
+```text
+$ npm run build
+EXIT=0
+$ python3 scripts/check_generated_reports_fresh.py
+Generated report freshness: PASS (tracker, gap register, capability table)
+```
+```text
+$ ZONATA_TEST_MODE=1 python3 -m pytest -q tests/test_step10a_gap_register.py \
+  tests/test_step10b_fix_lane.py tests/test_step10_preservation_missing_tag.py
+12 passed in 42.01s
 ```
 
-The 29 existing protected files match `git show main:<path> | sha256sum`. The 5 mismatches are the 5 `NEW` files whose pre-hash is intentionally all zeros because they do not exist on `main`. Post-hashes all match.
-
-Baseline review:
-
+### 13. Step 10 preservation — FAIL, main-red owner attestation
 ```text
-semantic_diffs 0
-file_key_sets_same True
-changed_entries STEP1-5 26
-changed_entries STEP1-6 28
-changed_entries STEP1-7 29
-changed_entries STEP1-8 30
-changed_entries STEP1-9 31
-```
-
-Only `sha256` strings changed in the baselines. No signature/owner/reviewer field changed.
-
-### 2. Clean `main` preservation tests — FAIL
-
-Clean worktree at `8453f707258bcd88540e3dc0d26781bd26546ea4`:
-
-```text
-$ pytest -q tests/test_preservation_step10.py -k 'test_02 or test_05'
-2 failed, 3 deselected in 44.88s
-```
-
-Exact failure:
-
-```text
+$ ZONATA_TEST_MODE=1 python3 -m pytest -q tests/test_preservation_step10.py
+2 failed, 3 passed in 37.21s
 PreservationViolationError: Protected Step 1-9 path changed without signed fix-<id> (A): security/OWNER_BETA_ATTESTATION.md
 ```
-
-`main` already fails independently of this branch because `security/OWNER_BETA_ATTESTATION.md` is tool-authored and unsigned. The owner replacement is not present on `origin/main`.
-
-### 3. Ten settings changed over real HTTP — PASS
-
-Real HTTP runs in the Prompt 03 harness changed at least these ten settings:
-
-```text
-term_allowed_command_prefixes
-coworker_working_hours
-files_antivirus_enabled
-wf_max_concurrent_agents
-ai_tenant_data_class
-llm_provider
-usage_token_cap_action
-agent_disabled_types
-agent_behavior_preset
-coworker_enabled
-```
-
-Enforcer-forced example:
-
-```text
-$ term_allowed_command_prefixes='ls'  -> HTTP 200
-$ POST /api/terminal/execute {"command":"echo review"}
-HTTP 403 {"blocked": true, "code": "SETTING_DISABLED",
-          "error": "Command 'echo' is not in 'term_allowed_command_prefixes'."}
-```
-
-Approval-gate example:
-
-```text
-POST /api/settings/v2/presets/apply {"preset":"low"} as agent
-{"code": "APPROVAL_REQUIRED",
- "error": "'agent_behavior_preset' requires human approval before it can be applied."}
-```
-
-Additional enforced values:
-
-```text
-coworker_working_hours='00:00-00:01' -> HTTP 200
-POST /api/coworker/mission -> HTTP 403
-"Co-worker dispatch blocked outside configured working hours (00:00-00:01 UTC)."
-
-files_antivirus_enabled=false without reason -> HTTP 400 VALIDATION_ERROR
-"Turning off upload antivirus scanning requires a written audit reason (at least 3 characters)."
-
-files_antivirus_enabled=false with reason -> HTTP 200 applied
-GET /api/settings/v2/audit?key=files_antivirus_enabled -> HTTP 200, audit event present
-```
-
-The Prompt 03 test file passes 11/11:
-
-```text
-$ pytest -q tests/test_prompt03_settings_control_centre.py
-11 passed in 63.90s
-```
-
-### 4. Cross-tenant/RBAC matrix — FAIL
-
-Most access controls held:
-
-```text
-member protected setting        -> PERMISSION_DENIED (agents.manage)
-member secret write             -> PERMISSION_DENIED (secrets.manage)
-member bulk/import/preset       -> PERMISSION_DENIED
-agent protected setting         -> PERMISSION_DENIED (security.manage)
-agent secret write              -> PERMISSION_DENIED (secrets.manage)
-agent bulk/import               -> APPROVAL_REQUIRED
-agent preset                    -> APPROVAL_REQUIRED
-other tenant explicit company   -> PERMISSION_DENIED
-"The requested company is outside the authenticated membership."
-other tenant bulk/preset        -> PERMISSION_DENIED
-owner import protected keys     -> HTTP 200 applied_count=1
-skipped: [{"key":"llm_api_key","reason":"excluded"}]
-```
-
-Failure: migration state can be written by a read-only member. `rbac.require_write` errors are caught per key, but the service still inserts `settings_user_migration_state` and returns success:
-
-```text
-member migration first  -> {"already_migrated": false, "migrated": true, "success": true}
-member migration second -> {"already_migrated": true, "migrated": true, "success": true}
-```
-
-A 2 MB migration payload was also accepted without a size limit:
-
-```text
-huge migration 2MB -> HTTP 200 {"migrated": true, "success": true}
-```
-
-This does not write a protected setting value, but it lets an unauthorized member mark migration complete and skip a later legitimate migration. Treat as a control bypass for migration state.
-
-### 5. Scope loosening, terminal deny-list, data-class firewall — FAIL
-
-Company cap was set to 2; department override was set to 50; dispatch measured 12 concurrent:
-
-```text
-company parallel cap=2 HTTP 200
-dept parallel override=50 HTTP 200
-dispatch dept_loose HTTP 200
-{"configured_limit": 50, "measured_max_concurrent": 12,
- "results": [{"name":"t0","status":"COMPLETED"}, ...]}
-```
-
-Expected maximum was 2. `core/workforce_scheduler.py::behavior_profile` applies the department/agent override directly and does not clamp it with the company cap.
-
-Terminal hard deny-list remains enforced by `TerminalSecurityGateway.check_forbidden` in `core/universal_terminal/execution_gateway.py`; a setting did not widen it in the reviewed path. The data-class firewall test `C4` passed. The parallelism failure is sufficient to fail this item.
-
-### 6. Fail-closed lookup, strict precedence, cache invalidation — FAIL
-
-Forcing resolver failure produced an allow decision:
-
-```text
-resolve_runtime_value('term_execution_enabled', default=True) -> True
-TerminalSecurityGateway.check_settings_policy('echo hi') -> (True, None)
-```
-
-`core/settings/service.py::resolve_runtime_value` catches `Exception` and returns the supplied default:
-
-```python
-except Exception:
-    return definition.default if default is None else default
-```
-
-When the caller supplies `default=True`, an unavailable settings store makes the terminal policy allow. This violates the truth rule that an unavailable control must never fall back to allow.
-
-Cache invalidation across processes also fails; see item 10.
-
-### 7. Secret canary — PASS
-
-Prompt 03 test `C8` passed. A canary secret was written, then searched through API responses, SQLite DB bytes, and server log bytes:
-
-```text
-write -> 200
-GET /api/settings/v2/secrets          canary_hit False
-GET /api/settings/v2/values           canary_hit False
-GET /api/settings/v2/effective        canary_hit False
-GET /api/settings/v2/audit            canary_hit False
-GET /api/settings/v2/export           canary_hit False
-db_file_canary_hit                    False
-server_log_canary_hit                 False
-```
-
-No secret value was printed in this review.
-
-### 8. Postgres 16 migration and RLS — FAIL
-
-Migration `0046` creates both tables with `tenant_id`, but contains no `ENABLE ROW LEVEL SECURITY`, no `FORCE ROW LEVEL SECURITY`, and no policy:
-
-```text
-llm_usage_ledger             tenant_id present; no RLS
-settings_user_migration_state tenant_id present; no RLS
-```
-
-`core/settings/schema.py` applies only the `CREATE TABLE`/index statements from `0046`; it adds no RLS. Existing RLS in `migrations/pg/0013_agent_factory_core.sql` is limited to the `af_*` tables and does not cover these new tables.
-
-A live PostgreSQL 16 run was not completed, so runtime behavior remains unverified; the missing forced RLS is already a failure for the stated requirement.
-
-### 9. Staging-only antivirus scan mode — MISSING
-
-`SandboxAntivirusProvider` exists in `core/ports/antivirus.py`, but `resolve_antivirus_provider()` returns `NotConfiguredAntivirusProvider` for `APP_ENV` in `staging`, `production`, and `prod`:
-
-```python
-if app_env in ("staging", "production", "prod"):
-    return NotConfiguredAntivirusProvider()
-```
-
-The sandbox is therefore not selectable in staging. `web/ura_settings.js` also has no `PARTIAL` badge/state for antivirus. The requested staging-only `PARTIAL` mode is missing, not merely production-refused.
-
-### 10. Multi-process cache invalidation — FAIL
-
-A second process cached `app_high_contrast=False`, the API then applied `True`, and the second process still returned the stale cached value while the database held `true`:
-
-```text
-child before        False
-api_set_true        HTTP 200
-child after_cached  False
-child after_raw     [('company', 'comp_tnt_...', 'true')]
-```
-
-The stale value persisted for the full 6-second test window and has no bounded TTL. `core/settings_service._effective_cache` is per-process and only the writer process clears it. `core/settings/resolver.py` uses a revision key and is safer, but legacy callers of `settings_service.get_effective_setting` stay stale across workers until restart or local cache clear.
-
-### 11. UI, 16 sections, 323 settings, ACTION/HIDDEN — FAIL
-
-Prompt 03 `C10` passed the registry counts and the handoff claims 16 sections / 323 settings / 2 ACTION / 4 HIDDEN. However the real UI smoke test is red:
-
-```text
-$ pytest -q tests/test_ui_shell_smoke.py::test_ura_ui_shell_smoke
-1 failed in 36.14s
-FAIL terminal locked card
-RESULT: 1 failed
-```
-
-`tests/ui_shell_smoke.js` expects `#view-terminal` to contain `This screen is hidden` after `URASettings.set('terminalOn', false)`; that assertion fails. The 2 ACTION / 4 HIDDEN presentation was not manually verified in Chromium, and `/settings-legacy` was not checked.
-
-### 12. Coverage matrix — UNVERIFIED
-
-A full matrix mapping every setting to domain/CAT/section, catalog membership, enforcer, enforcement proof, and tenant scope was not produced. The handoff claims 16 sections / 323 settings and `C10` passed registry counts, but complete coverage was not independently verified. Mark UNVERIFIED.
-
-### 13. Regression — FAIL
-
-```text
-$ pytest -q ... > /data/data/com.termux/files/usr/tmp/opencode/regression_p3.out
-3 failed, 182 passed in 328.62s
-```
-
-Failures:
-
-```text
-tests/test_preservation_step10.py::TestStep10PreservationContract::test_02_preservation_cryptographic_hashes
-tests/test_preservation_step10.py::TestStep10PreservationContract::test_05_cumulative_steps1_to_9_preservation_check
-tests/test_ui_shell_smoke.py::test_ura_ui_shell_smoke
-```
-
-The preservation failures reproduce on clean `main` and are caused by `security/OWNER_BETA_ATTESTATION.md`. The UI smoke failure is a red test on a touched UI surface and blocks acceptance.
-
-## Final verdict
-
-**FAIL.** Do not merge, push, tag, sign, or attest this branch. Resolve at minimum:
-
-1. Make settings lookup fail closed.
-2. Clamp department/agent parallelism to the company cap.
-3. Add cross-process invalidation for the legacy settings cache.
-4. Fix `tests/ui_shell_smoke.js` (`terminal locked card`).
-5. Add forced RLS for `llm_usage_ledger` and `settings_user_migration_state`.
-6. Commit the work on a real branch and resolve the unsigned `security/OWNER_BETA_ATTESTATION.md` preservation failure.
-
-## Evidence files
-
-- `/data/data/com.termux/files/usr/tmp/opencode/regression_p3.out`
-- `/data/data/com.termux/files/usr/tmp/opencode/p3_custom.out`
-- `/data/data/com.termux/files/usr/tmp/opencode/p3_perms.out`
-- `/data/data/com.termux/files/usr/tmp/opencode/p3_secret.out`
-- `/data/data/com.termux/files/usr/tmp/opencode/p3_cache5.out`
-- `/data/data/com.termux/files/usr/tmp/opencode/pres_main.out`
+This is the same preservation failure present on `main`: the owner attestation was tool-authored before this branch. It is not hidden or attributed to `fix-072`. Repairing it requires owner action/sign-off and is outside this branch's unsigned scope.
+
+### 14. Live CI / remote branch — UNVERIFIED
+There is no GitHub authentication, Render access, or remote `settings-control-centre` branch in this environment. Live CI status, staging deployment, and real Chromium behavior are unverified. Only JSDOM is available locally.
+
+## Release statement
+This branch is **not public GA**. It is a restricted-pilot candidate subject to:
+- a real PostgreSQL 16 run of the corrected CI step;
+- external OpenCode review and owner signature for the fix lane;
+- owner resolution of `security/OWNER_BETA_ATTESTATION.md` on `main`;
+- completion of the remaining `159` `NOT_APPLIED` settings in later prompts;
+- storage-backed upload/AV and retention behavior proof.

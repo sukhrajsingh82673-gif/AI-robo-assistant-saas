@@ -359,6 +359,7 @@ jobs:
         env:
           OWNER_DATABASE_URL: postgresql://zonata_ci_user:ci_secure_password_2026@localhost:5432/zonata_ci_contract
           DATABASE_URL: postgresql://zonata_p02_app:prompt02_ci_password_2026@localhost:5432/zonata_ci_contract
+          ZONATA_DB_DIALECT: postgresql
           ZONATA_TEST_MODE: "1"
         run: |
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'

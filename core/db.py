@@ -5160,7 +5160,9 @@ class Database:
                     "A valid PostgreSQL DATABASE_URL must be configured. Set ZONATA_ALLOW_DEGRADED=1 to bypass for testing."
                 )
 
-        if not is_prod and (dialect_env == "sqlite" or bool(os.environ.get("ZONATA_DB_PATH"))):
+        if not is_prod and dialect_env != "postgresql" and (
+            dialect_env == "sqlite" or bool(os.environ.get("ZONATA_DB_PATH"))
+        ):
             self.dialect = DatabaseDialect.SQLITE
         elif self.database_url.startswith(("postgresql://", "postgres://")) or dialect_env == "postgresql":
             self.dialect = DatabaseDialect.POSTGRESQL

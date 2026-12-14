@@ -17,8 +17,8 @@
     },
     ".github/workflows/ci.yml": {
       "is_symlink": false,
-      "sha256": "9b7ffeae89c12b09b714ee355dd52810508d3c096e5e9e5249a146bc1dfa31a4",
-      "size": 23137
+      "sha256": "23e437cbd6c107e1d85da0d77d93023c91d17c050b9700990948ed9008f61022",
+      "size": 23177
     },
     ".github/workflows/ci_cd.yml": {
       "is_symlink": false,
@@ -1677,8 +1677,8 @@
     },
     "core/db.py": {
       "is_symlink": false,
-      "sha256": "c11720530276c2a36d6a191bd5692ebf67f025c9f727c1262dd46a286be62152",
-      "size": 232738
+      "sha256": "a907e6d7b349c2ddb4d09aa4f198e09680447e128391286addeabdf22f0f17e3",
+      "size": 232792
     },
     "core/db_security.py": {
       "is_symlink": false,
@@ -9457,8 +9457,8 @@
     },
     "web/index.html": {
       "is_symlink": false,
-      "sha256": "55128681c177a3813edb8f5c399ea7cfef171718c289388a994a3720cf525fb1",
-      "size": 17535
+      "sha256": "0d12603dcfc904a7820c971c7a494d169f1498721c0aa8acda9265c280e9004b",
+      "size": 17208
     },
     "web/integrations_workspace.js": {
       "is_symlink": false,
