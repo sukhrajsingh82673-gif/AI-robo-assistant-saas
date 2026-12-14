@@ -202,3 +202,53 @@ class TerminalSecurityGateway:
         if risk_level in approval_required_tiers and not human_approved:
             return False, f"Operation classified as high-consequence {risk_level.value}. Explicit human authorization required."
         return True, None
+
+    @classmethod
+    def check_settings_policy(
+        cls,
+        command: str,
+        tenant_id: str = "tnt_primary",
+        company_id: str = "comp_primary",
+    ) -> Tuple[bool, Optional[str]]:
+        """Enforce coworker_cap_terminal, term_allowed_command_prefixes, and term_denied_command_prefixes (fail-closed)."""
+        from core.settings.service import settings_v2_service
+
+        try:
+            if not bool(settings_v2_service.resolve_runtime_value(
+                "term_execution_enabled", tenant_id=tenant_id, company_id=company_id, default=False
+            )):
+                return False, "SETTING_DISABLED: Terminal execution is disabled by setting 'term_execution_enabled'."
+
+            if not bool(settings_v2_service.resolve_runtime_value(
+                "coworker_cap_terminal", tenant_id=tenant_id, company_id=company_id, default=True
+            )):
+                return False, "SETTING_DISABLED: Terminal capability is disabled by setting 'coworker_cap_terminal'."
+
+            first_tok = (command or "").strip().split()[0].lower() if (command or "").strip() else ""
+            base_cmd = os.path.basename(first_tok)
+            raw_denied = str(
+                settings_v2_service.resolve_runtime_value(
+                    "term_denied_command_prefixes",
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    default="",
+                ) or ""
+            )
+            denied = {p.strip().lower() for p in raw_denied.split(",") if p.strip()}
+            if base_cmd and base_cmd in denied:
+                return False, f"Command '{base_cmd}' is blocked by 'term_denied_command_prefixes'."
+
+            raw_allowed = str(
+                settings_v2_service.resolve_runtime_value(
+                    "term_allowed_command_prefixes",
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    default="",
+                ) or ""
+            )
+            allowed = {p.strip().lower() for p in raw_allowed.split(",") if p.strip()}
+            if allowed and base_cmd and base_cmd not in allowed:
+                return False, f"Command '{base_cmd}' is not in 'term_allowed_command_prefixes'."
+            return True, None
+        except Exception as exc:
+            return False, f"SETTINGS_UNAVAILABLE: Terminal policy lookup failed ({exc}); blocking execution fail-closed."

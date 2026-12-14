@@ -60,3 +60,23 @@ class UnsupportedOperation(SettingsError):
     def __init__(self, message: str, hint: str = ""):
         super().__init__(message)
         self.hint = hint
+
+
+class SettingsLookupError(SettingsError):
+    status_code = 503
+    code = "SETTINGS_LOOKUP_FAILED"
+
+
+class CapExceededError(SettingsError):
+    status_code = 400
+    code = "CAP_EXCEEDED"
+
+
+class PlatformLockedError(SettingsError):
+    status_code = 403
+    code = "LOCKED_BY_PLATFORM"
+
+
+class PayloadTooLargeError(SettingsError):
+    status_code = 413
+    code = "PAYLOAD_TOO_LARGE"

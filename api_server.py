@@ -3159,9 +3159,47 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         elif path in ("/api/llm/providers", "/api/v1/llm/providers"):
             from core.llm_runtime import llm_runtime
+            from core.settings.presets import PROVIDER_CATALOG_METADATA
             st = llm_runtime.status(tenant_id, company_id)
             self._send_json({"providers": st["providers"], "configured_provider": st["configured_provider"],
-                             "configured_model": st["configured_model"], "privacy_note": st["privacy_note"]})
+                             "configured_model": st["configured_model"], "privacy_note": st["privacy_note"],
+                             "catalog_metadata": PROVIDER_CATALOG_METADATA})
+            return
+
+        elif path in ("/api/llm/usage", "/api/v1/llm/usage"):
+            from core.settings.service import settings_v2_service
+            settings_v2_service.ensure_schema()
+            limit = int((query_params.get("limit") or ["100"])[0])
+            limit = max(1, min(limit, 500))
+            cols = (
+                "id", "tenant_id", "company_id", "department_id", "agent_id", "user_id",
+                "task_class", "provider", "model", "requested_max_tokens",
+                "input_tokens", "output_tokens", "total_tokens", "cost_usd",
+                "downgraded", "downgrade_reason", "alert_level_pct", "created_at",
+            )
+            with db.get_connection() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT id, tenant_id, company_id, department_id, agent_id, user_id,
+                           task_class, provider, model, requested_max_tokens,
+                           input_tokens, output_tokens, total_tokens, cost_usd,
+                           downgraded, downgrade_reason, alert_level_pct, created_at
+                    FROM llm_usage_ledger
+                    WHERE tenant_id = ? AND company_id = ?
+                    ORDER BY created_at DESC LIMIT ?
+                    """,
+                    (tenant_id, company_id, limit),
+                ).fetchall()
+            entries = [
+                dict(r) if isinstance(r, dict) or hasattr(r, "keys") else dict(zip(cols, r))
+                for r in rows
+            ]
+            self._send_json({
+                "success": True,
+                "count": len(entries),
+                "total_tokens": sum(int(e.get("total_tokens") or 0) for e in entries),
+                "entries": entries,
+            })
             return
 
         elif path == "/api/settings":
@@ -7580,14 +7618,17 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         elif path in ("/api/llm/test", "/api/v1/llm/test"):
             from core.llm_runtime import llm_runtime
             probe = req_data.get("prompt") or "Reply with the single word READY."
+            max_tok = 1 if req_data.get("one_token") else 64
             res = llm_runtime.chat(
                 tenant_id=tenant_id,
                 company_id=company_id,
                 system="You are a health probe. Reply concisely.",
                 messages=[{"role": "user", "content": probe}],
-                max_tokens=64,
+                max_tokens=max_tok,
                 temperature=0.0,
                 intent="health",
+                task_class=req_data.get("task_class"),
+                model_override=req_data.get("model"),
             )
             self._send_json({
                 "ok": not res.degraded and bool(res.content),
@@ -7597,8 +7638,61 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 "latency_ms": round(res.latency_ms, 1),
                 "response": res.content[:500],
                 "error": res.error,
+                "code": res.code,
+                "remaining_quota": res.remaining_quota,
                 "attempts": res.attempts,
             })
+            return
+
+        elif path in ("/api/llm/chat", "/api/v1/llm/chat"):
+            from core.llm_runtime import llm_runtime
+            messages = req_data.get("messages")
+            if not isinstance(messages, list) or not messages:
+                prompt_text = str(req_data.get("prompt") or "").strip()
+                messages = [{"role": "user", "content": prompt_text}] if prompt_text else []
+            if not messages:
+                self._send_json({"ok": False, "code": "VALIDATION_ERROR", "error": "'messages' or 'prompt' is required."}, status=400)
+                return
+            res = llm_runtime.chat(
+                tenant_id=tenant_id,
+                company_id=company_id,
+                messages=messages,
+                system=req_data.get("system"),
+                max_tokens=int(req_data["max_tokens"]) if req_data.get("max_tokens") is not None else None,
+                temperature=float(req_data["temperature"]) if req_data.get("temperature") is not None else None,
+                intent=str(req_data.get("intent") or "general"),
+                task_class=req_data.get("task_class"),
+                department_id=req_data.get("department_id"),
+                agent_id=req_data.get("agent_id"),
+                user_id=auth_context.get("user_id"),
+                model_override=req_data.get("model"),
+            )
+            status_code = 200
+            if res.code in ("FREE_ONLY_POLICY_BLOCKED", "DATA_CLASS_POLICY_BLOCKED", "SETTING_DISABLED"):
+                status_code = 403
+            elif res.code == "TOKEN_CAP_EXCEEDED":
+                status_code = 429
+            elif res.code == "CAP_REQUIRES_OWNER_APPROVAL":
+                status_code = 202
+            elif res.code == "INPUT_TOKEN_LIMIT_EXCEEDED":
+                status_code = 413
+            self._send_json({
+                "ok": res.ok,
+                "code": res.code,
+                "error": res.error,
+                "provider": res.provider,
+                "model": res.model,
+                "task_class": res.task_class,
+                "requested_max_tokens": res.requested_max_tokens,
+                "prompt_tokens": res.prompt_tokens,
+                "completion_tokens": res.completion_tokens,
+                "downgraded": res.downgraded,
+                "downgrade_reason": res.downgrade_reason,
+                "remaining_quota": res.remaining_quota,
+                "content": res.content,
+                "degraded": res.degraded,
+                "latency_ms": round(res.latency_ms, 1),
+            }, status=status_code)
             return
 
         elif path == "/api/settings":
@@ -8654,10 +8748,20 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     "killswitch_active": True,
                 }, status=403)
                 return
+            from core.coworker.background_dispatcher import CoworkerSettingDisabledError
             prompt = req_data.get("prompt", "")
             initiator = req_data.get("initiator", "ZONATA AI Assistant")
             auto_step = bool(req_data.get("auto_step", True))
-            m = _cw(tenant_id, company_id).background_dispatcher.submit_background_prompt(prompt, initiator=initiator)
+            try:
+                m = _cw(tenant_id, company_id).background_dispatcher.submit_background_prompt(prompt, initiator=initiator)
+            except CoworkerSettingDisabledError as exc:
+                self._send_json({
+                    "success": False,
+                    "code": "SETTING_DISABLED",
+                    "error": str(exc),
+                    "blocked": True,
+                }, status=403)
+                return
             if auto_step:
                 _cw(tenant_id, company_id).background_dispatcher.execute_compound_mission_step(m.mission_id)
             self._send_json({
@@ -8742,6 +8846,11 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
 
             params = req_data.get("parameters", {}) if isinstance(req_data.get("parameters"), dict) else {}
             command = req_data.get("command") or params.get("command", "")
+            from core.universal_terminal.security_gateway import TerminalSecurityGateway
+            pol_ok, pol_err = TerminalSecurityGateway.check_settings_policy(command, tenant_id=tenant_id, company_id=company_id)
+            if not pol_ok:
+                self._send_json({"error": pol_err, "code": "SETTING_DISABLED", "blocked": True}, status=403)
+                return
             capability = req_data.get("capability") or params.get("capability", "terminal.shell_command")
             raw_cwd = req_data.get("cwd") or params.get("cwd")
             # Derive human approval strictly from verified human-approved ApprovalPipeline record, never raw client flag
@@ -9255,6 +9364,19 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 budget_usd=budget_usd
             )
             self._send_json({"success": True, "workforce": plan})
+            return
+
+        elif path == "/api/workforces/dispatch-batch":
+            from core.workforce_scheduler import workforce_scheduler
+            tasks = req_data.get("tasks") or []
+            dept_id = req_data.get("department_id")
+            res = workforce_scheduler.dispatch_batch(
+                tenant_id=tenant_id,
+                company_id=company_id,
+                tasks=tasks if isinstance(tasks, list) else [],
+                department_id=dept_id,
+            )
+            self._send_json({"success": True, **res})
             return
 
         elif path.startswith("/api/workforces/") and path.endswith("/execute"):
@@ -12020,6 +12142,11 @@ def run_server(port=8080):
     db.verify_readiness()
     from core.database_engine import engine
     engine.verify_readiness()
+    try:
+        from core.settings.service import settings_v2_service
+        settings_v2_service.ensure_schema()
+    except Exception as exc:
+        print(f"[!] Settings V2 schema init warning: {type(exc).__name__}", flush=True)
 
     # Integration cells must hydrate feature flags and spend caps in this
     # process; a one-shot sidecar cannot mutate this process's memory.

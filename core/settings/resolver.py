@@ -253,7 +253,7 @@ class SettingsResolver:
                     is_locked=True,
                     locked_by_scope=scope,
                     locked_by_id=candidate[1],
-                    overridden_here=self._is_here(context, scope),
+                    overridden_here=self._is_here(context, scope, definition),
                 )
 
         # 2. Most specific value wins.
@@ -261,6 +261,7 @@ class SettingsResolver:
             for candidate, data in rows.items():
                 if data["scope"] is not scope:
                     continue
+                is_here = self._is_here(context, scope, definition)
                 return self._effective(
                     definition,
                     context,
@@ -268,24 +269,40 @@ class SettingsResolver:
                     scope,
                     candidate[1],
                     version=data["version"],
-                    overridden_here=self._is_here(context, scope),
-                    inherits_from=None if self._is_here(context, scope) else scope.value,
+                    overridden_here=is_here,
+                    inherits_from=None if is_here else scope.value,
                 )
         return None
 
-    def _is_here(self, context: ResolveContext, scope: ScopeType) -> bool:
+    def _is_here(
+        self,
+        context: ResolveContext,
+        scope: ScopeType,
+        definition: SettingDefinition | None = None,
+    ) -> bool:
         if context.view_scope is not None:
             return scope is context.view_scope
-        # Default view is the most specific scope the context can address.
-        return scope is self._context_specific_scope(context)
+        # Default view is the most specific scope the context and setting can address.
+        return scope is self._context_specific_scope(context, definition)
 
-    def _context_specific_scope(self, context: ResolveContext) -> ScopeType:
-        if context.user_id:
-            return ScopeType.USER
-        if context.agent_id:
-            return ScopeType.AGENT
-        if context.department_id:
-            return ScopeType.DEPARTMENT
+    def _context_specific_scope(
+        self,
+        context: ResolveContext,
+        definition: SettingDefinition | None = None,
+    ) -> ScopeType:
+        allowed = set(definition.allowed_scopes) if definition is not None else None
+        candidates = (
+            (ScopeType.USER, bool(context.user_id)),
+            (ScopeType.AGENT, bool(context.agent_id)),
+            (ScopeType.DEPARTMENT, bool(context.department_id)),
+            (ScopeType.COMPANY, True),
+            (ScopeType.PLATFORM, True),
+        )
+        for candidate_scope, present in candidates:
+            if not present:
+                continue
+            if allowed is None or candidate_scope in allowed:
+                return candidate_scope
         return ScopeType.COMPANY
 
     def _effective(

@@ -29,6 +29,11 @@ from .subworkers import SubWorkerCoordinator, SubWorkerRole, SubWorkerAssignment
 from .runtimes.runtime_router import WorkerRuntimeRouter, RoutingDecision
 from .runtimes.base_runtime import RuntimeSession, SessionState
 
+class CoworkerSettingDisabledError(PermissionError):
+    """Raised when a coworker capability or schedule setting blocks mission submission."""
+    code = "SETTING_DISABLED"
+
+
 class MissionState(str, Enum):
     MISSION_CREATED = "MISSION_CREATED"
     PLANNED = "PLANNED"
@@ -210,6 +215,70 @@ class BackgroundMissionDispatcher:
         except Exception:
             pass
 
+    @staticmethod
+    def _within_working_hours(spec: str) -> bool:
+        text = str(spec or "24x7").strip().lower()
+        if not text or text in ("24x7", "24/7", "247", "always"):
+            return True
+        if "-" in text:
+            try:
+                start_s, end_s = [p.strip() for p in text.split("-", 1)]
+                sh, sm = [int(x) for x in start_s.split(":", 1)]
+                eh, em = [int(x) for x in end_s.split(":", 1)]
+                import datetime
+                now_dt = datetime.datetime.now(datetime.timezone.utc)
+                cur_m = now_dt.hour * 60 + now_dt.minute
+                start_m = sh * 60 + sm
+                end_m = eh * 60 + em
+                if start_m <= end_m:
+                    return start_m <= cur_m <= end_m
+                return cur_m >= start_m or cur_m <= end_m
+            except Exception:
+                return False
+        return True
+
+    def _enforce_coworker_settings(self, prompt: str) -> Tuple[bool, Optional[str]]:
+        from core.settings.errors import SettingsLookupError
+        from core.settings.service import settings_v2_service
+
+        def val(k: str, default: Any = None) -> Any:
+            return settings_v2_service.resolve_runtime_value(
+                k, tenant_id=self.tenant_id, company_id=self.company_id, default=default
+            )
+
+        try:
+            if not bool(val("coworker_enabled", False)):
+                raise CoworkerSettingDisabledError("Co-worker runtime is disabled by setting 'coworker_enabled'.")
+            wh = str(val("coworker_working_hours", "24x7") or "24x7")
+            if not self._within_working_hours(wh):
+                raise CoworkerSettingDisabledError(
+                    f"Co-worker dispatch blocked outside configured working hours ({wh} UTC)."
+                )
+            low_p = (prompt or "").lower()
+            if any(w in low_p for w in ("browser", "website", "navigate", "scrape", "crawl")) and not bool(val("coworker_cap_browser", False)):
+                raise CoworkerSettingDisabledError("Co-worker browser capability is disabled ('coworker_cap_browser').")
+            if any(w in low_p for w in ("desktop", "screen", "mouse", "keyboard", "window")):
+                if bool(val("host_killswitch_desktop", True)):
+                    raise CoworkerSettingDisabledError("Desktop actions halted by 'host_killswitch_desktop'.")
+                if not bool(val("coworker_cap_desktop", False)):
+                    raise CoworkerSettingDisabledError("Co-worker desktop capability is disabled ('coworker_cap_desktop').")
+            if any(w in low_p for w in ("terminal", "shell", "bash", "command")) and not bool(val("coworker_cap_terminal", False)):
+                raise CoworkerSettingDisabledError("Co-worker terminal capability is disabled ('coworker_cap_terminal').")
+            if any(w in low_p for w in ("github", "pull request", "repo")) and not bool(val("coworker_cap_github", False)):
+                raise CoworkerSettingDisabledError("Co-worker GitHub capability is disabled ('coworker_cap_github').")
+        except CoworkerSettingDisabledError:
+            raise
+        except SettingsLookupError as exc:
+            raise CoworkerSettingDisabledError(
+                f"SETTINGS_UNAVAILABLE: Co-worker settings lookup failed ({exc}); blocking dispatch fail-closed."
+            ) from exc
+
+        raw_triggers = str(val("coworker_human_takeover_triggers", "payment,contract,legal,captcha,mfa,terms,hiring,firing") or "")
+        for trig in [t.strip().lower() for t in raw_triggers.split(",") if t.strip()]:
+            if trig in low_p:
+                return True, f"human_takeover triggered by configured rule '{trig}'"
+        return False, None
+
     def submit_background_prompt(
         self,
         prompt: str,
@@ -220,6 +289,7 @@ class BackgroundMissionDispatcher:
         Main entry point for natural language background missions.
         Decomposes prompt into structured sub-workers and begins governed execution.
         """
+        takeover_required, takeover_reason = self._enforce_coworker_settings(prompt)
         # Idempotency check: prevent duplicate mission creation for identical prompt
         norm_prompt = prompt.strip().lower()
         now_ts = time.time()
@@ -287,9 +357,15 @@ class BackgroundMissionDispatcher:
             mission.add_timeline_event("SUBWORKER_SPAWNED", f"Allocated {role.value} ({assign.child_worker_id})")
 
         mission.subworkers = spawned_ids
-        mission.status = MissionState.RUNNING.value
-        mission.progress_percent = 20.0
-        mission.current_stage = f"{len(spawned_ids)} sub-workers actively assigned"
+        if takeover_required:
+            mission.human_control = True
+            mission.status = MissionState.AWAITING_APPROVAL.value
+            mission.current_stage = takeover_reason or "human_takeover required"
+            mission.add_timeline_event("HUMAN_TAKEOVER_REQUIRED", mission.current_stage, "WARNING")
+        else:
+            mission.status = MissionState.RUNNING.value
+            mission.progress_percent = 20.0
+            mission.current_stage = f"{len(spawned_ids)} sub-workers actively assigned"
         self._persist_mission(mission)
         return mission
 

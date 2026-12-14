@@ -124,7 +124,7 @@ def _extract_searchable_text(raw: bytes, mime: str, filename: str) -> str:
     return ""
 
 
-def _effective_upload_limit_bytes(tenant_id: str) -> int:
+def _effective_upload_limit_bytes(tenant_id: str, company_id: str = "comp_primary") -> int:
     env_override = os.environ.get("ZONATA_MAX_UPLOAD_BYTES")
     if env_override and str(env_override).isdigit():
         return int(env_override)
@@ -136,19 +136,47 @@ def _effective_upload_limit_bytes(tenant_id: str) -> int:
     except Exception:
         pass
     try:
-        from core.settings_service import settings_service
-        eff = settings_service.get_effective_setting(tenant_id, "files_max_upload_mb")
-        if eff and eff.get("value"):
-            limit_mb = min(limit_mb, max(1, int(eff["value"])))
+        from core.settings.errors import SettingsLookupError
+        from core.settings.service import settings_v2_service
+        val = settings_v2_service.resolve_runtime_value(
+            "files_max_upload_mb",
+            tenant_id=tenant_id,
+            company_id=company_id,
+            default=None,
+        )
+        if val is not None:
+            limit_mb = min(limit_mb, max(1, int(val)))
+        dval = settings_v2_service.resolve_runtime_value(
+            "data_max_file_upload_mb",
+            tenant_id=tenant_id,
+            company_id=company_id,
+            default=None,
+        )
+        if dval is not None:
+            limit_mb = min(limit_mb, max(1, int(dval)))
+    except SettingsLookupError:
+        return 0
     except Exception:
         pass
     return limit_mb * 1024 * 1024
 
 
-def _storage_quota_bytes() -> int:
+def _storage_quota_bytes(tenant_id: str = "tnt_primary", company_id: str = "comp_primary") -> int:
     env_q = os.environ.get("ZONATA_STORAGE_QUOTA_BYTES")
     if env_q and str(env_q).isdigit():
         return int(env_q)
+    try:
+        from core.settings.service import settings_v2_service
+        gb = settings_v2_service.resolve_runtime_value(
+            "ent_tenant_storage_quota_gb",
+            tenant_id=tenant_id,
+            company_id=company_id,
+            default=None,
+        )
+        if gb is not None and float(gb) > 0:
+            return int(float(gb) * 1024 * 1024 * 1024)
+    except Exception:
+        pass
     return DEFAULT_STORAGE_QUOTA_BYTES
 
 
@@ -493,7 +521,7 @@ class RecordFolderService:
         except PathSafetyError as exc:
             raise RecordsWorkspaceError("INVALID_PATH", str(exc), status=400)
 
-        max_bytes = _effective_upload_limit_bytes(self.tenant_id)
+        max_bytes = _effective_upload_limit_bytes(self.tenant_id, company_id)
         if len(raw_bytes) > max_bytes:
             raise RecordsWorkspaceError(
                 "FILE_TOO_LARGE",
@@ -502,7 +530,7 @@ class RecordFolderService:
                 detail={"max_bytes": max_bytes, "size_bytes": len(raw_bytes)},
             )
 
-        quota = _storage_quota_bytes()
+        quota = _storage_quota_bytes(self.tenant_id, company_id)
         used = self.storage_usage(company_id)["used_bytes"]
         if used + len(raw_bytes) > quota:
             raise RecordsWorkspaceError(
@@ -522,29 +550,40 @@ class RecordFolderService:
                 extra={"status": "NOT_CONFIGURED"},
             )
 
-        av = resolve_antivirus_provider()
-        av_res = av.scan_bytes(raw_bytes, clean_fname)
-        verdict = str((av_res.metadata or {}).get("verdict") or "").upper()
-        if verdict == "INFECTED":
-            raise RecordsWorkspaceError(
-                "ANTIVIRUS_INFECTED",
-                f"Upload refused: virus/malware detected ({av_res.metadata.get('virus_name', 'infected')})",
-                status=422,
-                detail=av_res.metadata,
-            )
-        if av_res.status == PortStatus.NOT_CONFIGURED:
-            raise RecordsWorkspaceError(
-                "ANTIVIRUS_NOT_CONFIGURED",
-                av_res.error or "Antivirus scanner not configured",
-                status=503,
-                extra={"status": "NOT_CONFIGURED"},
-            )
-        if verdict != "CLEAN" or av_res.status == PortStatus.FAILED:
-            raise RecordsWorkspaceError(
-                "ANTIVIRUS_SCAN_FAILED",
-                av_res.error or "Antivirus scan failed",
-                status=503,
-            )
+        from core.settings.service import settings_v2_service
+        try:
+            av_enabled = bool(settings_v2_service.resolve_runtime_value(
+                "files_antivirus_enabled",
+                tenant_id=self.tenant_id,
+                company_id=company_id,
+                default=True,
+            ))
+        except Exception:
+            av_enabled = True
+        if av_enabled:
+            av = resolve_antivirus_provider()
+            av_res = av.scan_bytes(raw_bytes, clean_fname)
+            verdict = str((av_res.metadata or {}).get("verdict") or "").upper()
+            if verdict == "INFECTED":
+                raise RecordsWorkspaceError(
+                    "ANTIVIRUS_INFECTED",
+                    f"Upload refused: virus/malware detected ({av_res.metadata.get('virus_name', 'infected')})",
+                    status=422,
+                    detail=av_res.metadata,
+                )
+            if av_res.status == PortStatus.NOT_CONFIGURED:
+                raise RecordsWorkspaceError(
+                    "ANTIVIRUS_NOT_CONFIGURED",
+                    av_res.error or "Antivirus scanner not configured",
+                    status=503,
+                    extra={"status": "NOT_CONFIGURED"},
+                )
+            if verdict != "CLEAN" or av_res.status == PortStatus.FAILED:
+                raise RecordsWorkspaceError(
+                    "ANTIVIRUS_SCAN_FAILED",
+                    av_res.error or "Antivirus scan failed",
+                    status=503,
+                )
 
         storage_key = validate_relative_key(
             self.tenant_id, company_id, "records", doc_id, f"v{version}", clean_fname
@@ -603,6 +642,21 @@ class RecordFolderService:
         )
         text = _extract_searchable_text(raw_bytes, mime, filename)
         ret_years = int(RECORD_TYPE_SCHEMAS[rtype]["retention_years"])
+        try:
+            from core.settings.service import settings_v2_service
+            ret_key = (
+                "records_retention_years_financial" if rtype in ("invoice", "expense", "receipt", "financial")
+                else "records_retention_years_legal" if rtype in ("contract", "legal", "policy")
+                else "records_retention_years_hr" if rtype in ("hr", "employee")
+                else "records_retention_years_general"
+            )
+            cfg_years = settings_v2_service.resolve_runtime_value(
+                ret_key, tenant_id=self.tenant_id, company_id=cid, default=None
+            )
+            if cfg_years is not None and int(cfg_years) > 0:
+                ret_years = int(cfg_years)
+        except Exception:
+            pass
         now = time.time()
         retention_until = now + (ret_years * 365 * 86400)
 

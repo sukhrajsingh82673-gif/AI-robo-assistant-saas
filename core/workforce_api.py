@@ -373,16 +373,20 @@ def handle_post(path: str, req_data: Dict[str, Any], tenant_id: str,
             return (result, 201)
 
         if path == "/api/workforce/agents":
-            result = arch.provision_agent(
-                employee_id=str(req_data.get("employee_id") or ""),
-                capability_code=str(req_data.get("capability_code") or ""),
-                task_id=req_data.get("task_id"),
-                mission_id=req_data.get("mission_id"),
-                ttl_seconds=int(req_data.get("ttl_seconds") or 900),
-                allocated_tokens=int(req_data.get("allocated_tokens") or 100000),
-                quota=int(req_data["quota"]) if req_data.get("quota") else None,
-            )
-            return (result, 201)
+            from core.workforce_architecture import WorkforceDisabledError
+            try:
+                result = arch.provision_agent(
+                    employee_id=str(req_data.get("employee_id") or ""),
+                    capability_code=str(req_data.get("capability_code") or ""),
+                    task_id=req_data.get("task_id"),
+                    mission_id=req_data.get("mission_id"),
+                    ttl_seconds=int(req_data.get("ttl_seconds") or 900),
+                    allocated_tokens=int(req_data.get("allocated_tokens") or 100000),
+                    quota=int(req_data["quota"]) if req_data.get("quota") else None,
+                )
+                return (result, 201)
+            except WorkforceDisabledError as exc:
+                return ({"success": False, "code": "SETTING_DISABLED", "error": str(exc)}, 403)
 
         if path.startswith("/api/workforce/agents/") and path.endswith("/terminate"):
             instance_id = path.split("/")[4]

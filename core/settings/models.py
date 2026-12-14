@@ -193,6 +193,9 @@ class SettingDefinition:
     hint: str = ""
     suggestion: Any = None
     reason: str = ""
+    waiting_on_prompt: Optional[str] = None
+    waiting_reason: str = ""
+    locked_by_platform: bool = False
 
     @property
     def is_live(self) -> bool:
@@ -220,6 +223,24 @@ class SettingDefinition:
             "secret": self.secret,
             "requires_restart": self.requires_restart,
             "enforced_by": self.enforced_by,
+            "enforced": bool(self.enforced_by),
+            "enforcement_status": (
+                "LOCKED_BY_PLATFORM" if self.locked_by_platform
+                else "ACTION" if self.status is SettingStatus.ACTION
+                else "HIDDEN" if self.status is SettingStatus.HIDDEN
+                else "ENFORCED" if self.enforced_by
+                else "NOT_APPLIED"
+            ),
+            "badge_label": (
+                "Locked by platform" if self.locked_by_platform
+                else "Action" if self.status is SettingStatus.ACTION
+                else "Hidden" if self.status is SettingStatus.HIDDEN
+                else "Enforced" if self.enforced_by
+                else "Saved but not applied yet"
+            ),
+            "locked_by_platform": self.locked_by_platform,
+            "waiting_on_prompt": self.waiting_on_prompt,
+            "waiting_reason": self.waiting_reason,
             "status": self.status.value,
             "risk": self.risk,
             "editable_by": self.editable_by,

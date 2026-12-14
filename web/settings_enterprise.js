@@ -252,18 +252,17 @@ const EnterpriseSettings = (function() {
     if (isInitialized) return;
     isInitialized = true;
     setupKeyboardShortcuts();
+
+    // Auto-initialize legacy fetches only when /settings-legacy* is actually opened.
+    const hash = (typeof window !== 'undefined' && window.location && window.location.hash) ? window.location.hash : '';
+    if (!/^#\/?(workspace\/)?settings-legacy(\/|$)/.test(hash)) {
+      return;
+    }
     await fetchEnvironment();
     await fetchEffectiveState();
     await Promise.all([fetchLiveSystemStatus(), fetchHubAuditEvents()]);
-
-    // Auto-render only for legacy routes. The V2 console owns the default
-    // #/settings route, and legacy domain deep links stay legacy.
-    const hash = (typeof window !== 'undefined' && window.location && window.location.hash) ? window.location.hash : '';
-    const isConsole = /^#\/(workspace\/)?settings(\/)?$/.test(hash) || /^#\/(workspace\/)?settings-v2(\/|$)/.test(hash);
-    if (!isConsole && (hash.startsWith('#/settings') || hash.startsWith('#settings'))) {
-      const clean = hash.replace(/^#/, '').replace(/^\/(workspace\/)?settings-legacy/, '/settings');
-      render(clean);
-    }
+    const clean = hash.replace(/^#/, '').replace(/^\/(workspace\/)?settings-legacy/, '/settings');
+    render(clean);
   }
 
   function setupKeyboardShortcuts() {

@@ -148,6 +148,7 @@ CATEGORY_TO_SECTION: Dict[str, str] = {
     "browser": "browser_automation",
     "terminal": "browser_automation",
     "openhands": "browser_automation",
+    "coworker": "browser_automation",
     # 08 Security & Compliance
     "host": "security_compliance",
     "governance": "security_compliance",
@@ -155,7 +156,7 @@ CATEGORY_TO_SECTION: Dict[str, str] = {
     "compliance": "security_compliance",
     "security": "security_compliance",
     # 09 Reports & Documents
-    # No legacy category yet.  New definitions will target this section.
+    "reports": "reports_documents",
     # 10 Notifications
     "communication": "notifications",
     "notifications": "notifications",

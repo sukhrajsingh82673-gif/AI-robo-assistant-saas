@@ -1,5 +1,6 @@
 /* ==========================================================================
-   URA Settings — one registry, one renderer, every suggestion is real.
+   URA Settings Control Centre — 16 sections, server source of truth,
+   one-time localStorage migration cache, presets, secrets, audit, export/import.
    Classic browser script: exposes window.URASettings.
    ========================================================================== */
 (function () {
@@ -8,14 +9,13 @@
   var C = window.URACore;
   if (!C) return;
 
-  var AC = window.AppRouter;
-
   var ACCENTS = [
     ['blue', '#0071e3'], ['indigo', '#5856d6'], ['purple', '#9d3fc4'],
     ['pink', '#d6246e'], ['orange', '#b85400'], ['green', '#1a7f37'],
     ['graphite', '#48484d']
   ];
 
+  // Quick-control UI cats (backwards compatible with legacy shell routes & suggestions)
   var CATS = [
     { id: 'appearance', icon: 'sun', name: 'Appearance', blurb: 'Theme, colour, size, motion and contrast.' },
     { id: 'language', icon: 'globe', name: 'Language and region', blurb: 'Language, time zone, dates, numbers and currency.' },
@@ -26,6 +26,38 @@
     { id: 'security', icon: 'shield', name: 'Security and privacy', blurb: 'Sign-in, sessions, audit retention and data region.' },
     { id: 'menu', icon: 'sliders', name: 'Menu and team', blurb: 'Hide screens and manage who has access.' }
   ];
+
+  var SECTION_ICONS = {
+    general_organization: 'globe',
+    companies: 'briefcase',
+    team_access: 'people',
+    ai_agents_employees: 'chip',
+    spending_budgets: 'dollar',
+    integrations: 'layers',
+    browser_automation: 'terminal',
+    security_compliance: 'shield',
+    reports_documents: 'file-text',
+    notifications: 'bell',
+    data_storage_backups: 'folder',
+    infrastructure_stack: 'activity',
+    billing_plan: 'dollar',
+    appearance_accessibility: 'sun',
+    audit_activity: 'lock',
+    advanced_danger: 'sliders'
+  };
+
+  // Alias routes so both /settings/<legacyCat> and /settings/<16sectionId> resolve cleanly
+  var ALIAS_TO_SECTION = {
+    appearance: 'appearance_accessibility',
+    language: 'general_organization',
+    ceo: 'ai_agents_employees',
+    ai: 'ai_agents_employees',
+    notifications: 'notifications',
+    reports: 'reports_documents',
+    security: 'security_compliance',
+    menu: 'team_access',
+    companies: 'companies'
+  };
 
   function deviceLang() {
     var lang = String(navigator.language || 'en').slice(0, 2).toLowerCase();
@@ -53,11 +85,7 @@
 
   function s(v, why) { return { value: v, why: why }; }
 
-  // ---------------------------------------------------------------------------
-  // Registry. Every item is rendered by the same generic renderer.
-  // ---------------------------------------------------------------------------
   var SET = [
-    // Appearance
     { key: 'theme', cat: 'appearance', label: 'Theme', hint: 'Light, dark or the same as your device.', type: 'seg',
       options: [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']],
       suggest: function () { return s('system', 'Following your device keeps the app comfortable day and night.'); } },
@@ -81,7 +109,6 @@
     { key: 'contrast', cat: 'appearance', label: 'Higher contrast', hint: 'Stronger borders and darker secondary text.', type: 'switch',
       suggest: function () { return s(false, 'The default palette already meets 4.5:1 contrast.'); } },
 
-    // Language and region
     { key: 'lang', cat: 'language', label: 'Language', hint: 'Menus, page titles and common buttons.', type: 'select',
       options: C.LANGS.map(function (l) { return [l[0], l[1]]; }),
       suggest: function (c) {
@@ -108,7 +135,6 @@
       options: [['company', 'Each company\'s own currency'], ['USD', 'US dollar'], ['INR', 'Indian rupee'], ['EUR', 'Euro'], ['GBP', 'Pound sterling'], ['AED', 'UAE dirham'], ['JPY', 'Japanese yen']],
       suggest: function () { return s('company', 'Each company shows its own currency, which avoids wrong conversions.'); } },
 
-    // AI CEO and autonomy
     { key: 'autonomy', cat: 'ceo', label: 'Autonomy', hint: 'What the CEO may do without asking you.', type: 'seg',
       options: [['ask', 'Ask me first'], ['balanced', 'Balanced'], ['auto', 'Mostly autonomous']],
       suggest: function () { return s('balanced', 'Balanced lets routine work run and asks you for risky or costly decisions.'); } },
@@ -122,7 +148,6 @@
       options: [['brief', 'Brief'], ['detailed', 'Detailed']],
       suggest: function () { return s('brief', 'Brief answers make the decision faster; ask for detail when you need it.'); } },
 
-    // Notifications
     { key: 'n_approvals', cat: 'notifications', label: 'Approvals', hint: 'When something waits for your decision.', type: 'switch',
       suggest: function () { return s(true, 'Approvals are the one thing only you can clear.'); } },
     { key: 'n_security', cat: 'notifications', label: 'Security', hint: 'High-risk findings and blocked actions.', type: 'switch',
@@ -134,7 +159,6 @@
     { key: 'quiet', cat: 'notifications', label: 'Quiet hours', hint: 'Hides the red badge from 22:00 to 07:00. Items still wait in the bell.', type: 'switch',
       suggest: function (c) { return s(c.spansCountries, c.spansCountries ? 'Your companies span time zones, so quiet hours protect your night.' : 'Your companies share a time zone, so a badge is useful around the clock.'); } },
 
-    // Reports
     { key: 'repFreq', cat: 'reports', label: 'Frequency', hint: 'How often the owner report is prepared.', type: 'seg',
       options: [['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly']],
       suggest: function () { return s('weekly', 'Weekly is enough to see profit move without inbox noise.'); } },
@@ -151,10 +175,6 @@
     { key: 'repSec', cat: 'reports', label: 'Include security', hint: 'Score, findings and blocked actions.', type: 'switch',
       suggest: function () { return s(false, 'Security detail belongs in its own screen unless you must forward it.'); } },
 
-    // Security and privacy
-    // Two-step is not a local preference: it is a real authenticator enrollment
-    // managed by the server. It is shown on the Security screen and set up in
-    // the deletion sheet, so there is no local switch here that could claim it.
     { key: 'session', cat: 'security', label: 'Stay signed in', hint: 'How long a session lasts before it asks again.', type: 'seg',
       options: [['15m', '15 min'], ['1h', '1 hour'], ['8h', '8 hours'], ['never', 'Until I sign out']],
       suggest: function () { return s('1h', 'One hour balances safety with not interrupting your work.'); } },
@@ -168,8 +188,42 @@
       suggest: function () { return s(true, 'The Terminal is how agents install tools, so keep it on unless policy forbids it.'); } }
   ];
 
-  var BY_KEY = {};
-  SET.forEach(function (item) { BY_KEY[item.key] = item; });
+  // Server Control Centre client state
+  var cc = {
+    loaded: false,
+    loading: false,
+    registry: null,
+    values: [],
+    byKey: {},
+    secretsByKey: {},
+    approvalsPending: {},
+    presets: null,
+    scopeType: 'company',
+    scopeId: '',
+    viewAll: false,
+    viewCoverage: false,
+    search: '',
+    filter: 'all', // all | changed | attention
+    activeSection: '',
+    historyByKey: {},
+    openHistoryKey: '',
+    exportPayload: '',
+    showImportBox: false,
+    importText: '',
+    importPreview: null,
+    enforcementReport: null,
+    antivirusStatus: null,
+    savedPresets: [],
+    lastError: '',
+    llmTestResult: null,
+    storageUsage: null
+  };
+  var _lastContainer = null;
+
+  function esc(v) { return C.escapeHtml(v); }
+  function icon(name, tone) {
+    return window.Icon ? window.Icon({ name: name || 'sliders', size: 16, tone: tone || 'accent' }) : '';
+  }
 
   function suggestions() {
     var c = ctx();
@@ -187,12 +241,49 @@
 
   function get(key) { return C.readSettings()[key]; }
 
+  async function persistUiKeyToServer(key, value) {
+    var mapped = C.toServerSetting ? C.toServerSetting(key, value) : null;
+    if (!mapped) return;
+    if (C.beginPendingWrite) C.beginPendingWrite(key);
+    try {
+      var cur = cc.byKey[mapped.key];
+      var expected = cur && cur.overridden_here ? Number(cur.version || 1) : 0;
+      var postBody = {
+        key: mapped.key,
+        value: mapped.value,
+        scope_type: mapped.scope_type,
+        expected_version: expected,
+        reason: 'Updated from Control Centre'
+      };
+      var res;
+      try {
+        res = await C.api('/api/settings/v2/values', { method: 'POST', body: postBody });
+      } catch (err) {
+        if (err && (err.status === 409 || String(err.code || '') === 'VERSION_CONFLICT')) {
+          var fresh = await C.api('/api/settings/v2/effective?key=' + encodeURIComponent(mapped.key) + '&scope=' + encodeURIComponent(mapped.scope_type));
+          var fSet = fresh && fresh.setting;
+          postBody.expected_version = fSet && fSet.overridden_here ? Number(fSet.version || 0) : 0;
+          res = await C.api('/api/settings/v2/values', { method: 'POST', body: postBody });
+        } else {
+          throw err;
+        }
+      }
+      if (res && res.result) {
+        cc.byKey[mapped.key] = Object.assign({}, cc.byKey[mapped.key] || {}, res.result, { overridden_here: true });
+      }
+    } catch (e) { /* leave cache working while keeping honest error on explicit Control Centre saves */ }
+    finally {
+      if (C.endPendingWrite) C.endPendingWrite(key);
+    }
+  }
+
   function set(key, value) {
     var patch = {};
     patch[key] = value;
     C.saveSettings(patch);
     apply();
     document.dispatchEvent(new CustomEvent('ura:settings', { detail: { key: key, value: value } }));
+    persistUiKeyToServer(key, value);
   }
 
   function apply() {
@@ -232,6 +323,15 @@
     C.saveSettings(patch);
     apply();
     document.dispatchEvent(new CustomEvent('ura:settings', { detail: { all: keys } }));
+    if (C.toServerSetting) {
+      var changes = keys.map(function (k) { return C.toServerSetting(k, patch[k]); }).filter(Boolean);
+      if (changes.length) {
+        C.api('/api/settings/v2/values/bulk', {
+          method: 'POST',
+          body: { changes: changes, reason: 'Applied Control Centre suggestions' }
+        }).then(function () { loadServerState(true); }).catch(function () {});
+      }
+    }
     C.toast(keys.length + ' suggestion' + (keys.length === 1 ? '' : 's') + ' applied', 'success');
   }
 
@@ -244,12 +344,104 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Rendering
+  // Server state loader (registry, 322 settings, secrets metadata, presets, approvals)
   // ---------------------------------------------------------------------------
-  function esc(v) { return C.escapeHtml(v); }
+  function isSettingsRouteActive() {
+    return !!document.getElementById('view-settings')?.classList.contains('active') || /^#\/settings(\/|$)/.test(window.location.hash || '');
+  }
 
+  async function loadServerState(silent) {
+    var wantExtras = !!silent || (isSettingsRouteActive() && !cc.extrasLoaded);
+    if (cc.loading) {
+      if (silent || wantExtras || !cc.loaded) cc.reloadPending = true;
+      return;
+    }
+    cc.loading = true;
+    try {
+      var fetchSeq = C.currentSettingsSeq ? C.currentSettingsSeq() : 0;
+      var regPromise = cc.registry ? Promise.resolve({ registry: cc.registry }) : C.api('/api/settings/v2/registry');
+      var valUrl = '/api/settings/v2/values';
+      if (cc.scopeType === 'department' && cc.scopeId) valUrl += '?department_id=' + encodeURIComponent(cc.scopeId) + '&scope=department';
+      else if (cc.scopeType === 'agent' && cc.scopeId) valUrl += '?agent_id=' + encodeURIComponent(cc.scopeId) + '&scope=agent';
+      var valPromise = (C.syncFromServer && !cc.scopeId)
+        ? C.syncFromServer(false).then(function (arr) {
+            return Array.isArray(arr) ? { settings: arr } : C.api(valUrl);
+          })
+        : C.api(valUrl);
+
+      var coreArr = await Promise.all([regPromise, valPromise]);
+      var regRes = coreArr[0], valRes = coreArr[1];
+      if (regRes && regRes.registry) cc.registry = regRes.registry;
+      if (valRes && Array.isArray(valRes.settings)) {
+        cc.values = valRes.settings;
+        cc.byKey = {};
+        valRes.settings.forEach(function (v) { cc.byKey[v.key] = v; });
+        if (C.applyServerValuesToCache && !cc.scopeId) C.applyServerValuesToCache(valRes.settings, fetchSeq);
+        cc.loaded = true;
+      }
+      if (_lastContainer && isSettingsRouteActive()) {
+        render(_lastContainer, (window.URAScreens && window.URAScreens.settingsCategory()) || '');
+      }
+
+      if (wantExtras || isSettingsRouteActive()) {
+        var extraArr = await Promise.all([
+          C.api('/api/settings/v2/secrets').catch(function () { return { secrets: [] }; }),
+          C.api('/api/settings/v2/presets').catch(function () { return null; }),
+          C.api('/api/settings/v2/approvals?status=PENDING').catch(function () { return { approvals: [] }; }),
+          C.api('/api/settings/v2/enforcement-report?verify=0').catch(function () { return null; }),
+          C.api('/api/settings/v2/antivirus-status').catch(function () { return null; }),
+          C.api('/api/settings/v2/saved-presets').catch(function () { return { saved_presets: [] }; }),
+          (!cc.storageUsage && isSettingsRouteActive())
+            ? C.api('/api/records/folders').catch(function () { return null; })
+            : Promise.resolve(null)
+        ]);
+        var secRes = extraArr[0], preRes = extraArr[1], appRes = extraArr[2], enRes = extraArr[3], avRes = extraArr[4], savRes = extraArr[5], st = extraArr[6];
+        cc.extrasLoaded = true;
+        if (enRes && enRes.summary) cc.enforcementReport = enRes;
+        if (avRes && avRes.mode) cc.antivirusStatus = avRes;
+        if (savRes && Array.isArray(savRes.saved_presets)) cc.savedPresets = savRes.saved_presets;
+        if (secRes) {
+          cc.secretsByKey = {};
+          if (Array.isArray(secRes.secrets)) {
+            secRes.secrets.forEach(function (sec) { cc.secretsByKey[sec.name] = sec; });
+          }
+        }
+        if (preRes && preRes.presets) cc.presets = preRes.presets;
+        if (appRes) {
+          cc.approvalsPending = {};
+          if (Array.isArray(appRes.approvals)) {
+            appRes.approvals.forEach(function (a) { cc.approvalsPending[a.key] = a; });
+          }
+        }
+        if (st && st.usage) cc.storageUsage = st.usage;
+        if (_lastContainer && isSettingsRouteActive()) {
+          render(_lastContainer, (window.URAScreens && window.URAScreens.settingsCategory()) || '');
+        }
+      }
+    } catch (e) {
+      // Unauthenticated or transient offline; shell handles sign-in state
+    } finally {
+      cc.loading = false;
+      if (cc.reloadPending) {
+        cc.reloadPending = false;
+        setTimeout(function () { loadServerState(isSettingsRouteActive()); }, 0);
+      }
+    }
+  }
+
+  document.addEventListener('ura:settings-hydrated', function () {
+    if (_lastContainer && document.getElementById('view-settings')?.classList.contains('active')) {
+      render(_lastContainer, (window.URAScreens && window.URAScreens.settingsCategory()) || '');
+    }
+  });
+
+  // Boot initial server migration + hydration immediately when script loads
+  setTimeout(function () { loadServerState(false); }, 0);
+
+  // ---------------------------------------------------------------------------
+  // Rendering helpers (Quick controls + Full 16-section server registry controls)
+  // ---------------------------------------------------------------------------
   function control(item, value, sug) {
-    var isSuggested = String(value) === String(sug.value);
     if (item.type === 'seg') {
       return '<div class="ura-seg" role="group" aria-label="' + esc(item.label) + '">' +
         item.options.map(function (opt) {
@@ -287,84 +479,358 @@
       ' <button type="button" class="ura-link-btn" data-set="' + esc(item.key) + '" data-value="' + esc(sug.value) + '">Use this</button></span></div>';
   }
 
-  function icon(name) {
-    return window.Icon ? window.Icon({ name: name, size: 16, tone: 'accent' }) : '';
+  function serverControl(st) {
+    if (st.secret) {
+      var secMeta = cc.secretsByKey[st.key] || st.secret_metadata || {};
+      var badge = secMeta.configured
+        ? '<span class="ura-badge enforced">Set (••••' + esc(secMeta.last4 || '****') + ')</span>'
+        : '<span class="ura-badge">Not set</span>';
+      return '<div class="ura-cc-secret">' +
+        badge +
+        '<input class="ura-input" type="password" autocomplete="new-password" placeholder="Enter new key…" aria-label="' + esc(st.label) + '" data-cc-secret-input="' + esc(st.key) + '" style="max-width:190px;">' +
+        '<button type="button" class="ura-btn small primary" data-cc-secret-save="' + esc(st.key) + '">Save key</button>' +
+      '</div>';
+    }
+    if (st.locked_by_platform || st.read_only) {
+      return '<div style="display:flex;align-items:center;gap:6px;">' +
+        '<span class="ura-badge locked">Locked by platform (read-only)</span>' +
+      '</div>';
+    }
+    if (st.status === 'action') {
+      return '<button type="button" class="ura-btn danger small" data-cc-action="' + esc(st.action_id || st.key) + '">Run action</button>';
+    }
+    if (st.type === 'toggle') {
+      var on = !!st.value;
+      return '<button type="button" class="ura-switch" role="switch" aria-checked="' + on + '" aria-label="' + esc(st.label) + '" data-cc-toggle="' + esc(st.key) + '"></button>';
+    }
+    var opts = (st.validation && Array.isArray(st.validation.options) && st.validation.options) || [];
+    if ((st.type === 'select' || st.type === 'radio') && opts.length) {
+      if (opts.length <= 3) {
+        return '<div class="ura-seg" role="group" aria-label="' + esc(st.label) + '">' +
+          opts.map(function (o) {
+            var active = String(st.value) === String(o);
+            return '<button type="button" class="' + (active ? 'is-on' : '') + '" data-cc-set="' + esc(st.key) + '" data-value="' + esc(String(o)) + '">' + esc(String(o)) + '</button>';
+          }).join('') + '</div>';
+      }
+      return '<select class="ura-select" aria-label="' + esc(st.label) + '" data-cc-select="' + esc(st.key) + '">' +
+        opts.map(function (o) {
+          return '<option value="' + esc(String(o)) + '"' + (String(st.value) === String(o) ? ' selected' : '') + '>' + esc(String(o)) + '</option>';
+        }).join('') + '</select>';
+    }
+    if (st.type === 'number' || st.type === 'currency' || st.type === 'slider') {
+      return '<div style="display:flex;gap:6px;align-items:center;">' +
+        '<input class="ura-input" type="number" value="' + esc(st.value !== undefined && st.value !== null ? st.value : '') + '" aria-label="' + esc(st.label) + '" data-cc-input="' + esc(st.key) + '" style="max-width:130px;">' +
+        '<button type="button" class="ura-btn small" data-cc-save="' + esc(st.key) + '">Save</button>' +
+      '</div>';
+    }
+    var txtVal = Array.isArray(st.value) ? st.value.join(', ') : (st.value !== undefined && st.value !== null ? String(st.value) : '');
+    return '<div style="display:flex;gap:6px;align-items:center;">' +
+      '<input class="ura-input" type="text" value="' + esc(txtVal) + '" aria-label="' + esc(st.label) + '" data-cc-input="' + esc(st.key) + '" data-is-list="' + (st.type === 'multiselect' ? '1' : '0') + '" style="max-width:210px;">' +
+      '<button type="button" class="ura-btn small" data-cc-save="' + esc(st.key) + '">Save</button>' +
+    '</div>';
   }
 
-  function renderHub(container) {
-    var counts = {};
-    SET.forEach(function (item) { counts[item.cat] = (counts[item.cat] || 0) + 1; });
-    container.innerHTML =
-      '<div class="ura-page-head">' +
-        '<div><div class="ura-eyebrow">Workspace</div><h1 class="ura-title">Settings</h1>' +
-        '<p class="ura-subtitle">Every setting explains itself and shows the value we recommend.</p></div>' +
-        '<div class="ura-head-actions"><button class="ura-btn" type="button" data-use-all="all">' + icon('sparkles') + 'Use all suggestions</button></div>' +
+  function formatValBrief(st, val) {
+    if (st.secret || st.sensitive) return '••••••••';
+    if (val === undefined || val === null || val === '') return '—';
+    if (Array.isArray(val)) return val.length ? val.join(', ') : '—';
+    return String(val);
+  }
+
+  function renderServerSettingRow(st) {
+    var pending = cc.approvalsPending[st.key];
+    var isPlatformLocked = !!st.locked_by_platform || st.enforcement_status === 'LOCKED_BY_PLATFORM';
+    var badgeText = st.badge_label || (
+      isPlatformLocked ? 'Locked by platform'
+        : (st.enforced ? 'Enforced' : (st.status === 'action' ? 'Action' : 'Saved but not applied yet'))
+    );
+    var statusBadge = isPlatformLocked
+      ? '<span class="ura-badge locked" data-cc-status="LOCKED_BY_PLATFORM">' + esc(badgeText) + '</span>'
+      : (st.enforced
+          ? '<span class="ura-badge enforced" data-cc-status="ENFORCED">' + esc(badgeText) + '</span>'
+          : (st.status === 'action'
+              ? '<span class="ura-badge" data-cc-status="ACTION">' + esc(badgeText) + '</span>'
+              : '<span class="ura-badge not-applied" data-cc-status="NOT_APPLIED">' + esc(badgeText) + '</span>'));
+    var approvalBadge = pending
+      ? '<span class="ura-badge waiting" data-cc-waiting="' + esc(st.key) + '">Waiting for owner</span>'
+      : '';
+    var waitingTargetBadge = (!st.enforced && !isPlatformLocked && st.waiting_on_prompt)
+      ? '<span class="ura-badge" title="' + esc(st.waiting_reason || '') + '">Target: ' + esc(st.waiting_on_prompt) + '</span>'
+      : '';
+    var effDisplay = formatValBrief(st, st.value);
+    var defDisplay = formatValBrief(st, st.default);
+    var sugDisplay = st.secret ? '••••••••' : (st.suggestion !== null && st.suggestion !== undefined && st.suggestion !== '' ? String(st.suggestion) : defDisplay);
+    var scopes = Array.isArray(st.allowed_scopes) ? st.allowed_scopes.join(' > ') : (st.source_scope || 'company');
+    var whenStr = st.updated_at && C.timeAgo ? C.timeAgo(Number(st.updated_at) * 1000) : '';
+    var prevDisplay = st.has_previous ? formatValBrief(st, st.previous_value) : '';
+    var histHtml = '';
+    if (cc.openHistoryKey === st.key) {
+      var evts = cc.historyByKey[st.key] || [];
+      histHtml = '<div class="ura-cc-history">' +
+        (evts.length
+          ? evts.slice(0, 6).map(function (ev) {
+              return '<div><b>' + esc(ev.actor || 'user') + '</b> · ' + esc(ev.scope_type || '') + ' · ' + esc(ev.reason || ev.approval_status || '') + '</div>';
+            }).join('')
+          : '<div>No changes recorded in audit ledger yet.</div>') +
+      '</div>';
+    }
+
+    return '<div class="ura-setting-row" data-cc-setting="' + esc(st.key) + '">' +
+      '<div class="sl">' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">' +
+          '<b>' + esc(st.label || st.key) + '</b>' +
+          statusBadge + waitingTargetBadge + approvalBadge +
+        '</div>' +
+        '<div class="sh">What this does: ' + esc(st.description || st.hint || st.key) + '</div>' +
+        '<div class="ura-suggest">' + icon('sparkles') + '<span><b>Suggested for new user:</b> ' + esc(sugDisplay) +
+          (st.hint ? ' · ' + esc(st.hint) : '') + '</span></div>' +
+        '<div class="ura-cc-meta-line">' +
+          '<span>Effective: <b>' + esc(effDisplay) + '</b></span>' +
+          '<span>· Source: <b>' + esc(st.source_scope || 'default') + '</b>' + (st.source_id ? ' (' + esc(st.source_id) + ')' : '') + '</span>' +
+          (st.updated_by ? '<span>· Changed by: <b>' + esc(st.updated_by) + '</b>' + (whenStr ? ' (' + esc(whenStr) + ')' : '') + '</span>' : '') +
+          (prevDisplay ? '<span>· Before: <b>' + esc(prevDisplay) + '</b></span>' : '') +
+        '</div>' +
+        '<div class="ura-cc-meta-line">' +
+          '<span>Default: <b>' + esc(defDisplay) + '</b></span>' +
+          '<span>· Allowed scopes: <b>' + esc(scopes) + '</b></span>' +
+          '<span>· Editable by: <b>' + esc(st.editable_by || 'OWNER') + '</b></span>' +
+          '<span>· Approval: <b>' + (st.requires_approval ? 'Required' : 'No') + '</b></span>' +
+          '<span class="ura-cc-row-actions">' +
+            (!st.secret && st.status !== 'action' && !isPlatformLocked ? '<button type="button" class="ura-btn plain small" data-cc-reset="' + esc(st.key) + '">Reset</button>' : '') +
+            (st.has_previous && !st.secret && !isPlatformLocked ? '<button type="button" class="ura-btn plain small" data-cc-reset-prev="' + esc(st.key) + '">Reset to previous</button>' : '') +
+            '<button type="button" class="ura-btn plain small" data-cc-history="' + esc(st.key) + '">History</button>' +
+          '</span>' +
+        '</div>' +
+        histHtml +
       '</div>' +
-      '<div class="ura-settings-layout"><div class="ura-settings-nav" role="tablist">' +
-        CATS.map(function (cat) {
-          return '<button type="button" data-settings-cat="' + cat.id + '">' +
-            (window.Icon ? window.Icon({ name: cat.icon, size: 17, tone: 'accent' }) : '') +
-            '<span><b>' + esc(cat.name) + '</b><small>' + (cat.id === 'companies' ? '1 login = 1 company' : (counts[cat.id] || 0) + ' settings') + '</small></span></button>';
-        }).join('') +
-      '</div><div class="ura-settings-body"><div class="ura-card">' +
-        '<h2 style="margin:0 0 4px;font-size:1rem;">Start here</h2>' +
-        '<p style="margin:0 0 12px;color:var(--ura-fg-2);font-size:12.5px;">New here? Read the blue tip under each setting. It explains the change in plain words and offers the value we recommend.</p>' +
-        '<div class="ura-grid k2">' +
-          CATS.map(function (cat) {
-            return '<button type="button" class="ura-row" style="border:0;background:transparent;text-align:start;width:100%;padding:10px 2px;" data-settings-cat="' + cat.id + '">' +
-              '<span class="ura-nav-icon">' + (window.Icon ? window.Icon({ name: cat.icon, size: 18, tone: 'accent' }) : '') + '</span>' +
-              '<span class="rt"><b>' + esc(cat.name) + '</b><small>' + esc(cat.blurb) + '</small></span>' +
-              '<span class="ura-nav-icon">' + (window.Icon ? window.Icon({ name: 'chevron-right', size: 16, tone: 'muted' }) : '') + '</span></button>';
-          }).join('') +
-        '</div></div></div></div>';
+      '<div class="sc">' + serverControl(st) + '</div>' +
+    '</div>';
   }
 
-  function renderCategory(container, catId) {
-    var cat = CATS.filter(function (c) { return c.id === catId; })[0];
-    if (!cat) { renderHub(container); return; }
-    if (catId === 'menu') { renderMenu(container, cat); return; }
-    if (catId === 'companies') { renderCompanies(container, cat); return; }
+  function renderAntivirusBanner() {
+    var av = cc.antivirusStatus;
+    if (!av) return '';
+    var cls = av.truth_status === 'PARTIAL' ? 'partial' : (av.truth_status === 'LIVE_VERIFIED' ? 'enforced' : 'not-applied');
+    return '<div class="ura-suggest" style="margin-bottom:12px;">' + icon('shield') +
+      '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">' +
+        '<b>Upload Antivirus:</b>' +
+        '<span class="ura-badge ' + cls + '" data-cc-antivirus-badge="' + esc(av.truth_status || '') + '">' + esc(av.truth_status || 'NOT_CONFIGURED') + '</span>' +
+        '<span>' + esc(av.label || av.mode || 'Not configured') + '</span>' +
+        (av.warning ? '<span style="color:var(--ura-fg-3);">· ' + esc(av.warning) + '</span>' : '') +
+      '</div></div>';
+  }
 
+  function renderCoveragePage() {
+    var er = cc.enforcementReport;
+    if (!er || !er.summary) {
+      return '<div class="ura-card"><h2 style="margin:0 0 8px;font-size:1rem;">Control Coverage Report</h2><p style="color:var(--ura-fg-2);">Loading enforcement metrics from /api/settings/v2/enforcement-report…</p></div>';
+    }
+    var sum = er.summary;
+    var sectionsMeta = (cc.registry && cc.registry.sections) || [];
+    var sectionNames = {};
+    sectionsMeta.forEach(function (s) { sectionNames[s.id] = (s.num ? s.num + ' · ' : '') + s.name; });
+    var bySec = er.by_section || {};
+    var waiting = er.waiting_on_prompt_counts || {};
+    return '<div class="ura-card" data-cc-coverage-page="1">' +
+      '<h2 style="margin:0 0 6px;font-size:1.05rem;">Control Coverage Report</h2>' +
+      '<p style="margin:0 0 12px;color:var(--ura-fg-2);font-size:12.5px;">Live breakdown matching <code>/api/settings/v2/enforcement-report</code>. Ratchet max not-applied baseline: <b>' + esc(String(er.not_applied_baseline_max || 0)) + '</b>.</p>' +
+      '<div class="ura-cc-meta-line" style="margin-bottom:12px;font-size:12px;">' +
+        '<span class="ura-badge">Total: ' + esc(String(sum.total_count || 0)) + '</span>' +
+        '<span class="ura-badge enforced">Enforced: ' + esc(String(sum.enforced_count || 0)) + '</span>' +
+        '<span class="ura-badge not-applied">Saved but not applied yet: ' + esc(String(sum.not_applied_count || 0)) + '</span>' +
+        '<span class="ura-badge">Action: ' + esc(String(sum.action_count || 0)) + '</span>' +
+        '<span class="ura-badge locked">Locked by platform: ' + esc(String(sum.locked_by_platform_count || 0)) + '</span>' +
+        Object.keys(waiting).sort().map(function (p) {
+          return '<span class="ura-badge">' + esc(p) + ': ' + esc(String(waiting[p])) + ' queued</span>';
+        }).join('') +
+      '</div>' +
+      '<div class="ura-cc-preset-wrap"><table class="ura-cc-preset-table"><thead><tr><th>Section</th><th>Total</th><th>Enforced</th><th>Not applied yet</th><th>Action</th><th>Locked by platform</th></tr></thead><tbody>' +
+        Object.keys(bySec).map(function (sid) {
+          var b = bySec[sid];
+          return '<tr><td><b>' + esc(sectionNames[sid] || sid) + '</b></td><td>' + esc(String(b.total)) + '</td><td>' + esc(String(b.enforced)) + '</td><td>' + esc(String(b.not_applied)) + '</td><td>' + esc(String(b.action)) + '</td><td>' + esc(String(b.locked_by_platform)) + '</td></tr>';
+        }).join('') +
+      '</tbody></table></div>' +
+    '</div>';
+  }
+
+  function renderPresetAndProviderTools() {
+    var tableRows = (cc.presets && cc.presets.table) || [
+      { control: 'Parallel agents', low: 2, medium: 5, high: 10 },
+      { control: 'Self-check rounds', low: 0, medium: 1, high: 2 },
+      { control: 'Research depth (sources)', low: 3, medium: 8, high: 15 },
+      { control: 'Retries per step', low: 1, medium: 2, high: 3 },
+      { control: 'Speed vs quality', low: 'speed', medium: 'balanced', high: 'quality' },
+      { control: 'Creativity', low: 0.2, medium: 0.5, high: 0.8 },
+      { control: 'Answer length', low: 'brief', medium: 'balanced', high: 'detailed' },
+      { control: 'Tool breadth', low: 'minimal', medium: 'standard', high: 'full' }
+    ];
+    var activePreset = (cc.presets && cc.presets.active_preset) || (cc.byKey.agent_behavior_preset && cc.byKey.agent_behavior_preset.value) || 'medium';
+    var llmHtml = cc.llmTestResult
+      ? '<div class="ura-suggest ' + (cc.llmTestResult.ok ? 'ok' : '') + '" style="margin-top:8px;">' +
+          icon(cc.llmTestResult.ok ? 'check-circle' : 'alert-triangle') +
+          '<span><b>' + esc(cc.llmTestResult.provider || 'LLM') + ' / ' + esc(cc.llmTestResult.model || 'none') + ':</b> ' +
+          (cc.llmTestResult.ok ? 'Connected' : esc(cc.llmTestResult.error || 'Not configured')) +
+          ' · Latency: ' + esc(String(cc.llmTestResult.latency_ms || 0)) + ' ms' +
+          ' · Remaining quota: ' + esc(cc.llmTestResult.remaining_quota ? JSON.stringify(cc.llmTestResult.remaining_quota) : 'Not reported by provider') +
+          '</span></div>'
+      : '';
+    var savedHtml = '<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--ura-line-2);">' +
+      '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px;">' +
+        '<b style="font-size:12.5px;">Saved Presets:</b>' +
+        '<input type="text" class="ura-input" placeholder="Preset name…" data-cc-saved-name="1" style="max-width:170px;">' +
+        '<button type="button" class="ura-btn small" data-cc-save-preset="1">Save current preset</button>' +
+      '</div>' +
+      (cc.savedPresets && cc.savedPresets.length
+        ? '<div style="display:flex;flex-wrap:wrap;gap:6px;">' + cc.savedPresets.map(function (sp) {
+            return '<span class="ura-badge">' + esc(sp.name) + ' (' + esc(String(sp.key_count || 0)) + ') ' +
+              '<button type="button" class="ura-link-btn" data-cc-apply-saved-preset="' + esc(sp.preset_id) + '">Apply</button> ' +
+              '<button type="button" class="ura-link-btn" data-cc-del-saved-preset="' + esc(sp.preset_id) + '">Delete</button>' +
+            '</span>';
+          }).join('') + '</div>'
+        : '<div style="font-size:12px;color:var(--ura-fg-3);">No saved custom presets yet.</div>') +
+    '</div>';
+
+    return '<div class="ura-card" style="margin-bottom:14px;">' +
+      '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">' +
+        '<div><h2 style="margin:0;font-size:1rem;">Agent Behaviour Levels (Low / Medium / High)</h2>' +
+        '<p style="margin:2px 0 0;font-size:12px;color:var(--ura-fg-2);">Active preset: <b>' + esc(activePreset) + '</b>. Apply a tier, trigger Safe mode, or save a custom snapshot.</p></div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+          ['low', 'medium', 'high'].map(function (lvl) {
+            return '<button type="button" class="ura-btn small ' + (activePreset === lvl ? 'primary' : '') + '" data-cc-preset="' + lvl + '">Apply ' + lvl.charAt(0).toUpperCase() + lvl.slice(1) + '</button>';
+          }).join('') +
+          '<button type="button" class="ura-btn small danger" data-cc-safe-mode="1">Safe mode</button>' +
+          '<button type="button" class="ura-btn small" data-cc-llm-test="1">' + icon('zap') + 'Test connection (1 token)</button>' +
+        '</div>' +
+      '</div>' +
+      llmHtml +
+      '<div class="ura-cc-preset-wrap"><table class="ura-cc-preset-table"><thead><tr><th>Control</th><th>Low</th><th>Medium</th><th>High</th></tr></thead><tbody>' +
+        tableRows.map(function (r) {
+          return '<tr><td><b>' + esc(r.control) + '</b></td><td>' + esc(String(r.low)) + '</td><td>' + esc(String(r.medium)) + '</td><td>' + esc(String(r.high)) + '</td></tr>';
+        }).join('') +
+      '</tbody></table></div>' +
+      savedHtml +
+    '</div>';
+  }
+
+  function filteredServerSettings(sectionId) {
+    var list = cc.values.slice();
+    if (!cc.viewAll && !cc.search.trim() && cc.filter === 'all' && sectionId) {
+      list = list.filter(function (st) { return st.section === sectionId; });
+    }
+    var q = cc.search.trim().toLowerCase();
+    if (q) {
+      list = list.filter(function (st) {
+        return (st.key || '').toLowerCase().includes(q) ||
+          (st.label || '').toLowerCase().includes(q) ||
+          (st.description || '').toLowerCase().includes(q) ||
+          (st.category || '').toLowerCase().includes(q);
+      });
+    }
+    if (cc.filter === 'changed') {
+      list = list.filter(function (st) { return !!st.overridden_here; });
+    } else if (cc.filter === 'attention') {
+      list = list.filter(function (st) {
+        return !!cc.approvalsPending[st.key] || st.status === 'action' || !st.enforced || st.risk === 'CRITICAL';
+      });
+    }
+    return list;
+  }
+
+  function renderToolbar(totalVisible, appliedCount, notAppliedCount) {
+    var expBox = cc.exportPayload
+      ? '<textarea class="ura-cc-export-box" readonly data-cc-export-preview="1">' + esc(cc.exportPayload) + '</textarea>'
+      : '';
+    var diffHtml = cc.importPreview && Array.isArray(cc.importPreview.changes)
+      ? '<div class="ura-cc-preset-wrap" data-cc-import-diff="1"><table class="ura-cc-preset-table"><thead><tr><th>Key</th><th>Scope</th><th>Current</th><th>New</th><th>Approval</th></tr></thead><tbody>' +
+          cc.importPreview.changes.map(function (ch) {
+            return '<tr><td><b>' + esc(ch.key) + '</b></td><td>' + esc(ch.scope_type) + '</td><td>' + esc(String(ch.current_value)) + '</td><td>' + esc(String(ch.new_value)) + '</td><td>' + (ch.requires_approval ? 'Required' : 'No') + '</td></tr>';
+          }).join('') +
+        '</tbody></table></div>'
+      : '';
+    var impBox = cc.showImportBox
+      ? '<div class="ura-card" style="margin-bottom:12px;">' +
+          '<b>Import Settings JSON (secrets excluded · preview diff before applying)</b>' +
+          '<textarea class="ura-cc-export-box" data-cc-import-text="1" placeholder=\'{"settings":{"app_theme":"dark"}}\'>' + esc(cc.importText || '') + '</textarea>' +
+          diffHtml +
+          '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">' +
+            '<button type="button" class="ura-btn small" data-cc-import-preview="1">Preview diff</button>' +
+            '<button type="button" class="ura-btn small primary" data-cc-import-apply="1">Apply JSON</button>' +
+            '<button type="button" class="ura-btn small" data-cc-import-cancel="1">Cancel</button>' +
+          '</div>' +
+        '</div>'
+      : '';
+    var errBanner = cc.lastError
+      ? '<div class="ura-cc-error-banner" role="alert" data-cc-error-banner="1"><span><b>Action blocked:</b> ' + esc(cc.lastError) + '</span>' +
+          '<button type="button" class="ura-btn plain small" data-cc-dismiss-error="1">Dismiss</button></div>'
+      : '';
+    var scopeIdBox = (cc.scopeType === 'department' || cc.scopeType === 'agent')
+      ? '<input type="text" class="ura-input" placeholder="' + esc(cc.scopeType) + ' ID…" value="' + esc(cc.scopeId || '') + '" aria-label="Target scope ID" data-cc-scope-id="1" style="max-width:130px;">'
+      : '';
+
+    return '<div class="ura-cc-toolbar">' +
+      '<input type="search" class="ura-input ura-cc-search" placeholder="Search all ' + totalVisible + ' settings…" value="' + esc(cc.search) + '" aria-label="Search settings" data-cc-search="1">' +
+      '<div class="ura-cc-filters">' +
+        '<button type="button" class="ura-btn small ' + (cc.filter === 'all' && !cc.viewAll && !cc.viewCoverage ? 'primary' : '') + '" data-cc-filter="all">Section</button>' +
+        '<button type="button" class="ura-btn small ' + (cc.viewAll && !cc.viewCoverage ? 'primary' : '') + '" data-cc-view="all">All ' + totalVisible + '</button>' +
+        '<button type="button" class="ura-btn small ' + (cc.viewCoverage ? 'primary' : '') + '" data-cc-view="coverage">Control coverage</button>' +
+        '<button type="button" class="ura-btn small ' + (cc.filter === 'changed' ? 'primary' : '') + '" data-cc-filter="changed">Changed from default</button>' +
+        '<button type="button" class="ura-btn small ' + (cc.filter === 'attention' ? 'primary' : '') + '" data-cc-filter="attention">Needs attention</button>' +
+        '<select class="ura-select" aria-label="Setting scope" data-cc-scope="1">' +
+          ['company', 'organization', 'department', 'agent', 'user'].map(function (sc) {
+            return '<option value="' + sc + '"' + (cc.scopeType === sc ? ' selected' : '') + '>Scope: ' + sc + '</option>';
+          }).join('') +
+        '</select>' + scopeIdBox +
+        '<button type="button" class="ura-btn small danger" data-cc-safe-mode="1">Safe mode</button>' +
+        '<button type="button" class="ura-btn small" data-cc-export="1">Export JSON</button>' +
+        '<button type="button" class="ura-btn small" data-cc-import="1">Import JSON</button>' +
+        '<a class="ura-btn small plain" href="#/settings-legacy">Legacy console</a>' +
+      '</div>' +
+    '</div>' +
+    '<div style="font-size:12px;color:var(--ura-fg-2);margin-bottom:10px;">' +
+      '<b>' + totalVisible + ' settings</b> across 16 sections · ' +
+      '<span>' + appliedCount + ' live-enforced</span> · ' +
+      '<span>' + notAppliedCount + ' saved but not applied yet</span>' +
+    '</div>' + renderAntivirusBanner() + errBanner + expBox + impBox;
+  }
+
+  function renderQuickCardsForAlias(catId) {
+    var cat = CATS.filter(function (c) { return c.id === catId; })[0];
+    if (!cat) return '';
+    if (catId === 'menu') return renderMenuBlock();
+    if (catId === 'companies') return renderCompaniesBlock();
     var current = C.readSettings();
     var sug = suggestions();
     var items = SET.filter(function (item) { return item.cat === catId; });
+    if (!items.length) return '';
     var done = allApplied(catId);
-
-    container.innerHTML =
-      '<div class="ura-page-head">' +
-        '<div><button type="button" class="ura-btn plain small" data-settings-cat="">' + (window.Icon ? window.Icon({ name: 'chevron-left', size: 15, tone: 'muted' }) : '') + 'Settings</button>' +
-        '<h1 class="ura-title" style="margin-top:6px;">' + esc(cat.name) + '</h1>' +
-        '<p class="ura-subtitle">' + esc(cat.blurb) + '</p></div>' +
-        '<div class="ura-head-actions"><button class="ura-btn' + (done ? '' : ' primary') + '" type="button" data-use-all="' + catId + '"' + (done ? ' disabled' : '') + '>' +
-        icon('sparkles') + (done ? 'All suggestions applied' : 'Use all ' + items.length + ' suggestions') + '</button></div>' +
+    return '<div class="ura-card" style="margin-bottom:14px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">' +
+        '<div><h2 style="margin:0;font-size:1rem;">Quick Preferences — ' + esc(cat.name) + '</h2></div>' +
+        '<button class="ura-btn' + (done ? '' : ' primary') + ' small" type="button" data-use-all="' + esc(catId) + '"' + (done ? ' disabled' : '') + '>' +
+          icon('sparkles') + (done ? 'All suggestions applied' : 'Use all ' + items.length + ' suggestions') + '</button>' +
       '</div>' +
-      '<div class="ura-card">' + items.map(function (item) {
+      items.map(function (item) {
         var value = current[item.key];
         var itemSug = sug[item.key];
         return '<div class="ura-setting-row"><div class="sl"><b>' + esc(item.label) + '</b><div class="sh">' + esc(item.hint) + '</div>' +
           suggestionBox(item, value, itemSug) + '</div><div class="sc">' + control(item, value, itemSug) + '</div></div>';
-      }).join('') + '</div>';
+      }).join('') +
+    '</div>';
   }
 
-  function renderCompanies(container, cat) {
+  function renderCompaniesBlock() {
     var active = C.activeCompany();
     var body = active
       ? '<div class="ura-row"><div class="rt"><b>' + esc(active.name || 'Company') + '</b><small>Status: ' + esc(active.status || 'DRAFT') + ' · ' + esc(active.company_type || 'NEW') + '</small></div>' +
         '<button type="button" class="ura-btn" onclick="window.navigateTo(\'/company/' + esc(active.id || active.company_id) + '/overview\')">Open Company Details</button></div>'
       : '<div style="font-size:13px;color:var(--ura-fg-2);">No company created yet. You can create one company for this login.</div>';
-    container.innerHTML =
-      '<div class="ura-page-head"><div><button type="button" class="ura-btn plain small" data-settings-cat="">' +
-        (window.Icon ? window.Icon({ name: 'chevron-left', size: 15, tone: 'muted' }) : '') + 'Settings</button>' +
-        '<h1 class="ura-title" style="margin-top:6px;">' + esc(cat.name) + '</h1>' +
-        '<p class="ura-subtitle">' + esc(cat.blurb) + '</p></div></div>' +
-      '<div class="ura-card">' +
-        '<h2 style="margin:0 0 6px;font-size:1rem;">One login = one company</h2>' +
-        '<p style="margin:0 0 12px;color:var(--ura-fg-2);font-size:13px;">One login owns one company — either created and built by ZONATA, or your existing real business connected here. Duplicate companies under the same login are blocked in the database.</p>' +
-        body +
-      '</div>';
+    return '<div class="ura-card" style="margin-bottom:14px;">' +
+      '<h2 style="margin:0 0 6px;font-size:1rem;">One login = one company</h2>' +
+      '<p style="margin:0 0 12px;color:var(--ura-fg-2);font-size:13px;">One login owns one company — either created and built by ZONATA, or your existing real business connected here.</p>' +
+      body + '</div>';
   }
 
-  function renderMenu(container, cat) {
+  function renderMenuBlock() {
     var current = C.readSettings();
     var hidden = Array.isArray(current.hidden) ? current.hidden : [];
     var screens = (window.URAScreens && window.URAScreens.NAV) ? window.URAScreens.NAV : [];
@@ -373,47 +839,406 @@
       return '<div class="ura-setting-row"><div class="sl"><b>' + esc(item.label) + '</b><div class="sh">' + esc(item.group) + ' screen</div></div>' +
         '<div class="sc"><button type="button" class="ura-switch" role="switch" aria-checked="' + visible + '" aria-label="Show ' + esc(item.label) + '" data-menu="' + esc(item.id) + '"></button></div></div>';
     }).join('');
-
     var host = null;
     try { host = (typeof state !== 'undefined' && state.host) || null; } catch (e) { host = null; }
-
-    container.innerHTML =
-      '<div class="ura-page-head"><div><button type="button" class="ura-btn plain small" data-settings-cat="">' +
-        (window.Icon ? window.Icon({ name: 'chevron-left', size: 15, tone: 'muted' }) : '') + 'Settings</button>' +
-        '<h1 class="ura-title" style="margin-top:6px;">' + esc(cat.name) + '</h1>' +
-        '<p class="ura-subtitle">' + esc(cat.blurb) + '</p></div></div>' +
-      '<div class="ura-grid k2" style="align-items:start;">' +
-        '<div class="ura-card"><h2 style="margin:0 0 6px;font-size:1rem;">Screens</h2>' +
-          '<p style="margin:0 0 8px;color:var(--ura-fg-2);font-size:12.5px;">Overview and Settings always stay visible. Hidden screens remain reachable by link and show a card that can restore them.</p>' +
-          rows + '</div>' +
-        '<div class="ura-card"><h2 style="margin:0 0 6px;font-size:1rem;">Team, Invitations & Active Sessions</h2>' +
-          '<p style="margin:0 0 12px;color:var(--ura-fg-2);font-size:12.5px;">Human teammates invite and authenticate as distinct principals from AI employees.</p>' +
-          '<div class="ura-row"><div class="ura-avatar">' + esc((host && host.name ? host.name : 'O').charAt(0).toUpperCase()) + '</div>' +
-            '<div class="rt"><b>' + esc((host && host.name) || 'Owner') + '</b><small>' + esc((host && host.email) || 'owner@local') + ' · Owner</small></div>' +
-            '<span class="ura-pill good">Active</span></div>' +
-          '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">' +
-            '<button type="button" class="ura-btn" onclick="fetch(\'/api/auth/sessions\',{credentials:\'same-origin\'}).then(r=>r.json()).then(d=>showToast(\'Active sessions: \'+(d.sessions||[]).filter(s=>s.status===\'ACTIVE\').length,\'info\'))">View Active Sessions</button>' +
-            '<button type="button" class="ura-btn danger" onclick="revokeServerSession(true).then(()=>renderApp())">Sign out all devices</button>' +
-          '</div>' +
-        '</div>' +
-      '</div>';
+    return '<div class="ura-grid k2" style="align-items:start;margin-bottom:14px;">' +
+      '<div class="ura-card"><h2 style="margin:0 0 6px;font-size:1rem;">Screens</h2>' +
+        '<p style="margin:0 0 8px;color:var(--ura-fg-2);font-size:12.5px;">Overview and Settings always stay visible.</p>' + rows + '</div>' +
+      '<div class="ura-card"><h2 style="margin:0 0 6px;font-size:1rem;">Team & Active Sessions</h2>' +
+        '<div class="ura-row"><div class="ura-avatar">' + esc((host && host.name ? host.name : 'O').charAt(0).toUpperCase()) + '</div>' +
+        '<div class="rt"><b>' + esc((host && host.name) || 'Owner') + '</b><small>' + esc((host && host.email) || 'owner@local') + ' · Owner</small></div>' +
+        '<span class="ura-pill good">Active</span></div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">' +
+          '<button type="button" class="ura-btn" onclick="fetch(\'/api/auth/sessions\',{credentials:\'same-origin\'}).then(r=>r.json()).then(d=>showToast(\'Active sessions: \'+(d.sessions||[]).filter(s=>s.status===\'ACTIVE\').length,\'info\'))">View Active Sessions</button>' +
+          '<button type="button" class="ura-btn danger" onclick="revokeServerSession(true).then(()=>renderApp())">Sign out all devices</button>' +
+        '</div></div></div>';
   }
 
   function render(container, sub) {
     if (!container) return;
+    _lastContainer = container;
     var parts = String(sub || '').split('/').filter(Boolean);
-    var catId = parts[0] || '';
-    if (!catId) renderHub(container);
-    else renderCategory(container, catId);
+    var routeArg = parts[0] || '';
+    var aliasCat = CATS.some(function (c) { return c.id === routeArg; }) ? routeArg : '';
+    var sections = (cc.registry && cc.registry.sections) || [];
+
+    var sectionId = cc.activeSection || (ALIAS_TO_SECTION[routeArg] || '');
+    if (!sectionId && sections.some(function (sec) { return sec.id === routeArg; })) {
+      sectionId = routeArg;
+    } else if (routeArg && ALIAS_TO_SECTION[routeArg]) {
+      sectionId = ALIAS_TO_SECTION[routeArg];
+    } else if (routeArg && sections.some(function (sec) { return sec.id === routeArg; })) {
+      sectionId = routeArg;
+    } else if (!sectionId && sections.length) {
+      sectionId = sections[0].id;
+    }
+    cc.activeSection = sectionId;
+
+    var appliedCount = cc.values.filter(function (v) { return !!v.enforced; }).length;
+    var notAppliedCount = cc.values.filter(function (v) { return !v.enforced && v.status !== 'action' && v.status !== 'hidden' && !v.locked_by_platform; }).length;
+    var totalVisible = cc.values.length || SET.length;
+
+    var navHtml = sections.length
+      ? sections.map(function (sec) {
+          var isOn = !cc.viewAll && !cc.viewCoverage && sec.id === sectionId;
+          return '<button type="button" class="' + (isOn ? 'is-active' : '') + '" data-cc-section="' + esc(sec.id) + '">' +
+            icon(SECTION_ICONS[sec.id] || 'sliders') +
+            '<span><b>' + esc(sec.num + ' · ' + sec.name) + '</b><small>' + esc(String(sec.setting_count || 0)) + ' settings</small></span>' +
+          '</button>';
+        }).join('')
+      : CATS.map(function (cat) {
+          return '<button type="button" data-settings-cat="' + cat.id + '">' + icon(cat.icon) + '<span><b>' + esc(cat.name) + '</b></span></button>';
+        }).join('');
+
+    var rowsToShow = cc.loaded ? filteredServerSettings(sectionId) : [];
+    var sectionObj = sections.filter(function (sec) { return sec.id === sectionId; })[0];
+    var sectionBody = '';
+
+    if (cc.viewCoverage) {
+      sectionBody += renderCoveragePage();
+    } else {
+      if (aliasCat) sectionBody += renderQuickCardsForAlias(aliasCat);
+      if (sectionId === 'ai_agents_employees' || cc.viewAll) sectionBody += renderPresetAndProviderTools();
+      if (sectionId === 'companies' && !aliasCat) sectionBody += renderCompaniesBlock();
+      if (sectionId === 'team_access' && !aliasCat) sectionBody += renderMenuBlock();
+
+      if (cc.loaded) {
+        if (!cc.extrasLoaded && isSettingsRouteActive() && !cc.loading) {
+          setTimeout(function () { loadServerState(true); }, 0);
+        }
+        var listTitle = cc.viewAll
+          ? 'All Settings (' + rowsToShow.length + ')'
+          : (sectionObj ? sectionObj.num + ' · ' + sectionObj.name + ' (' + rowsToShow.length + ')' : 'Settings (' + rowsToShow.length + ')');
+        sectionBody += '<div class="ura-card">' +
+          '<h2 style="margin:0 0 8px;font-size:1rem;">' + esc(listTitle) + '</h2>' +
+          (sectionObj && !cc.viewAll ? '<p style="margin:0 0 12px;color:var(--ura-fg-2);font-size:12.5px;">' + esc(sectionObj.description) + '</p>' : '') +
+          (rowsToShow.length ? rowsToShow.map(renderServerSettingRow).join('') : '<div style="padding:12px 0;color:var(--ura-fg-3);">No settings match your current search or filter.</div>') +
+        '</div>';
+      } else if (!aliasCat) {
+        sectionBody += '<div class="ura-card"><div class="ura-host-loading">Loading Settings Control Centre…</div></div>';
+        loadServerState(false);
+      }
+    }
+
+    container.innerHTML =
+      '<div class="ura-page-head">' +
+        '<div><div class="ura-eyebrow">Workspace</div><h1 class="ura-title">Settings</h1>' +
+        '<p class="ura-subtitle">Deep control across 16 sections with server enforcement status, presets, RBAC, and immutable audit history.</p></div>' +
+        '<div class="ura-head-actions"><button class="ura-btn" type="button" data-use-all="all">' + icon('sparkles') + 'Use all suggestions</button></div>' +
+      '</div>' +
+      renderToolbar(totalVisible, appliedCount, notAppliedCount) +
+      '<div class="ura-settings-layout">' +
+        '<div class="ura-settings-nav" role="tablist">' + navHtml + '</div>' +
+        '<div class="ura-settings-body">' + sectionBody + '</div>' +
+      '</div>';
   }
 
   // ---------------------------------------------------------------------------
-  // One delegated listener for every settings control.
+  // Delegated Control Handlers
   // ---------------------------------------------------------------------------
+  async function saveServerSetting(key, val, reason) {
+    if (key === 'files_antivirus_enabled' && val === false && !reason) {
+      var entered = window.prompt('Provide a documented audit reason for disabling antivirus scanning:', 'Controlled test upload verification');
+      if (!entered || entered.trim().length < 3) {
+        C.toast('Antivirus disable requires an audit reason (min 3 characters).', 'error');
+        return;
+      }
+      reason = entered.trim();
+    }
+    var cur = cc.byKey[key];
+    var expected = cur && cur.overridden_here ? Number(cur.version || 1) : 0;
+    cc.lastError = '';
+    try {
+      var saveBody = {
+        key: key,
+        value: val,
+        scope_type: cc.scopeType || 'company',
+        expected_version: expected,
+        reason: reason || 'Control Centre update'
+      };
+      if ((cc.scopeType === 'department' || cc.scopeType === 'agent') && cc.scopeId) {
+        saveBody.scope_id = cc.scopeId;
+      }
+      var res = await C.api('/api/settings/v2/values', {
+        method: 'POST',
+        body: saveBody
+      });
+      var r = res && res.result ? res.result : res;
+      C.toast(r && r.applied === false ? 'Saved (not applied yet)' : 'Saved', 'success');
+      await loadServerState(true);
+    } catch (e) {
+      if (String(e.message || '').toLowerCase().includes('approval')) {
+        C.toast('Queued for owner approval', 'info');
+        await loadServerState(true);
+      } else {
+        cc.lastError = e.message || 'Save failed';
+        C.toast(cc.lastError, 'error');
+        render(document.getElementById('view-settings'), cc.activeSection);
+      }
+    }
+  }
+
   function bind(container) {
     if (!container || container.getAttribute('data-ura-settings-bound') === '1') return;
     container.setAttribute('data-ura-settings-bound', '1');
+
+    container.addEventListener('input', function (e) {
+      var srch = e.target.closest('[data-cc-search]');
+      if (srch) {
+        cc.search = srch.value || '';
+        render(container, (window.URAScreens && window.URAScreens.settingsCategory()) || '');
+        var nextInp = container.querySelector('[data-cc-search]');
+        if (nextInp) { nextInp.focus(); nextInp.setSelectionRange(cc.search.length, cc.search.length); }
+        return;
+      }
+      var impTxt = e.target.closest('[data-cc-import-text]');
+      if (impTxt) { cc.importText = impTxt.value || ''; }
+    });
+
+    container.addEventListener('change', function (e) {
+      var select = e.target.closest('[data-select]');
+      if (select) {
+        set(select.getAttribute('data-select'), select.value);
+        render(container, (window.URAScreens && window.URAScreens.settingsCategory()) || '');
+        return;
+      }
+      var email = e.target.closest('[data-email]');
+      if (email) {
+        set(email.getAttribute('data-email'), email.value.trim());
+        C.toast('Saved', 'success');
+        return;
+      }
+      var ccSel = e.target.closest('[data-cc-select]');
+      if (ccSel) {
+        saveServerSetting(ccSel.getAttribute('data-cc-select'), ccSel.value);
+        return;
+      }
+      var scopeSel = e.target.closest('[data-cc-scope]');
+      if (scopeSel) {
+        cc.scopeType = scopeSel.value;
+        loadServerState(true);
+        return;
+      }
+      var scopeIdInp = e.target.closest('[data-cc-scope-id]');
+      if (scopeIdInp) {
+        cc.scopeId = String(scopeIdInp.value || '').trim();
+        loadServerState(true);
+      }
+    });
+
     container.addEventListener('click', function (e) {
+      var secNav = e.target.closest('[data-cc-section]');
+      if (secNav) {
+        cc.activeSection = secNav.getAttribute('data-cc-section');
+        cc.viewAll = false;
+        cc.viewCoverage = false;
+        cc.filter = 'all';
+        render(container, cc.activeSection);
+        return;
+      }
+      var viewAllBtn = e.target.closest('[data-cc-view="all"]');
+      if (viewAllBtn) {
+        cc.viewAll = true;
+        cc.viewCoverage = false;
+        cc.filter = 'all';
+        render(container, cc.activeSection);
+        return;
+      }
+      var covBtn = e.target.closest('[data-cc-view="coverage"]');
+      if (covBtn) {
+        cc.viewCoverage = true;
+        cc.viewAll = false;
+        render(container, cc.activeSection);
+        C.api('/api/settings/v2/enforcement-report?verify=0')
+          .then(function (r) { if (r && r.summary) { cc.enforcementReport = r; render(container, cc.activeSection); } })
+          .catch(function () {});
+        return;
+      }
+      var fltBtn = e.target.closest('[data-cc-filter]');
+      if (fltBtn) {
+        cc.filter = fltBtn.getAttribute('data-cc-filter');
+        cc.viewAll = false;
+        cc.viewCoverage = false;
+        render(container, cc.activeSection);
+        return;
+      }
+      if (e.target.closest('[data-cc-dismiss-error]')) {
+        cc.lastError = '';
+        render(container, cc.activeSection);
+        return;
+      }
+      var ccSetBtn = e.target.closest('[data-cc-set]');
+      if (ccSetBtn) {
+        saveServerSetting(ccSetBtn.getAttribute('data-cc-set'), ccSetBtn.getAttribute('data-value'));
+        return;
+      }
+      var ccTog = e.target.closest('[data-cc-toggle]');
+      if (ccTog) {
+        var k = ccTog.getAttribute('data-cc-toggle');
+        var curVal = !!(cc.byKey[k] && cc.byKey[k].value);
+        saveServerSetting(k, !curVal);
+        return;
+      }
+      var ccSave = e.target.closest('[data-cc-save]');
+      if (ccSave) {
+        var sk = ccSave.getAttribute('data-cc-save');
+        var inp = container.querySelector('[data-cc-input="' + sk + '"]');
+        if (inp) {
+          var v = inp.value;
+          if (inp.getAttribute('data-is-list') === '1') {
+            v = v.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+          }
+          saveServerSetting(sk, v);
+        }
+        return;
+      }
+      var secSave = e.target.closest('[data-cc-secret-save]');
+      if (secSave) {
+        var secKey = secSave.getAttribute('data-cc-secret-save');
+        var sInp = container.querySelector('[data-cc-secret-input="' + secKey + '"]');
+        var sVal = sInp ? sInp.value : '';
+        if (!sVal) { C.toast('Enter a secret value first.', 'error'); return; }
+        C.api('/api/settings/v2/secrets', {
+          method: 'POST',
+          body: { name: secKey, value: sVal, scope_type: cc.scopeType || 'company', reason: 'Updated from UI' }
+        }).then(function () {
+          if (sInp) sInp.value = '';
+          C.toast('Secret encrypted and saved (never returned plaintext)', 'success');
+          loadServerState(true);
+        }).catch(function (err) { C.toast(err.message || 'Secret save failed', 'error'); });
+        return;
+      }
+      var resetBtn = e.target.closest('[data-cc-reset]');
+      if (resetBtn) {
+        var rk = resetBtn.getAttribute('data-cc-reset');
+        var rBody = { key: rk, scope_type: cc.scopeType || 'company', reason: 'Reset to default from UI' };
+        if ((cc.scopeType === 'department' || cc.scopeType === 'agent') && cc.scopeId) rBody.scope_id = cc.scopeId;
+        C.api('/api/settings/v2/values/reset', { method: 'POST', body: rBody })
+          .then(function () { C.toast('Reset to inherited default', 'success'); loadServerState(true); })
+          .catch(function (err) { cc.lastError = err.message || 'Reset failed'; C.toast(cc.lastError, 'error'); render(container, cc.activeSection); });
+        return;
+      }
+      var resetPrevBtn = e.target.closest('[data-cc-reset-prev]');
+      if (resetPrevBtn) {
+        var rpk = resetPrevBtn.getAttribute('data-cc-reset-prev');
+        var rpBody = { key: rpk, scope_type: cc.scopeType || 'company', reason: 'Reset to previous from UI' };
+        if ((cc.scopeType === 'department' || cc.scopeType === 'agent') && cc.scopeId) rpBody.scope_id = cc.scopeId;
+        C.api('/api/settings/v2/reset-previous', { method: 'POST', body: rpBody })
+          .then(function () { C.toast('Restored previous value', 'success'); loadServerState(true); })
+          .catch(function (err) { cc.lastError = err.message || 'Restore failed'; C.toast(cc.lastError, 'error'); render(container, cc.activeSection); });
+        return;
+      }
+      var safeBtn = e.target.closest('[data-cc-safe-mode]');
+      if (safeBtn) {
+        C.api('/api/settings/v2/safe-mode', { method: 'POST', body: { reason: 'Safe mode enabled from UI' } })
+          .then(function () { C.toast('Safe mode enabled (strictest Low preset applied)', 'success'); loadServerState(true); })
+          .catch(function (err) { cc.lastError = err.message || 'Safe mode failed'; C.toast(cc.lastError, 'error'); render(container, cc.activeSection); });
+        return;
+      }
+      var savePresetBtn = e.target.closest('[data-cc-save-preset]');
+      if (savePresetBtn) {
+        var pnInp = container.querySelector('[data-cc-saved-name]');
+        var pName = pnInp ? String(pnInp.value || '').trim() : '';
+        if (!pName) { C.toast('Enter a preset name first.', 'error'); return; }
+        C.api('/api/settings/v2/saved-presets', { method: 'POST', body: { name: pName } })
+          .then(function () { C.toast('Preset saved', 'success'); loadServerState(true); })
+          .catch(function (err) { C.toast(err.message || 'Save preset failed', 'error'); });
+        return;
+      }
+      var applySavedBtn = e.target.closest('[data-cc-apply-saved-preset]');
+      if (applySavedBtn) {
+        C.api('/api/settings/v2/saved-presets/apply', {
+          method: 'POST', body: { preset_id: applySavedBtn.getAttribute('data-cc-apply-saved-preset') }
+        }).then(function () { C.toast('Saved preset applied', 'success'); loadServerState(true); })
+          .catch(function (err) { C.toast(err.message || 'Apply preset failed', 'error'); });
+        return;
+      }
+      var delSavedBtn = e.target.closest('[data-cc-del-saved-preset]');
+      if (delSavedBtn) {
+        C.api('/api/settings/v2/saved-presets/delete', {
+          method: 'POST', body: { preset_id: delSavedBtn.getAttribute('data-cc-del-saved-preset') }
+        }).then(function () { C.toast('Preset removed', 'success'); loadServerState(true); })
+          .catch(function (err) { C.toast(err.message || 'Delete preset failed', 'error'); });
+        return;
+      }
+      var histBtn = e.target.closest('[data-cc-history]');
+      if (histBtn) {
+        var hk = histBtn.getAttribute('data-cc-history');
+        if (cc.openHistoryKey === hk) {
+          cc.openHistoryKey = '';
+          render(container, cc.activeSection);
+          return;
+        }
+        cc.openHistoryKey = hk;
+        C.api('/api/settings/v2/audit?key=' + encodeURIComponent(hk) + '&limit=10')
+          .then(function (d) { cc.historyByKey[hk] = d.events || []; render(container, cc.activeSection); })
+          .catch(function () { cc.historyByKey[hk] = []; render(container, cc.activeSection); });
+        return;
+      }
+      var preBtn = e.target.closest('[data-cc-preset]');
+      if (preBtn) {
+        var pname = preBtn.getAttribute('data-cc-preset');
+        C.api('/api/settings/v2/presets/apply', {
+          method: 'POST',
+          body: { preset: pname, scope_type: cc.scopeType || 'company', reason: 'Applied behavior preset ' + pname }
+        }).then(function () { C.toast('Applied preset: ' + pname, 'success'); loadServerState(true); })
+          .catch(function (err) { C.toast(err.message || 'Preset failed', 'error'); });
+        return;
+      }
+      var testBtn = e.target.closest('[data-cc-llm-test]');
+      if (testBtn) {
+        C.api('/api/llm/test', { method: 'POST', body: { one_token: true } })
+          .then(function (res) { cc.llmTestResult = res; render(container, cc.activeSection); })
+          .catch(function (err) { cc.llmTestResult = { ok: false, error: err.message }; render(container, cc.activeSection); });
+        return;
+      }
+      var expBtn = e.target.closest('[data-cc-export]');
+      if (expBtn) {
+        C.api('/api/settings/v2/export')
+          .then(function (res) { cc.exportPayload = JSON.stringify(res, null, 2); render(container, cc.activeSection); })
+          .catch(function (err) { C.toast(err.message || 'Export failed', 'error'); });
+        return;
+      }
+      if (e.target.closest('[data-cc-import]')) {
+        cc.showImportBox = !cc.showImportBox;
+        cc.importPreview = null;
+        render(container, cc.activeSection);
+        return;
+      }
+      if (e.target.closest('[data-cc-import-cancel]')) {
+        cc.showImportBox = false;
+        cc.importPreview = null;
+        render(container, cc.activeSection);
+        return;
+      }
+      if (e.target.closest('[data-cc-import-preview]')) {
+        var pBox = container.querySelector('[data-cc-import-text]');
+        cc.importText = (pBox && pBox.value) || cc.importText || '';
+        try {
+          var pJson = JSON.parse(cc.importText || '{}');
+          C.api('/api/settings/v2/import/preview', { method: 'POST', body: pJson })
+            .then(function (d) { cc.importPreview = d; render(container, cc.activeSection); })
+            .catch(function (err) { cc.lastError = err.message || 'Preview failed'; C.toast(cc.lastError, 'error'); render(container, cc.activeSection); });
+        } catch (pe) {
+          C.toast('Invalid JSON payload', 'error');
+        }
+        return;
+      }
+      if (e.target.closest('[data-cc-import-apply]')) {
+        var box = container.querySelector('[data-cc-import-text]');
+        cc.importText = (box && box.value) || cc.importText || '';
+        try {
+          var parsed = JSON.parse(cc.importText || '{}');
+          C.api('/api/settings/v2/import', { method: 'POST', body: parsed })
+            .then(function () { cc.showImportBox = false; cc.importPreview = null; cc.importText = ''; C.toast('Settings imported (secrets excluded)', 'success'); loadServerState(true); })
+            .catch(function (err) { cc.lastError = err.message || 'Import failed'; C.toast(cc.lastError, 'error'); render(container, cc.activeSection); });
+        } catch (parseErr) {
+          C.toast('Invalid JSON payload', 'error');
+        }
+        return;
+      }
+
+      // Legacy alias controls (preserved for smooth UX & shell smoke tests)
       var nav = e.target.closest('[data-settings-cat]');
       if (nav) {
         var cat = nav.getAttribute('data-settings-cat');
@@ -424,7 +1249,7 @@
       if (useAll) {
         var scope = useAll.getAttribute('data-use-all');
         useSuggestions(scope === 'all' ? '' : scope);
-        render(container, scope === 'all' ? '' : scope);
+        render(container, (window.URAScreens && window.URAScreens.settingsCategory()) || '');
         return;
       }
       var seg = e.target.closest('[data-set]');
@@ -449,8 +1274,8 @@
       var menu = e.target.closest('[data-menu]');
       if (menu) {
         var id = menu.getAttribute('data-menu');
-        var s = C.readSettings();
-        var hidden = Array.isArray(s.hidden) ? s.hidden.slice() : [];
+        var cur = C.readSettings();
+        var hidden = Array.isArray(cur.hidden) ? cur.hidden.slice() : [];
         var at = hidden.indexOf(id);
         if (at === -1) hidden.push(id); else hidden.splice(at, 1);
         set('hidden', hidden);
@@ -458,30 +1283,9 @@
         render(container, 'menu');
         return;
       }
-      var info = e.target.closest('[data-team-info]');
-      if (info) {
-        C.toast('Team management needs the team service. Nothing is simulated here.', 'info');
-      }
-    });
-    container.addEventListener('change', function (e) {
-      var select = e.target.closest('[data-select]');
-      if (select) {
-        set(select.getAttribute('data-select'), select.value);
-        render(container, (window.URAScreens && window.URAScreens.settingsCategory()) || '');
-        return;
-      }
-      var email = e.target.closest('[data-email]');
-      if (email) {
-        set(email.getAttribute('data-email'), email.value.trim());
-        C.toast('Saved', 'success');
-      }
     });
   }
 
-  // ---------------------------------------------------------------------------
-  // Theme manager bridge. Keep the legacy controller working but let this
-  // registry own the actual theme decision.
-  // ---------------------------------------------------------------------------
   function patchThemeManager() {
     if (!window.ThemeManager) return;
     window.ThemeManager.apply = apply;
@@ -498,7 +1302,7 @@
       window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () {
         if (C.readSettings().theme === 'system') apply();
       });
-    } catch (e) { /* older browsers */ }
+    } catch (e) {}
   }
 
   patchThemeManager();
@@ -514,6 +1318,7 @@
     cycleTheme: cycleTheme,
     useSuggestions: useSuggestions,
     allApplied: allApplied,
+    loadServerState: loadServerState,
     render: render,
     bind: bind
   };

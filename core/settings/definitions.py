@@ -105,7 +105,7 @@ DOMAIN_ALIASES = {
     "tools": "tools",
     "computer": "desktop",
     "desktop": "desktop",
-    "coworker": "desktop",
+    "coworker": "coworker",
     "browser": "browser",
     "terminal": "terminal",
     "mcp": "mcp",
@@ -208,7 +208,9 @@ CATEGORIES_CATALOG = [
     {"id": "features", "group_id": GROUP_PLATFORM, "name": "Feature Flags", "icon": "🚩", "desc": "System capability rollouts, staged enablement, and Canary risk envelopes.", "status": "Healthy", "scope": "Host"},
     {"id": "advanced", "group_id": GROUP_PLATFORM, "name": "Advanced & Diagnostics", "icon": "⚙️", "desc": "Runtime engine tuning, cache invalidation, raw policy viewer, and heap diagnostics.", "status": "Attention", "scope": "Host"},
     {"id": "diagnostics", "group_id": GROUP_PLATFORM, "name": "System Diagnostics", "icon": "💻", "desc": "Live backend status, database WAL check, inference pings, and runtime telemetry.", "status": "Healthy", "scope": "Host"},
-    {"id": "danger", "group_id": GROUP_PLATFORM, "name": "Danger Zone", "icon": "🚨", "desc": "High-impact isolated kill switches, session revocation, and data purge guards.", "status": "Warning", "scope": "Host"}
+    {"id": "danger", "group_id": GROUP_PLATFORM, "name": "Danger Zone", "icon": "🚨", "desc": "High-impact isolated kill switches, session revocation, and data purge guards.", "status": "Warning", "scope": "Host"},
+    {"id": "reports", "group_id": GROUP_BUSINESS, "name": "Reports & Documents", "icon": "📄", "desc": "Scheduled reports, delivery recipients, templates, and document export defaults.", "status": "Healthy", "scope": "Company"},
+    {"id": "coworker", "group_id": GROUP_EXECUTION, "name": "Co-worker Runtime", "icon": "🧑‍💻", "desc": "Autonomous co-worker enablement, node targeting, working hours, and takeover rules.", "status": "Healthy", "scope": "Company"}
 ]
 
 # Canonical Domain to Child/Linked Categories Mapping
@@ -438,7 +440,7 @@ SETTINGS_DEFINITIONS = [
     # --- 8. AI CEO ---
     {
         "id": "ceo_autonomy_level", "category": "ai_ceo", "name": "CEO Autonomy Level", "type": "select",
-        "default": "Level 3 — Execute Within Policy", "scope": "Company", "editable_by": "OWNER", "risk": "CRITICAL",
+        "default": "Level 3 — Execute Within Policy", "scope": "Company", "editable_by": "OWNER", "risk": "CRITICAL", "requires_approval": True,
         "options": [
             "Level 0 — Observe Only",
             "Level 1 — Recommend Only",
@@ -1160,7 +1162,7 @@ SETTINGS_DEFINITIONS = [
     # MCP
     {
         "id": "mcp_max_connected_servers", "category": "mcp", "name": "Maximum Active MCP Server Connections", "type": "number",
-        "default": 8, "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM", "min": 1, "max": 32, "unit": "servers", "unit": "servers",
+        "default": 8, "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM", "min": 1, "max": 32, "unit": "servers",
         "desc": "Connection pooling threshold for concurrent Model Context Protocol daemons."
     },
     {
@@ -1452,7 +1454,7 @@ SETTINGS_DEFINITIONS = [
     {
         "id": "loc_base_locale", "category": "localization", "name": "Universal Enterprise Reporting Locale", "type": "select",
         "default": "en-IN", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
-        "options": ["en-IN", "en-US", "en-GB", "de-DE", "ja-JP", "ar-AE"],
+        "options": ["en", "en-IN", "en-US", "en-GB", "hi", "hi-IN", "pa", "pa-IN", "ar", "ar-AE", "es", "fr", "de-DE", "ja-JP"],
         "desc": "Base language and regional formatting standard for documents and notifications."
     },
     {
@@ -1520,5 +1522,636 @@ SETTINGS_DEFINITIONS = [
         "default": "Continuous Adaptive Ping", "scope": "Host", "editable_by": "OWNER", "risk": "LOW",
         "options": ["Continuous Adaptive Ping", "On-Demand Only", "Passive Monitoring"],
         "desc": "Execution model for probing database, terminal, browser, and network layers."
+    },
+
+    # --- Prompt 03 S3: AI Providers & Cost / Data Class Controls ---
+    {
+        "id": "ai_openrouter_enabled", "category": "ai_providers", "name": "Enable OpenRouter Provider", "type": "toggle",
+        "default": False, "scope": "Host", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Allow routing tasks through OpenRouter free or configured API models.",
+        "hint": "Pair with an OpenRouter API key below; leave off if using local Ollama or another provider.",
+        "suggestion": False,
+    },
+    {
+        "id": "ai_openrouter_api_key", "category": "ai_providers", "name": "OpenRouter API Key", "type": "token",
+        "default": "", "scope": "Host", "editable_by": "OWNER", "risk": "HIGH", "secret": True,
+        "desc": "Encrypted API credential for OpenRouter inference requests.",
+        "hint": "Stored encrypted and never returned in plain text after saving.",
+    },
+    {
+        "id": "ai_openrouter_base_url", "category": "ai_providers", "name": "OpenRouter Base URL", "type": "text",
+        "default": "https://openrouter.ai/api/v1", "scope": "Host", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Base endpoint URL for OpenRouter REST API calls.",
+        "suggestion": "https://openrouter.ai/api/v1",
+    },
+    {
+        "id": "ai_gemini_enabled", "category": "ai_providers", "name": "Enable Google Gemini Provider", "type": "toggle",
+        "default": False, "scope": "Host", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Allow routing tasks through Google Gemini API models.",
+        "suggestion": False,
+    },
+    {
+        "id": "ai_openai_compatible_enabled", "category": "ai_providers", "name": "Enable OpenAI-Compatible Provider", "type": "toggle",
+        "default": False, "scope": "Host", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Allow routing tasks through a custom OpenAI-compatible HTTP endpoint.",
+        "suggestion": False,
+    },
+    {
+        "id": "ai_openai_compatible_api_key", "category": "ai_providers", "name": "OpenAI-Compatible API Key", "type": "token",
+        "default": "", "scope": "Host", "editable_by": "OWNER", "risk": "HIGH", "secret": True,
+        "desc": "Encrypted bearer credential sent to your OpenAI-compatible endpoint.",
+    },
+    {
+        "id": "ai_anthropic_enabled", "category": "ai_providers", "name": "Enable Anthropic Provider", "type": "toggle",
+        "default": False, "scope": "Host", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Allow routing tasks through Anthropic Claude API models.",
+        "suggestion": False,
+    },
+    {
+        "id": "ai_anthropic_api_key", "category": "ai_providers", "name": "Anthropic API Key", "type": "token",
+        "default": "", "scope": "Host", "editable_by": "OWNER", "risk": "HIGH", "secret": True,
+        "desc": "Encrypted API credential for Anthropic Claude models.",
+    },
+    {
+        "id": "ai_ollama_enabled", "category": "ai_providers", "name": "Enable Local Ollama Provider", "type": "toggle",
+        "default": True, "scope": "Host", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Allow local on-device inference via Ollama with zero external data egress.",
+        "suggestion": True,
+    },
+    {
+        "id": "ai_ollama_base_url", "category": "ai_providers", "name": "Local Ollama Base URL", "type": "text",
+        "default": "http://127.0.0.1:11434", "scope": "Host", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Loopback or trusted LAN URL where your local Ollama daemon listens.",
+        "suggestion": "http://127.0.0.1:11434",
+    },
+    {
+        "id": "llm_provider_retries", "category": "ai_providers", "name": "Provider Request Retries", "type": "number",
+        "default": 2, "scope": "Host", "editable_by": "OWNER", "risk": "LOW", "min": 0, "max": 10, "unit": "retries",
+        "desc": "Number of automatic retry attempts on transient provider errors before moving down the fallback chain.",
+        "suggestion": 2,
+    },
+    {
+        "id": "ai_model_cost_mode", "category": "ai_providers", "name": "Model Cost Policy", "type": "select",
+        "default": "free_only", "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM",
+        "options": ["free_only", "paid_allowed"],
+        "desc": "Restricts AI calls to free/local models or permits paid models when configured.",
+        "hint": "Keep free_only on trial/test stacks; switch to paid_allowed only when your billing limits are ready.",
+        "suggestion": "free_only",
+    },
+    {
+        "id": "ai_tenant_data_class", "category": "ai_providers", "name": "Tenant Data Classification", "type": "select",
+        "default": "TEST", "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
+        "options": ["TEST", "REAL"],
+        "desc": "Declares whether requests carry synthetic test data or real company data.",
+        "hint": "REAL data blocks public training free tiers and requires a local or zero-retention provider.",
+        "suggestion": "TEST",
+    },
+
+    # --- Task-Class Default Models & Fallback Chains ---
+    *[
+        item
+        for cls_name, def_model, def_fallback in [
+            ("planning", "", "ollama,embedded_free"),
+            ("reasoning", "", "ollama,embedded_free"),
+            ("coding", "", "ollama,embedded_free"),
+            ("summarising", "", "ollama,embedded_free"),
+            ("extraction", "", "ollama,embedded_free"),
+            ("vision", "", "gemini_free,ollama"),
+            ("embeddings", "", "ollama"),
+            ("chat", "", "ollama,embedded_free"),
+        ]
+        for item in (
+            {
+                "id": f"ai_model_{cls_name}", "category": "ai_providers",
+                "name": f"Default Model ({cls_name.title()})", "type": "text",
+                "default": def_model, "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+                "desc": f"Primary model ID used for {cls_name} requests; leave blank to use provider default.",
+                "suggestion": def_model,
+            },
+            {
+                "id": f"ai_fallback_{cls_name}", "category": "ai_providers",
+                "name": f"Fallback Chain ({cls_name.title()})", "type": "text",
+                "default": def_fallback, "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+                "desc": f"Comma-separated ordered fallback providers or models tried if {cls_name} primary fails.",
+                "suggestion": def_fallback,
+            },
+        )
+    ],
+
+    # --- Tokens & Cost Controls ---
+    {
+        "id": "ai_max_input_tokens_per_request", "category": "ai_providers", "name": "Max Input Tokens Per Request", "type": "number",
+        "default": 8192, "scope": "Company", "editable_by": "OWNER", "risk": "LOW", "min": 64, "max": 200000, "unit": "tokens",
+        "desc": "Rejects or truncates oversized prompts above this per-request input token ceiling.",
+        "suggestion": 8192,
+    },
+    *[
+        {
+            "id": f"ai_max_output_tokens_{cls_name}", "category": "ai_providers",
+            "name": f"Max Output Tokens ({cls_name.title()})", "type": "number",
+            "default": 1200, "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+            "min": 1, "max": 32768, "unit": "tokens",
+            "desc": f"Maximum output tokens sent in {cls_name} LLM calls and recorded on the usage ledger.",
+            "suggestion": 1200,
+        }
+        for cls_name in ("planning", "reasoning", "coding", "summarising", "extraction", "vision", "embeddings", "chat")
+    ],
+    {
+        "id": "usage_daily_tokens_cap_agent", "category": "usage", "name": "Daily Token Cap Per Agent", "type": "number",
+        "default": 100000, "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM", "min": 1, "max": 50000000, "unit": "tokens",
+        "desc": "Daily input+output token allowance for a single AI agent before cap policy triggers.",
+        "suggestion": 100000,
+    },
+    {
+        "id": "usage_daily_tokens_cap_department", "category": "usage", "name": "Daily Token Cap Per Department", "type": "number",
+        "default": 500000, "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM", "min": 1, "max": 100000000, "unit": "tokens",
+        "desc": "Daily input+output token allowance per department (overridable at Department scope).",
+        "suggestion": 500000,
+    },
+    {
+        "id": "usage_daily_tokens_cap_company", "category": "usage", "name": "Daily Token Cap Per Company", "type": "number",
+        "default": 2000000, "scope": "Company", "editable_by": "OWNER", "risk": "HIGH", "min": 1, "max": 500000000, "unit": "tokens",
+        "desc": "Daily company-wide input+output token allowance across all agents and departments.",
+        "suggestion": 2000000,
+    },
+    {
+        "id": "usage_monthly_tokens_cap", "category": "usage", "name": "Monthly Company Token Cap", "type": "number",
+        "default": 20000000, "scope": "Company", "editable_by": "OWNER", "risk": "HIGH", "min": 1, "max": 1000000000, "unit": "tokens",
+        "desc": "Hard monthly token ceiling in addition to your monthly spend currency budget.",
+        "suggestion": 20000000,
+    },
+    {
+        "id": "usage_token_cap_action", "category": "usage", "name": "Action When Token Cap Reached", "type": "select",
+        "default": "stop", "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
+        "options": ["stop", "switch_cheaper", "ask_owner"],
+        "desc": "Controls whether requests stop immediately, downgrade to a cheaper free model, or queue for owner approval when a token cap is hit.",
+        "suggestion": "stop",
+    },
+    {
+        "id": "usage_alert_50_pct", "category": "usage", "name": "Alert at 50% Token Budget", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Emit an owner alert when daily or monthly token consumption reaches 50%.",
+        "suggestion": True,
+    },
+    {
+        "id": "usage_alert_80_pct", "category": "usage", "name": "Alert at 80% Token Budget", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Emit an owner alert when daily or monthly token consumption reaches 80%.",
+        "suggestion": True,
+    },
+    {
+        "id": "usage_alert_100_pct", "category": "usage", "name": "Alert at 100% Token Budget", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Emit a critical owner alert when a token budget cap hits 100%.",
+        "suggestion": True,
+    },
+
+    # --- Agent Behaviour Levels (Low / Medium / High) & Overrides ---
+    {
+        "id": "agent_behavior_preset", "category": "workforce", "name": "Agent Behaviour Level Preset", "type": "select",
+        "default": "medium", "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM",
+        "options": ["low", "medium", "high", "custom"],
+        "desc": "Applies the Low, Medium, or High preset numbers across concurrency, self-checks, research depth, and retries (or Custom when tuned individually).",
+        "suggestion": "medium",
+    },
+    {
+        "id": "agent_self_check_rounds", "category": "workforce", "name": "Agent Self-Check Rounds", "type": "number",
+        "default": 1, "scope": "Company", "editable_by": "OWNER", "risk": "LOW", "min": 0, "max": 5, "unit": "rounds",
+        "desc": "Verification passes an agent performs against its own draft before submitting (Low=0, Medium=1, High=2).",
+        "suggestion": 1,
+    },
+    {
+        "id": "agent_research_depth_sources", "category": "workforce", "name": "Research Depth (Max Sources)", "type": "number",
+        "default": 8, "scope": "Company", "editable_by": "OWNER", "risk": "LOW", "min": 1, "max": 50, "unit": "sources",
+        "desc": "Target number of evidence sources gathered per research task (Low=3, Medium=8, High=15).",
+        "suggestion": 8,
+    },
+    {
+        "id": "agent_retries_per_step", "category": "workforce", "name": "Agent Retries Per Step", "type": "number",
+        "default": 2, "scope": "Company", "editable_by": "OWNER", "risk": "LOW", "min": 0, "max": 10, "unit": "retries",
+        "desc": "Maximum retry attempts for a failed step before escalating (Low=1, Medium=2, High=3).",
+        "suggestion": 2,
+    },
+    {
+        "id": "agent_speed_vs_quality", "category": "workforce", "name": "Speed vs Quality Bias", "type": "select",
+        "default": "balanced", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "options": ["speed", "balanced", "quality"],
+        "desc": "Trades off fast concise responses against deeper deliberative runs.",
+        "suggestion": "balanced",
+    },
+    {
+        "id": "agent_creativity_level", "category": "workforce", "name": "Agent Creativity (Temperature Preset)", "type": "number",
+        "default": 0.5, "scope": "Company", "editable_by": "OWNER", "risk": "LOW", "min": 0.0, "max": 1.5,
+        "desc": "Controls exploratory variation in agent outputs (Low=0.2, Medium=0.5, High=0.8).",
+        "suggestion": 0.5,
+    },
+    {
+        "id": "agent_answer_length", "category": "workforce", "name": "Agent Answer Length", "type": "select",
+        "default": "balanced", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "options": ["brief", "balanced", "detailed"],
+        "desc": "Default verbosity preference injected into agent system guidance.",
+        "suggestion": "balanced",
+    },
+    {
+        "id": "agent_tool_breadth", "category": "workforce", "name": "Agent Tool Breadth", "type": "select",
+        "default": "standard", "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM",
+        "options": ["minimal", "standard", "full"],
+        "desc": "Limits how wide a set of tools agents can invoke without escalation.",
+        "suggestion": "standard",
+    },
+    {
+        "id": "ceo_working_hours", "category": "ai_ceo", "name": "AI CEO Working Hours", "type": "select",
+        "default": "247", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "options": ["247", "biz", "night"],
+        "desc": "Schedule window shown on the AI CEO status pill and proactive heartbeats.",
+        "suggestion": "247",
+    },
+    {
+        "id": "ceo_answer_tone", "category": "ai_ceo", "name": "AI CEO Answer Style", "type": "select",
+        "default": "brief", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "options": ["brief", "detailed"],
+        "desc": "Whether Ask CEO replies concisely or with expanded supporting breakdown.",
+        "suggestion": "brief",
+    },
+
+    # --- Enable / Disable Toggles & Training / Memory ---
+    {
+        "id": "agent_enabled", "category": "workforce", "name": "Agent Execution Enabled", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
+        "desc": "Master enable/disable switch (can be overridden at Department or individual Agent scope).",
+        "suggestion": True,
+    },
+    {
+        "id": "agent_disabled_types", "category": "workforce", "name": "Disabled Agent Types / Capabilities", "type": "multiselect",
+        "default": [], "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM",
+        "desc": "Agent capability codes or roles blocked from dispatch with SETTING_DISABLED.",
+        "suggestion": [],
+    },
+    {
+        "id": "employee_enabled", "category": "workforce", "name": "AI Employee Dispatch Enabled", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
+        "desc": "Enables or pauses mission dispatch for this AI employee/scope.",
+        "suggestion": True,
+    },
+    {
+        "id": "department_enabled", "category": "organization", "name": "Department Operations Enabled", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
+        "desc": "Enables or suspends autonomous execution for a department scope.",
+        "suggestion": True,
+    },
+    {
+        "id": "tools_disabled_list", "category": "tools", "name": "Disabled Tools List", "type": "multiselect",
+        "default": [], "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM",
+        "desc": "Tool IDs disabled from agent invocation.",
+        "suggestion": [],
+    },
+    {
+        "id": "skills_disabled_list", "category": "tools", "name": "Disabled Skills List", "type": "multiselect",
+        "default": [], "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM",
+        "desc": "Skill modules suppressed from agent runs.",
+        "suggestion": [],
+    },
+    {
+        "id": "integrations_disabled_list", "category": "integrations", "name": "Disabled Integrations List", "type": "multiselect",
+        "default": [], "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM",
+        "desc": "External connector names blocked from outbound sync.",
+        "suggestion": [],
+    },
+    {
+        "id": "training_programmes_enabled", "category": "workforce", "name": "Training Programmes Enabled", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Controls scheduled skill drills and knowledge reinforcement cycles for AI staff.",
+        "suggestion": True,
+    },
+    {
+        "id": "training_cadence", "category": "workforce", "name": "Training Programme Cadence", "type": "select",
+        "default": "weekly", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "options": ["daily", "weekly", "monthly", "manual"],
+        "desc": "How often automated agent training evaluations run.",
+        "suggestion": "weekly",
+    },
+    {
+        "id": "agent_memory_enabled", "category": "workforce", "name": "Agent Persistent Memory Enabled", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM",
+        "desc": "Allows agents to recall prior mission context within tenant boundaries (overridable per Agent).",
+        "suggestion": True,
+    },
+    {
+        "id": "agent_memory_retention_days", "category": "workforce", "name": "Agent Memory Retention Days", "type": "number",
+        "default": 90, "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM", "min": 1, "max": 3650, "unit": "days",
+        "desc": "Maximum age of persisted agent memories before scheduled expiry.",
+        "suggestion": 90,
+    },
+
+    # --- Co-worker Runtime & Capabilities ---
+    {
+        "id": "coworker_enabled", "category": "coworker", "name": "Co-worker Runtime Enabled", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
+        "desc": "Master switch allowing autonomous Co-worker background missions and node steps.",
+        "suggestion": True,
+    },
+    {
+        "id": "coworker_computer_node", "category": "coworker", "name": "Assigned Computer Node", "type": "text",
+        "default": "local-primary", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Target worker node ID where this company's Co-worker runs.",
+        "suggestion": "local-primary",
+    },
+    {
+        "id": "coworker_cap_browser", "category": "coworker", "name": "Co-worker Capability: Browser", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM",
+        "desc": "Allow Co-worker missions to launch headless browser steps.",
+        "suggestion": True,
+    },
+    {
+        "id": "coworker_cap_desktop", "category": "coworker", "name": "Co-worker Capability: Desktop", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM",
+        "desc": "Allow Co-worker GUI desktop control primitives on its own computer node.",
+        "suggestion": True,
+    },
+    {
+        "id": "coworker_cap_terminal", "category": "coworker", "name": "Co-worker Capability: Terminal", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
+        "desc": "Allow Co-worker missions to execute governed terminal commands.",
+        "suggestion": True,
+    },
+    {
+        "id": "coworker_cap_github", "category": "coworker", "name": "Co-worker Capability: GitHub", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM",
+        "desc": "Allow Co-worker repository inspection and PR preparation tasks (never pushes without owner).",
+        "suggestion": True,
+    },
+    {
+        "id": "coworker_allowed_apps", "category": "coworker", "name": "Co-worker Allowed Apps", "type": "text",
+        "default": "chromium,code,libreoffice,terminal", "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM",
+        "desc": "Comma-separated list of desktop applications the Co-worker may open.",
+        "suggestion": "chromium,code,libreoffice,terminal",
+    },
+    {
+        "id": "coworker_allowed_websites", "category": "coworker", "name": "Co-worker Allowed Websites", "type": "text",
+        "default": "", "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM",
+        "desc": "Optional comma-separated domain allowlist for Co-worker browser runs.",
+        "suggestion": "",
+    },
+    {
+        "id": "coworker_working_hours", "category": "coworker", "name": "Co-worker Working Hours", "type": "text",
+        "default": "24x7", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Allowed UTC execution window: '24x7' or 'HH:MM-HH:MM' (e.g. '09:00-17:00'). Missions outside hours pause automatically.",
+        "suggestion": "24x7",
+    },
+    {
+        "id": "coworker_screenshot_retention_days", "category": "coworker", "name": "Co-worker Screenshot Retention (Days)", "type": "number",
+        "default": 30, "scope": "Company", "editable_by": "OWNER", "risk": "LOW", "min": 1, "max": 365, "unit": "days",
+        "desc": "Days to keep desktop evidence screenshots before automatic purge.",
+        "suggestion": 30,
+    },
+    {
+        "id": "coworker_human_takeover_triggers", "category": "coworker", "name": "Human Takeover Triggers", "type": "text",
+        "default": "payment,contract,legal,captcha,mfa,terms,hiring,firing", "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
+        "desc": "Comma-separated keywords or situations that immediately pause the Co-worker with human_takeover.",
+        "suggestion": "payment,contract,legal,captcha,mfa,terms,hiring,firing",
+    },
+    {
+        "id": "term_denied_command_prefixes", "category": "terminal", "name": "Denied Shell Command Prefixes", "type": "text",
+        "default": "mkfs,shutdown,reboot,poweroff", "scope": "Host", "editable_by": "OWNER", "risk": "HIGH",
+        "desc": "Comma-separated shell command prefixes explicitly blocked even inside the governed terminal.",
+        "suggestion": "mkfs,shutdown,reboot,poweroff",
+    },
+
+    # --- Storage & Records Controls ---
+    {
+        "id": "storage_backend_mode", "category": "files", "name": "Active Object Storage Backend", "type": "select",
+        "default": "server", "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM",
+        "options": ["server", "s3_r2"],
+        "desc": "Selects server-local storage or S3-compatible / Cloudflare R2 storage for company records.",
+        "suggestion": "server",
+    },
+    {
+        "id": "storage_s3_endpoint", "category": "files", "name": "S3 / R2 Endpoint URL", "type": "text",
+        "default": "", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Endpoint URL for Cloudflare R2 or S3-compatible bucket storage.",
+        "suggestion": "",
+    },
+    {
+        "id": "storage_s3_bucket", "category": "files", "name": "S3 / R2 Bucket Name", "type": "text",
+        "default": "", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Target bucket name for connected cloud storage.",
+        "suggestion": "",
+    },
+    {
+        "id": "storage_s3_region", "category": "files", "name": "S3 / R2 Region", "type": "text",
+        "default": "auto", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Region identifier for S3-compatible storage (use 'auto' for Cloudflare R2).",
+        "suggestion": "auto",
+    },
+    {
+        "id": "storage_exports_destination", "category": "files", "name": "Exports Destination", "type": "select",
+        "default": "server_downloads", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "options": ["server_downloads", "s3_r2_exports", "email_owner"],
+        "desc": "Where scheduled company exports and compliance bundles are written.",
+        "suggestion": "server_downloads",
+    },
+    {
+        "id": "records_default_location", "category": "records", "name": "Default Records Storage Location", "type": "select",
+        "default": "server", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "options": ["server", "s3_r2"],
+        "desc": "Default backend chosen when archiving new records.",
+        "suggestion": "server",
+    },
+    {
+        "id": "records_retention_years_financial", "category": "records", "name": "Financial Records Retention (Years)", "type": "number",
+        "default": 7, "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM", "min": 1, "max": 30, "unit": "years",
+        "desc": "Default statutory retention period applied to newly uploaded financial records.",
+        "suggestion": 7,
+    },
+    {
+        "id": "records_retention_years_legal", "category": "records", "name": "Legal Records Retention (Years)", "type": "number",
+        "default": 10, "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM", "min": 1, "max": 50, "unit": "years",
+        "desc": "Default retention period applied to legal agreements and filings.",
+        "suggestion": 10,
+    },
+    {
+        "id": "records_retention_years_hr", "category": "records", "name": "HR & People Records Retention (Years)", "type": "number",
+        "default": 7, "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM", "min": 1, "max": 30, "unit": "years",
+        "desc": "Default retention period applied to personnel and payroll documents.",
+        "suggestion": 7,
+    },
+    {
+        "id": "records_retention_years_general", "category": "records", "name": "General Records Retention (Years)", "type": "number",
+        "default": 3, "scope": "Company", "editable_by": "OWNER", "risk": "LOW", "min": 1, "max": 30, "unit": "years",
+        "desc": "Default retention period for general operational documents.",
+        "suggestion": 3,
+    },
+    {
+        "id": "files_antivirus_enabled", "category": "files", "name": "Upload Antivirus Scanning", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "CRITICAL",
+        "desc": "Scans uploaded bytes before storage. Turning this off requires an audited written reason.",
+        "suggestion": True,
+    },
+
+    # --- Section 09 Reports & Documents ---
+    {
+        "id": "rep_frequency", "category": "reports", "name": "Owner Report Frequency", "type": "select",
+        "default": "weekly", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "options": ["daily", "weekly", "monthly"],
+        "desc": "How often executive summary reports are prepared.",
+        "suggestion": "weekly",
+    },
+    {
+        "id": "rep_email", "category": "reports", "name": "Report Recipient Email", "type": "text",
+        "default": "", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Address where prepared owner reports are delivered when email is connected.",
+        "suggestion": "",
+    },
+    {
+        "id": "rep_include_profit", "category": "reports", "name": "Include Profit in Reports", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Include revenue, expenses, and net margin lines in owner reports.",
+        "suggestion": True,
+    },
+    {
+        "id": "rep_include_sales", "category": "reports", "name": "Include Sales in Reports", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Include leads, pipeline, and closed wins in owner reports.",
+        "suggestion": True,
+    },
+    {
+        "id": "rep_include_security", "category": "reports", "name": "Include Security in Reports", "type": "toggle",
+        "default": False, "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Include security score and blocked actions summary in owner reports.",
+        "suggestion": False,
+    },
+    {
+        "id": "rep_export_format", "category": "reports", "name": "Default Report Export Format", "type": "select",
+        "default": "pdf", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "options": ["pdf", "csv", "json"],
+        "desc": "Preferred file format when generating downloadable executive packs.",
+        "suggestion": "pdf",
+    },
+    {
+        "id": "rep_retention_days", "category": "reports", "name": "Generated Report Retention (Days)", "type": "number",
+        "default": 365, "scope": "Company", "editable_by": "OWNER", "risk": "LOW", "min": 7, "max": 3650, "unit": "days",
+        "desc": "Days to retain generated periodic report archives.",
+        "suggestion": 365,
+    },
+    {
+        "id": "doc_default_folder", "category": "reports", "name": "Default Report Archive Folder", "type": "text",
+        "default": "Operations", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "System Records folder where generated company reports are stored.",
+        "suggestion": "Operations",
+    },
+
+    # --- UI Shell & Notification Parity Keys ---
+    {
+        "id": "app_accent_color", "category": "appearance", "name": "Interface Accent Colour", "type": "select",
+        "default": "blue", "scope": "User", "editable_by": "OWNER", "risk": "LOW",
+        "options": ["blue", "indigo", "purple", "pink", "orange", "green", "graphite"],
+        "desc": "Single accent hue used for primary actions, active navigation, and selection highlights.",
+        "suggestion": "blue",
+    },
+    {
+        "id": "app_sidebar_mode", "category": "appearance", "name": "Sidebar Display Mode", "type": "select",
+        "default": "full", "scope": "User", "editable_by": "OWNER", "risk": "LOW",
+        "options": ["full", "rail"],
+        "desc": "Shows full navigation labels or collapses desktop navigation to icons only.",
+        "suggestion": "full",
+    },
+    {
+        "id": "loc_clock_format", "category": "localization", "name": "Clock Format", "type": "select",
+        "default": "auto", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "options": ["auto", "12", "24"],
+        "desc": "12-hour or 24-hour timestamp display preference across UI clocks.",
+        "suggestion": "auto",
+    },
+    {
+        "id": "loc_region", "category": "localization", "name": "Operating Region Code", "type": "select",
+        "default": "in", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "options": ["in", "ae", "gb", "eu", "us", "sg", "au"],
+        "desc": "Primary geographic region used for suggested locale, tax, and compliance defaults.",
+        "suggestion": "in",
+    },
+    {
+        "id": "notify_approvals", "category": "notifications", "name": "Notify on Pending Approvals", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Show badge and bell alerts when actions await owner approval.",
+        "suggestion": True,
+    },
+    {
+        "id": "notify_security", "category": "notifications", "name": "Notify on Security Events", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Show alerts for high-risk policy findings or blocked operations.",
+        "suggestion": True,
+    },
+    {
+        "id": "notify_reports", "category": "notifications", "name": "Notify When Reports Are Ready", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Show notification alerts when scheduled reports complete.",
+        "suggestion": True,
+    },
+    {
+        "id": "notify_builds", "category": "notifications", "name": "Notify on Company Build Steps", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Notify when company provisioning steps finish or require review.",
+        "suggestion": True,
+    },
+    {
+        "id": "notify_quiet_hours", "category": "notifications", "name": "Notification Quiet Hours (22:00-07:00)", "type": "toggle",
+        "default": False, "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Suppresses unread badge notifications during local night hours while keeping bell history.",
+        "suggestion": False,
+    },
+    {
+        "id": "ui_hidden_nav_screens", "category": "account", "name": "Hidden Navigation Screens", "type": "multiselect",
+        "default": [], "scope": "User", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Sidebar screen IDs hidden from navigation (screens remain directly reachable via link).",
+        "suggestion": [],
+    },
+    {
+        "id": "ui_show_terminal", "category": "account", "name": "Show Terminal in Navigation", "type": "toggle",
+        "default": True, "scope": "User", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Show or hide the Terminal screen in sidebar navigation and search.",
+        "suggestion": True,
+    },
+    # --- Prompt 03b: Safe Mode & Platform-Locked Invariants ---
+    {
+        "id": "safe_mode_enabled", "category": "governance", "name": "Safe Mode (Strictest Guardrails)", "type": "toggle",
+        "default": False, "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
+        "desc": "Applies the strictest Low preset (2 parallel agents, free-only/TEST firewall, strict approvals).",
+        "suggestion": False,
+    },
+    {
+        "id": "plat_terminal_hard_deny_list", "category": "terminal", "name": "Platform Hard Terminal Deny-List", "type": "toggle",
+        "default": True, "scope": "Host", "editable_by": "PLATFORM_LOCKED", "risk": "CRITICAL",
+        "desc": "Locked by platform: destructive patterns (rm -rf, mkfs, dd, fork bombs) and sensitive credential paths are always blocked.",
+        "hint": "Hard safety rule enforced by TerminalSecurityGateway; no setting can weaken it.",
+    },
+    {
+        "id": "plat_data_class_firewall", "category": "ai", "name": "Platform Data-Class Firewall (TEST vs REAL)", "type": "toggle",
+        "default": True, "scope": "Host", "editable_by": "PLATFORM_LOCKED", "risk": "CRITICAL",
+        "desc": "Locked by platform: REAL data is blocked from free/training model providers unless local or paid zero-retention is configured.",
+        "hint": "Hard safety rule enforced by LLMRuntime; cannot be loosened.",
+    },
+    {
+        "id": "plat_secret_masking_policy", "category": "privacy", "name": "Platform Write-Only Secret Masking", "type": "toggle",
+        "default": True, "scope": "Host", "editable_by": "PLATFORM_LOCKED", "risk": "CRITICAL",
+        "desc": "Locked by platform: credentials go through the encrypted vault, are masked, and are never returned via API, export, history, or logs.",
+        "hint": "Hard safety rule enforced by SettingsV2Service & SecretsVault.",
+    },
+    {
+        "id": "plat_tenant_isolation_rls", "category": "enterprise", "name": "Platform Multi-Tenant & Forced RLS Boundary", "type": "toggle",
+        "default": True, "scope": "Host", "editable_by": "PLATFORM_LOCKED", "risk": "CRITICAL",
+        "desc": "Locked by platform: tenant_id scoping in queries plus forced PostgreSQL Row-Level Security isolates every workspace.",
+        "hint": "Hard safety rule enforced at API auth and PostgreSQL RLS layers.",
+    },
+    {
+        "id": "plat_one_company_per_login", "category": "company", "name": "Platform One-Company-Per-Login Boundary", "type": "toggle",
+        "default": True, "scope": "Host", "editable_by": "PLATFORM_LOCKED", "risk": "CRITICAL",
+        "desc": "Locked by platform: one verified email login owns one primary company during beta/pilot.",
+        "hint": "Hard owner rule enforced on company creation & registration.",
+    },
+    {
+        "id": "plat_reserved_owner_decisions", "category": "governance", "name": "Platform Reserved Human Owner Decisions", "type": "toggle",
+        "default": True, "scope": "Host", "editable_by": "PLATFORM_LOCKED", "risk": "CRITICAL",
+        "desc": "Locked by platform: spending above limits, contracts/legal docs, hiring/firing, regulatory filings, deletion, and raising autonomy require human owner sign-off.",
+        "hint": "Hard ZONATA Rule 8 invariant; AI CEO prepares, owner decides.",
     }
 ]

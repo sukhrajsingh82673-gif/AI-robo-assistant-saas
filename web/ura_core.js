@@ -7,6 +7,28 @@
 
   var STORE_KEY = 'ura.ui.settings.v1';
   var LEGACY_KEY = 'zonata_settings';
+  var MIGRATED_KEY = 'ura.ui.settings.migrated.v1';
+  var _hydratedFromServer = false;
+  var _hydratingPromise = null;
+  var _localSeq = 0;
+  var _dirtyKeySeq = {};
+  var _pendingWrites = {};
+
+  function currentSettingsSeq() { return _localSeq; }
+
+  function beginPendingWrite(uiKey) {
+    if (!uiKey) return;
+    _localSeq += 1;
+    _dirtyKeySeq[uiKey] = _localSeq;
+    _pendingWrites[uiKey] = (_pendingWrites[uiKey] || 0) + 1;
+  }
+
+  function endPendingWrite(uiKey) {
+    if (!uiKey) return;
+    _localSeq += 1;
+    _dirtyKeySeq[uiKey] = _localSeq;
+    _pendingWrites[uiKey] = Math.max(0, (_pendingWrites[uiKey] || 1) - 1);
+  }
 
   var DEFAULTS = {
     theme: 'system',
@@ -303,11 +325,145 @@
     return out;
   }
 
-  function saveSettings(patch) {
+  function saveSettings(patch, fromServer) {
     var next = readSettings();
-    Object.keys(patch || {}).forEach(function (key) { next[key] = patch[key]; });
+    if (!fromServer) _localSeq += 1;
+    Object.keys(patch || {}).forEach(function (key) {
+      next[key] = patch[key];
+      if (!fromServer) _dirtyKeySeq[key] = _localSeq;
+    });
     localStorage.setItem(STORE_KEY, JSON.stringify(next));
     return next;
+  }
+
+  var UI_TO_SERVER_MAP = {
+    theme: { key: 'app_theme', scope: 'user', enc: { system: 'system', light: 'light', dark: 'dark' }, dec: { system: 'system', light: 'light', dark: 'dark' } },
+    accent: { key: 'app_accent_color', scope: 'user' },
+    density: { key: 'acc_density', scope: 'user' },
+    sidebar: { key: 'app_sidebar_mode', scope: 'user' },
+    textSize: { key: 'app_font_scale_pct', scope: 'user', coerce: Number },
+    reduceMotion: { key: 'app_reduced_motion', scope: 'user', coerce: Boolean },
+    contrast: { key: 'app_high_contrast', scope: 'user', coerce: Boolean },
+    lang: { key: 'loc_base_locale', scope: 'company',
+      dec: { 'en-IN': 'en', 'en-US': 'en', 'en-GB': 'en', 'hi-IN': 'hi', 'pa-IN': 'pa', 'ar-AE': 'ar' } },
+    tz: { key: 'loc_reporting_timezone', scope: 'company',
+      enc: {
+        auto: 'UTC',
+        'Asia/Kolkata': 'Asia/Kolkata (IST)', 'America/New_York': 'America/New_York (EST)',
+        'Europe/London': 'Europe/London (GMT)', 'Asia/Dubai': 'Asia/Dubai (GST)',
+        'Asia/Singapore': 'Asia/Singapore (SGT)', 'America/Los_Angeles': 'America/Los_Angeles (PST)',
+        'Asia/Tokyo': 'Asia/Tokyo (JST)'
+      },
+      dec: {
+        'Asia/Kolkata (IST)': 'Asia/Kolkata', 'America/New_York (EST)': 'America/New_York',
+        'Europe/London (GMT)': 'Europe/London', 'Asia/Dubai (GST)': 'Asia/Dubai',
+        'Asia/Singapore (SGT)': 'Asia/Singapore', 'America/Los_Angeles (PST)': 'America/Los_Angeles',
+        'Asia/Tokyo (JST)': 'Asia/Tokyo'
+      }
+    },
+    hour: { key: 'loc_clock_format', scope: 'company' },
+    dateFmt: { key: 'loc_date_format', scope: 'company',
+      enc: { auto: 'YYYY-MM-DD', iso: 'YYYY-MM-DD', dmy: 'DD/MM/YYYY', mdy: 'MM/DD/YYYY' },
+      dec: { 'YYYY-MM-DD': 'iso', 'DD/MM/YYYY': 'dmy', 'MM/DD/YYYY': 'mdy' } },
+    numFmt: { key: 'loc_number_format', scope: 'company',
+      enc: { auto: '100,000.00 (International Standard)', 'en-US': '100,000.00 (International Standard)', 'en-IN': '1,00,000.00 (Indian Lakh/Crore)', 'de-DE': '100.000,00 (Continental European)', 'fr-FR': '100.000,00 (Continental European)' },
+      dec: { '100,000.00 (International Standard)': 'en-US', '1,00,000.00 (Indian Lakh/Crore)': 'en-IN', '100.000,00 (Continental European)': 'de-DE' } },
+    currency: { key: 'comp_base_currency', scope: 'company',
+      enc: { INR: 'INR (₹)', USD: 'USD ($)', EUR: 'EUR (€)', GBP: 'GBP (£)', AED: 'AED (د.إ)', SGD: 'SGD (S$)' },
+      dec: { 'INR (₹)': 'INR', 'USD ($)': 'USD', 'EUR (€)': 'EUR', 'GBP (£)': 'GBP', 'AED (د.إ)': 'AED', 'SGD (S$)': 'SGD' } },
+    autonomy: { key: 'ceo_autonomy_level', scope: 'company',
+      enc: { ask: 'Level 1 — Recommend Only', balanced: 'Level 2 — Execute With Approval', auto: 'Level 3 — Execute Within Policy' },
+      dec: { 'Level 0 — Observe Only': 'ask', 'Level 1 — Recommend Only': 'ask', 'Level 2 — Execute With Approval': 'balanced', 'Level 3 — Execute Within Policy': 'auto', 'Level 4 — Strategic Autonomous Operation': 'auto' } },
+    payLimit: { key: 'ceo_spending_limit', scope: 'company', coerce: function (v) { return Math.max(1000, Number(v) || 1000); } },
+    hours: { key: 'ceo_working_hours', scope: 'company' },
+    tone: { key: 'ceo_answer_tone', scope: 'company' },
+    n_approvals: { key: 'notify_approvals', scope: 'company', coerce: Boolean },
+    n_security: { key: 'notify_security', scope: 'company', coerce: Boolean },
+    n_reports: { key: 'notify_reports', scope: 'company', coerce: Boolean },
+    n_builds: { key: 'notify_builds', scope: 'company', coerce: Boolean },
+    quiet: { key: 'notify_quiet_hours', scope: 'company', coerce: Boolean },
+    repFreq: { key: 'rep_frequency', scope: 'company' },
+    repEmail: { key: 'rep_email', scope: 'company' },
+    repProfit: { key: 'rep_include_profit', scope: 'company', coerce: Boolean },
+    repSales: { key: 'rep_include_sales', scope: 'company', coerce: Boolean },
+    repSec: { key: 'rep_include_security', scope: 'company', coerce: Boolean },
+    session: { key: 'sec_session_duration_hours', scope: 'company',
+      enc: { '15m': 1, '1h': 1, '8h': 8, never: 72 },
+      dec: { '1': '1h', '4': '1h', '8': '8h', '12': '8h', '24': '8h', '72': 'never' } },
+    audit: { key: 'audit_retention_days', scope: 'company', coerce: function (v) { return Math.max(90, Number(v) || 90); } },
+    region: { key: 'ent_data_residency_zone', scope: 'company',
+      enc: { in: 'IN-Central (Mumbai)', eu: 'EU-West (Frankfurt)', gb: 'EU-West (Frankfurt)', us: 'US-East (Virginia)', sg: 'SG-East (Singapore)', au: 'SG-East (Singapore)', ae: 'IN-Central (Mumbai)' },
+      dec: { 'IN-Central (Mumbai)': 'in', 'EU-West (Frankfurt)': 'eu', 'US-East (Virginia)': 'us', 'SG-East (Singapore)': 'sg' } },
+    terminalOn: { key: 'ui_show_terminal', scope: 'user', coerce: Boolean },
+    hidden: { key: 'ui_hidden_nav_screens', scope: 'user' }
+  };
+
+  function toServerSetting(uiKey, uiValue) {
+    var spec = UI_TO_SERVER_MAP[uiKey];
+    if (!spec) return null;
+    var val = uiValue;
+    if (spec.enc && spec.enc[String(uiValue)] !== undefined) val = spec.enc[String(uiValue)];
+    else if (spec.coerce) val = spec.coerce(val);
+    return { key: spec.key, value: val, scope_type: spec.scope };
+  }
+
+  function applyServerValuesToCache(items, snapshotSeq) {
+    if (!Array.isArray(items) || !items.length) return;
+    var fetchSeq = (typeof snapshotSeq === 'number') ? snapshotSeq : _localSeq;
+    var byServerKey = {};
+    items.forEach(function (it) { if (it && it.key) byServerKey[it.key] = it; });
+    var patch = {};
+    Object.keys(UI_TO_SERVER_MAP).forEach(function (uiKey) {
+      if ((_pendingWrites[uiKey] || 0) > 0 || (_dirtyKeySeq[uiKey] || 0) > fetchSeq) return;
+      var spec = UI_TO_SERVER_MAP[uiKey];
+      var row = byServerKey[spec.key];
+      if (!row || row.value === undefined) return;
+      // Ignore pure default if we shouldn't clobber? No! Server IS the source of truth (including defaults after migration).
+      var val = row.value;
+      if (spec.dec && spec.dec[String(val)] !== undefined) val = spec.dec[String(val)];
+      if (uiKey === 'textSize') val = String(val);
+      if (uiKey === 'audit') val = String(val);
+      if (uiKey === 'payLimit') val = Number(val);
+      patch[uiKey] = val;
+    });
+    if (Object.keys(patch).length) {
+      saveSettings(patch, true);
+      if (window.URASettings && window.URASettings.apply) window.URASettings.apply();
+    }
+  }
+
+  async function syncFromServer(force) {
+    if (_hydratedFromServer && !force) return null;
+    if (_hydratingPromise && !force) return _hydratingPromise;
+    _hydratingPromise = (async function () {
+      try {
+        var fetchSeq = _localSeq;
+        var migDoneLocally = localStorage.getItem(MIGRATED_KEY) === '1';
+        var mig = await api('/api/settings/v2/migration');
+        if (mig && !mig.migrated && !migDoneLocally) {
+          var rawLocal = {};
+          try { rawLocal = JSON.parse(localStorage.getItem(STORE_KEY) || localStorage.getItem(LEGACY_KEY) || '{}') || {}; } catch (e) { rawLocal = {}; }
+          await api('/api/settings/v2/migration', {
+            method: 'POST',
+            body: { settings: rawLocal, source: STORE_KEY }
+          });
+        }
+        localStorage.setItem(MIGRATED_KEY, '1');
+        var resp = await api('/api/settings/v2/values');
+        if (resp && Array.isArray(resp.settings)) {
+          applyServerValuesToCache(resp.settings, fetchSeq);
+          _hydratedFromServer = true;
+          document.dispatchEvent(new CustomEvent('ura:settings-hydrated', { detail: { count: resp.settings.length } }));
+          return resp.settings;
+        }
+      } catch (e) {
+        return null;
+      } finally {
+        _hydratingPromise = null;
+      }
+      return null;
+    })();
+    return _hydratingPromise;
   }
 
   function getLang() {
@@ -549,9 +705,19 @@
 
   async function api(path, options) {
     var opts = options || {};
+    var headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+    try {
+      var tok = (typeof window !== 'undefined' && window._zonataMemoryToken) || localStorage.getItem('zonata_auth_token');
+      if (tok && !headers.Authorization) headers.Authorization = 'Bearer ' + tok;
+      if (typeof window !== 'undefined' && typeof window.getZonataCsrfToken === 'function') {
+        var csrf = window.getZonataCsrfToken();
+        if (csrf && !headers['X-CSRF-Token']) headers['X-CSRF-Token'] = csrf;
+      }
+    } catch (e) {}
     var res = await fetch(path, {
       method: opts.method || 'GET',
-      headers: Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {}),
+      credentials: 'same-origin',
+      headers: headers,
       body: opts.body ? JSON.stringify(opts.body) : undefined
     });
     if (res.status === 401) throw new Error('Your session has expired. Sign in again.');
@@ -579,12 +745,20 @@
 
   window.URACore = {
     STORE_KEY: STORE_KEY,
+    MIGRATED_KEY: MIGRATED_KEY,
     DEFAULTS: DEFAULTS,
     LANGS: LANGS,
     TZS: TZS,
     REGIONS: REGIONS,
+    UI_TO_SERVER_MAP: UI_TO_SERVER_MAP,
     readSettings: readSettings,
     saveSettings: saveSettings,
+    currentSettingsSeq: currentSettingsSeq,
+    beginPendingWrite: beginPendingWrite,
+    endPendingWrite: endPendingWrite,
+    toServerSetting: toServerSetting,
+    applyServerValuesToCache: applyServerValuesToCache,
+    syncFromServer: syncFromServer,
     t: t,
     locale: locale,
     activeCompany: activeCompany,
