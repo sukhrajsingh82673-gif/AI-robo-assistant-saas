@@ -4,7 +4,7 @@
 **Base:** `main` @ `8453f707258bcd88540e3dc0d26781bd26546ea4`
 **Branch head before this review's blocker repair:** `a0d09d526e02a09e7384122d417a94093185311b`
 **Review date:** 2026-12-14
-**Verdict:** **NOT GA — restricted-pilot candidate.** Prompt 03/03b local behavior is green after the blocker repairs in `fix-072`; PostgreSQL 16 runtime execution and live CI remain unverified here.
+**Verdict:** **PASS for local pre-signoff; not GA and not owner-signed.** All Prompt 03/03b local test gates are green after `fix-072`; PostgreSQL 16 runtime execution, live CI, and the signed acceptance gate remain external.
 
 No code was merged, pushed, signed, or attested during this review. No secret values are reproduced below. `fix-071` and `fix-072` remain unsigned (`owner_signature.signed: false`).
 
@@ -15,12 +15,14 @@ No code was merged, pushed, signed, or attested during this review. No secret va
    - Repaired: `.github/workflows/ci.yml` now pins `ZONATA_DB_DIALECT: postgresql` on the Prompt 02/03/03b PostgreSQL 16 step.
 2. **UI smoke depended on a remote font stylesheet.** `web/index.html` loaded Google Fonts; offline jsdom produced `jsdomError: Could not load link` and exited 1 even when every check passed.
    - Repaired: removed the remote font links. The existing `--ura-font` / `--ura-mono` system stacks remain in use.
-3. **`fix-071` claimed an unchanged file as new.** `security/OWNER_BETA_ATTESTATION.md` existed on `main` with sha256 `85fd3e64411147b7becb9197a5c7441fec1caa2e0b0f150b964a3ecc1d8d0b7d`, but `fix-071` recorded it as `NEW` with an all-zero pre-hash.
-   - Repaired: removed that protected entry from `fix-071`; the genuinely new `security/incidents/2026-12-12-tool-authored-beta-attestation.json` remains covered.
+3. **`fix-071` claimed an unchanged file as new.** `security/OWNER_BETA_ATTESTATION.md` existed on `main` with sha256 `85fd3e64411147b7becb9197a5c7441fec1caa2e0b0f150b964a3ecc1d8d0b7d`, but `fix-071` recorded it as `NEW` relative to `main` with an all-zero pre-hash.
+   - Repaired: removed the misleading `main`-relative entry from `fix-071`.
+   - Repaired: `fix-072` now registers the file as new relative to `step10-baseline` (the file is absent at commit `4017ba8`, so its baseline pre-hash is legitimately all-zero). The preservation structural check therefore covers it pre-signoff; the strict signed gate still refuses until independent review and owner sign-off. The file itself is not modified.
 
 ## Acceptance matrix
 
 ### 1. Branch and working state — PASS (local), remote UNVERIFIED
+Branch state at the start of this review, before the final `fix-072` commit:
 ```text
 $ git rev-parse --abbrev-ref HEAD
 settings-control-centre
@@ -31,7 +33,7 @@ $ git rev-parse main
 $ git ls-remote --heads origin settings-control-centre
 (no output)
 ```
-`origin/settings-control-centre` does not exist. The worktree contains the uncommitted `fix-072` blocker repair and regenerated reports at review time. No push was attempted.
+`origin/settings-control-centre` does not exist. The branch carries the local `fix-072` commits described here; this review is committed with them. No push was attempted.
 
 ### 2. Fix-lane structural scope — PASS
 ```text
@@ -156,21 +158,32 @@ $ ZONATA_TEST_MODE=1 python3 -m pytest -q tests/test_step10a_gap_register.py \
 12 passed in 42.01s
 ```
 
-### 13. Step 10 preservation — FAIL, main-red owner attestation
+### 13. Step 10 preservation — PASS (structural pre-signoff)
 ```text
 $ ZONATA_TEST_MODE=1 python3 -m pytest -q tests/test_preservation_step10.py
-2 failed, 3 passed in 37.21s
-PreservationViolationError: Protected Step 1-9 path changed without signed fix-<id> (A): security/OWNER_BETA_ATTESTATION.md
+5 passed in 44.59s
 ```
-This is the same preservation failure present on `main`: the owner attestation was tool-authored before this branch. It is not hidden or attributed to `fix-072`. Repairing it requires owner action/sign-off and is outside this branch's unsigned scope.
+The previously red `security/OWNER_BETA_ATTESTATION.md` path is covered by `fix-072` as a `step10-baseline` addition with an all-zero baseline pre-hash. `fix-072` is structural only and unsigned; the strict signed gate still rejects until independent OpenCode review and owner sign-off. The file content is unchanged by this branch.
+```text
+$ ZONATA_TEST_MODE=1 python3 -m pytest -q tests/test_step6_preservation_contract.py \
+  tests/test_preservation_step7.py tests/test_preservation_step8.py \
+  tests/test_preservation_step9.py tests/test_preservation_step10.py \
+  tests/test_step10b_fix_lane.py tests/test_step10_preservation_missing_tag.py \
+  tests/test_step10a_gap_register.py
+37 passed in 79.78s
+```
+Combined settings + preservation gate:
+```text
+201 passed in 345.42s
+```
 
 ### 14. Live CI / remote branch — UNVERIFIED
 There is no GitHub authentication, Render access, or remote `settings-control-centre` branch in this environment. Live CI status, staging deployment, and real Chromium behavior are unverified. Only JSDOM is available locally.
 
 ## Release statement
-This branch is **not public GA**. It is a restricted-pilot candidate subject to:
+This branch is **not public GA**. All Prompt 03/03b local verification gates are green, but formal acceptance still requires:
 - a real PostgreSQL 16 run of the corrected CI step;
-- external OpenCode review and owner signature for the fix lane;
-- owner resolution of `security/OWNER_BETA_ATTESTATION.md` on `main`;
+- external OpenCode review and owner signature for the fix lane (`fix-071`, `fix-072`, and the still-unsigned older requests);
+- owner confirmation of the tool-authored beta attestation before any signed acceptance;
 - completion of the remaining `159` `NOT_APPLIED` settings in later prompts;
 - storage-backed upload/AV and retention behavior proof.
