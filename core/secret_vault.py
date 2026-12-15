@@ -35,7 +35,52 @@ class SecretVault:
         self._ensure_table()
 
     def _ensure_table(self):
+        dialect = str(getattr(db, "dialect", "sqlite")).lower()
         with db.get_connection() as conn:
+            if "postgres" in dialect:
+                row = conn.execute(
+                    "SELECT to_regclass('public.enterprise_secret_vault'), "
+                    "to_regclass('public.enterprise_secret_access_audit')"
+                ).fetchone()
+                vault_present, audit_present = bool(row[0]), bool(row[1])
+                if vault_present and audit_present:
+                    return
+                if not vault_present:
+                    conn.execute("""
+                    CREATE TABLE enterprise_secret_vault (
+                        secret_id TEXT PRIMARY KEY,
+                        tenant_id TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        encrypted_payload TEXT NOT NULL,
+                        version INTEGER NOT NULL DEFAULT 1,
+                        status TEXT NOT NULL DEFAULT 'ACTIVE',
+                        company_id TEXT NOT NULL DEFAULT '',
+                        origin TEXT NOT NULL DEFAULT 'internal',
+                        secret_ciphertext TEXT NOT NULL DEFAULT '',
+                        secret_type TEXT NOT NULL DEFAULT 'API_KEY',
+                        created_at REAL NOT NULL,
+                        expires_at REAL,
+                        rotated_at REAL,
+                        last_accessed_at REAL,
+                        access_count INTEGER NOT NULL DEFAULT 0,
+                        FOREIGN KEY(tenant_id) REFERENCES tenants(tenant_id) ON DELETE CASCADE
+                    );
+                    """)
+                if not audit_present:
+                    conn.execute("""
+                    CREATE TABLE enterprise_secret_access_audit (
+                        audit_id TEXT PRIMARY KEY,
+                        secret_id TEXT NOT NULL,
+                        tenant_id TEXT NOT NULL,
+                        actor_id TEXT NOT NULL,
+                        action TEXT NOT NULL,
+                        timestamp REAL NOT NULL,
+                        success INTEGER NOT NULL DEFAULT 1,
+                        FOREIGN KEY(tenant_id) REFERENCES tenants(tenant_id) ON DELETE CASCADE
+                    );
+                    """)
+                conn.commit()
+                return
             conn.execute("""
             CREATE TABLE IF NOT EXISTS enterprise_secret_vault (
                 secret_id TEXT PRIMARY KEY,
@@ -44,6 +89,10 @@ class SecretVault:
                 encrypted_payload TEXT NOT NULL,
                 version INTEGER NOT NULL DEFAULT 1,
                 status TEXT NOT NULL DEFAULT 'ACTIVE', -- ACTIVE, ROTATED, REVOKED, EXPIRED
+                company_id TEXT NOT NULL DEFAULT '',
+                origin TEXT NOT NULL DEFAULT 'internal',
+                secret_ciphertext TEXT NOT NULL DEFAULT '',
+                secret_type TEXT NOT NULL DEFAULT 'API_KEY',
                 created_at REAL NOT NULL,
                 expires_at REAL,
                 rotated_at REAL,
@@ -76,7 +125,6 @@ class SecretVault:
                 conn.execute("ALTER TABLE enterprise_secret_vault ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0")
             if "last_accessed_at" not in cols:
                 conn.execute("ALTER TABLE enterprise_secret_vault ADD COLUMN last_accessed_at REAL")
-
             conn.execute("""
             CREATE TABLE IF NOT EXISTS enterprise_secret_access_audit (
                 audit_id TEXT PRIMARY KEY,

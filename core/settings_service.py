@@ -311,6 +311,26 @@ class EnterpriseSettingsService:
         *,
         fail_closed: bool = False,
     ) -> Any:
+        from core.db import tenant_scope
+
+        with tenant_scope(tenant_id or "tnt_primary", company_id or "comp_primary"):
+            return self._get_effective_setting_impl(
+                tenant_id,
+                company_id,
+                setting_key,
+                default,
+                fail_closed=fail_closed,
+            )
+
+    def _get_effective_setting_impl(
+        self,
+        tenant_id: str = "tnt_primary",
+        company_id: str = "comp_primary",
+        setting_key: str = "",
+        default: Any = None,
+        *,
+        fail_closed: bool = False,
+    ) -> Any:
         """
         Returns the effective runtime setting with cross-process revision validation
         and bounded TTL cache invalidation.

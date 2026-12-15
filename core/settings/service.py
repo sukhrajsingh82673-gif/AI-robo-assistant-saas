@@ -131,12 +131,24 @@ class SettingsV2Service:
         self._ensured_dbs: set = set()
         self._schema_lock = __import__("threading").Lock()
 
+    @staticmethod
+    def _connection_dialect(connection: Any) -> str:
+        raw = getattr(connection, "dialect", None)
+        if raw is None:
+            try:
+                from core.db import db as _db
+                raw = _db.dialect
+            except Exception:
+                raw = None
+        raw = getattr(raw, "value", raw)
+        return str(raw or "sqlite")
+
     def _maybe_ensure_schema(self, connection: Any) -> None:
         if self._connection_factory is not None:
             return
         try:
             from core.db import db as _db
-            marker = (str(getattr(connection, "dialect", "sqlite")), str(getattr(_db, "db_path", "")))
+            marker = (self._connection_dialect(connection), str(getattr(_db, "db_path", "")))
         except Exception:
             marker = ("default",)
         if marker in self._ensured_dbs:
@@ -148,8 +160,12 @@ class SettingsV2Service:
                 connection.execute("SELECT 1 FROM llm_usage_ledger LIMIT 1").fetchone()
                 connection.execute("SELECT 1 FROM settings_values LIMIT 1").fetchone()
             except Exception:
+                try:
+                    connection.rollback()
+                except Exception:
+                    pass
                 from core.settings.schema import ensure_schema as _ensure
-                dialect = str(getattr(connection, "dialect", "sqlite") or "sqlite")
+                dialect = self._connection_dialect(connection)
                 _ensure(connection, dialect=dialect, commit=True)
             self._ensured_dbs.add(marker)
 
@@ -175,7 +191,7 @@ class SettingsV2Service:
         with self._use_conn(conn) as connection:
             resolved_dialect = dialect
             if resolved_dialect is None:
-                resolved_dialect = str(getattr(connection, "dialect", "sqlite") or "sqlite")
+                resolved_dialect = self._connection_dialect(connection)
             return _ensure(connection, resolved_dialect)
 
     # -------------------------------------------------------------- principals
@@ -291,13 +307,13 @@ class SettingsV2Service:
             if key:
                 rows = conn.execute(
                     "SELECT setting_key, old_value, actor, created_at FROM settings_audit "
-                    "WHERE tenant_id = ? AND setting_key = ? ORDER BY created_at DESC, audit_id DESC LIMIT 1",
+                    "WHERE tenant_id = ? AND setting_key = ? ORDER BY created_at DESC, version DESC, audit_id DESC LIMIT 1",
                     (tenant_id, key),
                 ).fetchall()
             else:
                 rows = conn.execute(
                     "SELECT setting_key, old_value, actor, created_at FROM settings_audit "
-                    "WHERE tenant_id = ? ORDER BY created_at DESC, audit_id DESC LIMIT 1500",
+                    "WHERE tenant_id = ? ORDER BY created_at DESC, version DESC, audit_id DESC LIMIT 1500",
                     (tenant_id,),
                 ).fetchall()
         except Exception:
@@ -1063,7 +1079,7 @@ class SettingsV2Service:
             row = connection.execute(
                 "SELECT old_value FROM settings_audit "
                 "WHERE tenant_id = ? AND setting_key = ? AND old_value IS NOT NULL "
-                "ORDER BY created_at DESC, audit_id DESC LIMIT 1",
+                "ORDER BY created_at DESC, version DESC, audit_id DESC LIMIT 1",
                 (principal.tenant_id, key),
             ).fetchone()
             if not row or _row_value(row, 0, "old_value") in (None, "null"):
@@ -1895,16 +1911,19 @@ class SettingsV2Service:
         if definition is None:
             return default
         try:
-            with self._use_conn() as connection:
-                ctx = ResolveContext(
-                    tenant_id=tenant_id or "tnt_primary",
-                    company_id=company_id or "comp_primary",
-                    department_id=department_id,
-                    agent_id=agent_id,
-                    user_id=user_id,
-                )
-                resolved = self.resolver.resolve(connection, key, ctx)
-                return default if resolved.value is None else resolved.value
+            from core.db import tenant_scope
+
+            with tenant_scope(tenant_id or "tnt_primary", company_id or "comp_primary"):
+                with self._use_conn() as connection:
+                    ctx = ResolveContext(
+                        tenant_id=tenant_id or "tnt_primary",
+                        company_id=company_id or "comp_primary",
+                        department_id=department_id,
+                        agent_id=agent_id,
+                        user_id=user_id,
+                    )
+                    resolved = self.resolver.resolve(connection, key, ctx)
+                    return default if resolved.value is None else resolved.value
         except Exception as exc:
             if fail_closed:
                 raise SettingsLookupError(
@@ -1921,22 +1940,25 @@ class SettingsV2Service:
     ) -> str:
         """Internal runtime-only secret decryption. Never exposed via HTTP."""
         try:
-            with self._use_conn() as connection:
-                for scope_type, scope_id in (
-                    (ScopeType.COMPANY, company_id or "comp_primary"),
-                    (ScopeType.ORGANIZATION, tenant_id or "tnt_primary"),
-                    (ScopeType.PLATFORM, "platform"),
-                ):
-                    if not scope_id:
-                        continue
-                    try:
-                        val = self.vault.decrypt_for_runtime(
-                            connection, tenant_id or "tnt_primary", scope_type, scope_id, name
-                        )
-                        if val:
-                            return str(val)
-                    except Exception:
-                        continue
+            from core.db import tenant_scope
+
+            with tenant_scope(tenant_id or "tnt_primary", company_id or "comp_primary"):
+                with self._use_conn() as connection:
+                    for scope_type, scope_id in (
+                        (ScopeType.COMPANY, company_id or "comp_primary"),
+                        (ScopeType.ORGANIZATION, tenant_id or "tnt_primary"),
+                        (ScopeType.PLATFORM, "platform"),
+                    ):
+                        if not scope_id:
+                            continue
+                        try:
+                            val = self.vault.decrypt_for_runtime(
+                                connection, tenant_id or "tnt_primary", scope_type, scope_id, name
+                            )
+                            if val:
+                                return str(val)
+                        except Exception:
+                            continue
         except Exception:
             pass
         return ""

@@ -1768,9 +1768,10 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         if path == "/api/settings/v2" or path.startswith("/api/settings/v2/"):
             from core.settings.api_v2 import settings_v2_api
 
-            status_code, payload = settings_v2_api.handle(
-                "GET", path, query_params, {}, auth_context, company_id
-            )
+            with db_tenant_scope(auth_context.get("tenant_id"), company_id):
+                status_code, payload = settings_v2_api.handle(
+                    "GET", path, query_params, {}, auth_context, company_id
+                )
             self._send_json(payload, status=status_code)
             return
 
@@ -3177,19 +3178,21 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 "input_tokens", "output_tokens", "total_tokens", "cost_usd",
                 "downgraded", "downgrade_reason", "alert_level_pct", "created_at",
             )
-            with db.get_connection() as conn:
-                rows = conn.execute(
-                    """
-                    SELECT id, tenant_id, company_id, department_id, agent_id, user_id,
-                           task_class, provider, model, requested_max_tokens,
-                           input_tokens, output_tokens, total_tokens, cost_usd,
-                           downgraded, downgrade_reason, alert_level_pct, created_at
-                    FROM llm_usage_ledger
-                    WHERE tenant_id = ? AND company_id = ?
-                    ORDER BY created_at DESC LIMIT ?
-                    """,
-                    (tenant_id, company_id, limit),
-                ).fetchall()
+            with db_tenant_scope(tenant_id, company_id):
+                with db.get_connection() as conn:
+                    rows = conn.execute(
+                        """
+                        SELECT id, tenant_id, company_id, department_id, agent_id, user_id,
+                               task_class, provider, model, requested_max_tokens,
+                               input_tokens, output_tokens, total_tokens, cost_usd,
+                               downgraded, downgrade_reason, alert_level_pct, created_at
+                        FROM llm_usage_ledger
+
+                        WHERE tenant_id = ? AND company_id = ?
+                        ORDER BY created_at DESC LIMIT ?
+                        """,
+                        (tenant_id, company_id, limit),
+                    ).fetchall()
             entries = [
                 dict(r) if isinstance(r, dict) or hasattr(r, "keys") else dict(zip(cols, r))
                 for r in rows
@@ -5817,9 +5820,10 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         if path == "/api/settings/v2" or path.startswith("/api/settings/v2/"):
             from core.settings.api_v2 import settings_v2_api
 
-            status_code, payload = settings_v2_api.handle(
-                "POST", path, query_params, req_data, auth_context, company_id
-            )
+            with db_tenant_scope(auth_context.get("tenant_id"), company_id):
+                status_code, payload = settings_v2_api.handle(
+                    "POST", path, query_params, req_data, auth_context, company_id
+                )
             self._send_json(payload, status=status_code)
             return
 

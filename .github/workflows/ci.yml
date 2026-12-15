@@ -361,6 +361,7 @@ jobs:
           DATABASE_URL: postgresql://zonata_p02_app:prompt02_ci_password_2026@localhost:5432/zonata_ci_contract
           ZONATA_DB_DIALECT: postgresql
           ZONATA_TEST_MODE: "1"
+          MAX_DESIGN_PARTNER_ORGS: "10"
         run: |
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           DO $$
@@ -395,6 +396,8 @@ jobs:
           GovernedMCPClient()
           from core.settings.service import settings_v2_service
           settings_v2_service.ensure_schema()
+          from core.secret_vault import SecretVault
+          SecretVault("tnt_bootstrap")
           print("Prompt 02 & 03 PostgreSQL schema ready")
           PY
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0045_step12_p2_records_company.sql

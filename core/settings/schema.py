@@ -91,6 +91,23 @@ def _applied_migrations(conn: Any) -> Dict[str, str]:
     return {str(row[0]): str(row[1]) for row in rows}
 
 
+def _required_tables_present(conn: Any, dialect: str) -> bool:
+    try:
+        if normalize_dialect(dialect) == "sqlite":
+            rows = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+            present = {str(row[0]) for row in rows}
+        else:
+            rows = conn.execute(
+                "SELECT tablename FROM pg_tables WHERE schemaname='public'"
+            ).fetchall()
+            present = {str(row[0]) for row in rows}
+    except Exception:
+        return False
+    return all(table in present for table in REQUIRED_TABLES)
+
+
 def ensure_schema(
     conn: Any,
     dialect: Optional[str] = "sqlite",
@@ -105,14 +122,17 @@ def ensure_schema(
     migrated database unnoticed.
     """
     normalized = normalize_dialect(dialect)
-    files = schema_files(normalized)
     result: Dict[str, Any] = {
         "dialect": normalized,
         "applied": [],
         "skipped": [],
         "statement_counts": {},
     }
+    if normalized.startswith("postgres") and _required_tables_present(conn, normalized):
+        result["skipped"].append("already-present")
+        return result
 
+    files = schema_files(normalized)
     conn.execute(
         f"""
         CREATE TABLE IF NOT EXISTS {SCHEMA_MIGRATIONS_TABLE} (

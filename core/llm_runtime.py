@@ -484,26 +484,27 @@ class LLMRuntime:
 
         used_agent = used_dept = used_comp = used_month = 0
         try:
-            from core.db import db
-            with db.get_connection() as conn:
-                used_comp = int(conn.execute(
-                    "SELECT COALESCE(SUM(total_tokens), 0) FROM llm_usage_ledger WHERE tenant_id = ? AND company_id = ? AND created_at >= ?",
-                    (tenant_id, company_id, day_start),
-                ).fetchone()[0] or 0)
-                used_month = int(conn.execute(
-                    "SELECT COALESCE(SUM(total_tokens), 0) FROM llm_usage_ledger WHERE tenant_id = ? AND company_id = ? AND created_at >= ?",
-                    (tenant_id, company_id, month_start),
-                ).fetchone()[0] or 0)
-                if department_id:
-                    used_dept = int(conn.execute(
-                        "SELECT COALESCE(SUM(total_tokens), 0) FROM llm_usage_ledger WHERE tenant_id = ? AND company_id = ? AND department_id = ? AND created_at >= ?",
-                        (tenant_id, company_id, department_id, day_start),
+            from core.db import db, tenant_scope
+            with tenant_scope(tenant_id, company_id):
+                with db.get_connection() as conn:
+                    used_comp = int(conn.execute(
+                        "SELECT COALESCE(SUM(total_tokens), 0) FROM llm_usage_ledger WHERE tenant_id = ? AND company_id = ? AND created_at >= ?",
+                        (tenant_id, company_id, day_start),
                     ).fetchone()[0] or 0)
-                if agent_id:
-                    used_agent = int(conn.execute(
-                        "SELECT COALESCE(SUM(total_tokens), 0) FROM llm_usage_ledger WHERE tenant_id = ? AND company_id = ? AND agent_id = ? AND created_at >= ?",
-                        (tenant_id, company_id, agent_id, day_start),
+                    used_month = int(conn.execute(
+                        "SELECT COALESCE(SUM(total_tokens), 0) FROM llm_usage_ledger WHERE tenant_id = ? AND company_id = ? AND created_at >= ?",
+                        (tenant_id, company_id, month_start),
                     ).fetchone()[0] or 0)
+                    if department_id:
+                        used_dept = int(conn.execute(
+                            "SELECT COALESCE(SUM(total_tokens), 0) FROM llm_usage_ledger WHERE tenant_id = ? AND company_id = ? AND department_id = ? AND created_at >= ?",
+                            (tenant_id, company_id, department_id, day_start),
+                        ).fetchone()[0] or 0)
+                    if agent_id:
+                        used_agent = int(conn.execute(
+                            "SELECT COALESCE(SUM(total_tokens), 0) FROM llm_usage_ledger WHERE tenant_id = ? AND company_id = ? AND agent_id = ? AND created_at >= ?",
+                            (tenant_id, company_id, agent_id, day_start),
+                        ).fetchone()[0] or 0)
         except Exception:
             pass
 
@@ -583,27 +584,28 @@ class LLMRuntime:
         entry_id = f"lulg_{_uuid.uuid4().hex[:12]}"
         now = time.time()
         try:
-            from core.db import db
+            from core.db import db, tenant_scope
             from core.settings.service import settings_v2_service
             settings_v2_service.ensure_schema()
-            with db.get_connection() as conn:
-                conn.execute(
-                    """
-                    INSERT INTO llm_usage_ledger (
-                        id, tenant_id, company_id, department_id, agent_id, user_id,
-                        task_class, provider, model, requested_max_tokens,
-                        input_tokens, output_tokens, total_tokens, cost_usd,
-                        downgraded, downgrade_reason, alert_level_pct, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        entry_id, tenant_id, company_id, department_id, agent_id, user_id,
-                        task_class, provider, model, int(requested_max_tokens),
-                        int(input_tokens), int(output_tokens), total_tokens, 0.0,
-                        1 if downgraded else 0, str(downgrade_reason or ""), int(alert_level_pct or 0), now,
-                    ),
-                )
-                conn.commit()
+            with tenant_scope(tenant_id, company_id):
+                with db.get_connection() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO llm_usage_ledger (
+                            id, tenant_id, company_id, department_id, agent_id, user_id,
+                            task_class, provider, model, requested_max_tokens,
+                            input_tokens, output_tokens, total_tokens, cost_usd,
+                            downgraded, downgrade_reason, alert_level_pct, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            entry_id, tenant_id, company_id, department_id, agent_id, user_id,
+                            task_class, provider, model, int(requested_max_tokens),
+                            int(input_tokens), int(output_tokens), total_tokens, 0.0,
+                            1 if downgraded else 0, str(downgrade_reason or ""), int(alert_level_pct or 0), now,
+                        ),
+                    )
+                    conn.commit()
             try:
                 from core.billing import UsageMeteringEngine
                 UsageMeteringEngine.record_usage(
