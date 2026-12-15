@@ -3,10 +3,10 @@
 **Branch:** `settings-control-centre`
 **Base:** `main` @ `8453f707258bcd88540e3dc0d26781bd26546ea4`
 **Branch head before this review's blocker repair:** `a0d09d526e02a09e7384122d417a94093185311b`
-**Review date:** 2026-12-14
-**Verdict:** **PASS for local pre-signoff; not GA and not owner-signed.** All Prompt 03/03b local test gates are green after `fix-072`; PostgreSQL 16 runtime execution, live CI, and the signed acceptance gate remain external.
+**Review date:** 2026-12-15
+**Verdict:** **PASS for local pre-signoff; not GA and not owner-signed.** All Prompt 03/03b local test gates are green after `fix-072` and `fix-073`, including a real PostgreSQL 18 runtime run of the CI test sequence. PostgreSQL 16, live CI, and the signed acceptance gate remain external.
 
-No code was merged, pushed, signed, or attested during this review. No secret values are reproduced below. `fix-071` and `fix-072` remain unsigned (`owner_signature.signed: false`).
+No code was merged, pushed, signed, or attested during this review. No secret values are reproduced below. `fix-071`, `fix-072`, and `fix-073` remain unsigned (`owner_signature.signed: false`).
 
 ## Blockers found and repaired
 
@@ -18,6 +18,8 @@ No code was merged, pushed, signed, or attested during this review. No secret va
 3. **`fix-071` claimed an unchanged file as new.** `security/OWNER_BETA_ATTESTATION.md` existed on `main` with sha256 `85fd3e64411147b7becb9197a5c7441fec1caa2e0b0f150b964a3ecc1d8d0b7d`, but `fix-071` recorded it as `NEW` relative to `main` with an all-zero pre-hash.
    - Repaired: removed the misleading `main`-relative entry from `fix-071`.
    - Repaired: `fix-072` now registers the file as new relative to `step10-baseline` (the file is absent at commit `4017ba8`, so its baseline pre-hash is legitimately all-zero). The preservation structural check therefore covers it pre-signoff; the strict signed gate still refuses until independent review and owner sign-off. The file itself is not modified.
+4. **PostgreSQL runtime paths lacked the tenant context and lazy schema guards that SQLite masked.** The settings HTTP handlers did not bind `zonata.tenant_id`, so PostgreSQL forced RLS rejected writes with `42501`. Runtime settings/usage reads also ran without context and silently fell back to fail-closed defaults, hiding token caps and ledger entries. `SecretVault` and settings schema bootstrap attempted DDL through the non-owner application role, and the legacy effective-settings cache did not validate revisions under RLS. A tie in audit timestamps also returned the wrong "previous value".
+   - Repaired by `fix-073`: wrap settings, usage-ledger, legacy-cache, and LLM cap/ledger paths in the tenant/company scope; skip existing PostgreSQL DDL for settings and secret-vault tables; bootstrap the vault as the owner in CI; order audit metadata by version before the random audit id; and raise CI pilot capacity for the two sequential settings suites.
 
 ## Acceptance matrix
 
@@ -134,16 +136,21 @@ Not behavior-proven in this environment:
 - **Retention enforcement:** the direct `invoice` probe returned `422`; a general-document probe with `records_retention_years_general` was not completed.
 - **Spend cap:** the direct probe hit a foreign key because the temp DB lacked `comp_primary`; coverage is from `tests/test_settings_enterprise_qualification.py` in the green suite.
 
-### 11. PostgreSQL 16 runtime — UNVERIFIED
-`core/db.py` precedence is verified locally:
+### 11. PostgreSQL runtime — PASS on PostgreSQL 18.7; PostgreSQL 16 UNVERIFIED
+A real PostgreSQL server was available locally only as PostgreSQL 18.7, not the CI-pinned 16.4. The CI setup was reproduced with the owner role `zonata_ci_user`, the non-owner application role `zonata_p02_app` (`NOSUPERUSER NOBYPASSRLS`), forced RLS, the common settings schema, PG migrations `0045`/`0046`, and application-role table grants.
+
+Final CI-equivalent run:
 ```text
-ZONATA_DB_PATH=/tmp/x.db
-DATABASE_URL=postgresql://...
+DATABASE_URL=postgresql://zonata_p02_app:...@127.0.0.1:55432/zonata_ci_contract
 ZONATA_DB_DIALECT=postgresql
-APP_ENV=staging
-Database('/tmp/x.db').dialect == postgresql
+ZONATA_TEST_MODE=1
+MAX_DESIGN_PARTNER_ORGS=10
+pytest -q tests/test_prompt03_settings_control_centre.py \
+  tests/test_prompt03b_settings_repairs_and_control.py
+19 passed in 116.42s
 ```
-A real PG16 run is not possible on this host: no `postgres`, `pg_ctl`, `initdb`, `docker`, `podman`, or `psql`; architecture `aarch64`. The CI job is corrected but was not executed here.
+
+Blockers found and fixed during this run are recorded in `fix-073`: RLS context on settings/usage/cache paths, non-owner DDL in settings and `SecretVault` bootstrap, audit tie ordering, and the sequential-suite pilot cap. PostgreSQL 16.4 and the live CI job remain unexecuted here.
 
 ### 12. Build and generated truth — PASS
 ```text
@@ -182,8 +189,8 @@ There is no GitHub authentication, Render access, or remote `settings-control-ce
 
 ## Release statement
 This branch is **not public GA**. All Prompt 03/03b local verification gates are green, but formal acceptance still requires:
-- a real PostgreSQL 16 run of the corrected CI step;
-- external OpenCode review and owner signature for the fix lane (`fix-071`, `fix-072`, and the still-unsigned older requests);
+- a real PostgreSQL 16 run of the corrected CI step (PostgreSQL 18.7 is green locally);
+- external OpenCode review and owner signature for the fix lane (`fix-071`, `fix-072`, `fix-073`, and the still-unsigned older requests);
 - owner confirmation of the tool-authored beta attestation before any signed acceptance;
 - completion of the remaining `159` `NOT_APPLIED` settings in later prompts;
 - storage-backed upload/AV and retention behavior proof.

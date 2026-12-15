@@ -394,3 +394,4 @@ remediated_step10_paths:
 - docs/reviews/03-settings-control-centre-review.md
 - docs/reviews/03b-settings-control-centre-handoff.md
 - docs/reviews/03b-settings-coverage-matrix.md
+- core/secret_vault.py
