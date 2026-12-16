@@ -187,6 +187,25 @@ Combined settings + preservation gate:
 ### 14. Live CI / remote branch — UNVERIFIED
 There is no GitHub authentication, Render access, or remote `settings-control-centre` branch in this environment. Live CI status, staging deployment, and real Chromium behavior are unverified. Only JSDOM is available locally.
 
+### 15. Final enforcement split and export investigation - fix-074
+The final pass separates "enforcer symbol exists" from "behaviour test proves it":
+
+```text
+total                    330
+enforced (tested)         10
+wired, not yet tested    149
+locked by platform         6
+not applied yet          159
+action                     2
+hidden                     4
+```
+
+The ten registered behaviour tests cover `ai_max_output_tokens_summarising`, `usage_daily_tokens_cap_department`, `usage_token_cap_action`, `agent_disabled_types`, `agent_behavior_preset`, `wf_max_concurrent_agents`, `coworker_enabled`, `files_max_upload_mb`, `ai_prompt_injection_guard`, and `cost_global_budget_monthly`. All other wired live settings are labelled "Wired, not yet tested"; they are not claimed as behaviour-proven.
+
+The five still-untested named behaviours (antivirus upload, co-worker working hours, terminal allow-list, records retention, and user-scope override precedence) are recorded in `docs/reports/GAP_REGISTER.md` with owners and later prompts. The same register records the hardcoded CI-only PostgreSQL test credentials in `.github/workflows/ci.yml` lines 360, 361 and 370, and the fact that the `fix-073` review was authored by the same tool as the fix.
+
+The earlier `export 500` observation came from `/api/settings/v2/export`, not the company export route. `GET /api/v1/companies/<id>/export` now has a regression test that patches both settings lookup paths to raise `RuntimeError`; it still returns the generated company export (`200`, real PDF/ZIP bytes). No export endpoint change was needed.
+
 ## Release statement
 This branch is **not public GA**. All Prompt 03/03b local verification gates are green, but formal acceptance still requires:
 - a real PostgreSQL 16 run of the corrected CI step (PostgreSQL 18.7 is green locally);

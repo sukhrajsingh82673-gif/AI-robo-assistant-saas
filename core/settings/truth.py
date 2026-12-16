@@ -1,0 +1,92 @@
+"""Honest enforcement labels backed by registered behaviour tests.
+
+A live setting may name an enforcer symbol in the code, but that only proves
+the code path exists.  Settings earn the "Enforced (tested)" label only when a
+behaviour test is registered here for that exact registry key.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict
+
+BEHAVIOUR_TESTED_BY: Dict[str, str] = {
+    "ai_max_output_tokens_summarising": (
+        "tests/test_prompt03_settings_control_centre.py::"
+        "test_c4_summarising_max_output_tokens_and_provider_test"
+    ),
+    "usage_daily_tokens_cap_department": (
+        "tests/test_prompt03_settings_control_centre.py::"
+        "test_c5_department_daily_token_cap_stops_and_downgrades"
+    ),
+    "usage_token_cap_action": (
+        "tests/test_prompt03_settings_control_centre.py::"
+        "test_c5_department_daily_token_cap_stops_and_downgrades"
+    ),
+    "agent_disabled_types": (
+        "tests/test_prompt03_settings_control_centre.py::"
+        "test_c6_disable_agent_type_refuses_with_setting_disabled"
+    ),
+    "agent_behavior_preset": (
+        "tests/test_prompt03_settings_control_centre.py::"
+        "test_c7_parallelism_preset_low_vs_high_measured_concurrency"
+    ),
+    "wf_max_concurrent_agents": (
+        "tests/test_prompt03b_settings_repairs_and_control.py::"
+        "test_a1_blocker2_and_b3_monotonic_company_caps"
+    ),
+    "coworker_enabled": (
+        "tests/test_prompt03_settings_control_centre.py::"
+        "test_s4_coworker_disable_and_storage_upload_limit"
+    ),
+    "files_max_upload_mb": (
+        "tests/test_prompt03_settings_control_centre.py::"
+        "test_s4_coworker_disable_and_storage_upload_limit"
+    ),
+    "ai_prompt_injection_guard": (
+        "tests/test_prompt03b_settings_repairs_and_control.py::"
+        "test_c_newly_wired_enforcers_and_coverage_ratchet"
+    ),
+    "cost_global_budget_monthly": (
+        "tests/test_settings_enterprise_qualification.py::"
+        "test_gate_g10_cost_spend_governors"
+    ),
+}
+
+LABEL_BY_STATUS: Dict[str, str] = {
+    "ENFORCED_TESTED": "Enforced (tested)",
+    "WIRED_NOT_TESTED": "Wired, not yet tested",
+    "NOT_APPLIED": "Not applied yet",
+    "ACTION": "Action",
+    "HIDDEN": "Hidden",
+    "LOCKED_BY_PLATFORM": "Locked by platform",
+}
+
+
+def behavior_test_for(key: str) -> str:
+    return BEHAVIOUR_TESTED_BY.get(key, "")
+
+
+def is_behavior_tested(key: str) -> bool:
+    return key in BEHAVIOUR_TESTED_BY
+
+
+def enforcement_status(
+    key: str,
+    *,
+    enforced_by: Any,
+    locked_by_platform: bool,
+    status: str,
+) -> str:
+    if locked_by_platform:
+        return "LOCKED_BY_PLATFORM"
+    if status == "action":
+        return "ACTION"
+    if status == "hidden":
+        return "HIDDEN"
+    if enforced_by:
+        return "ENFORCED_TESTED" if is_behavior_tested(key) else "WIRED_NOT_TESTED"
+    return "NOT_APPLIED"
+
+
+def badge_label(status_value: str) -> str:
+    return LABEL_BY_STATUS.get(str(status_value or ""), "Not applied yet")

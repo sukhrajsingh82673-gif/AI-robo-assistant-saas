@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from core.settings import rbac
+from core.settings.truth import badge_label, enforcement_status
 from core.settings.approvals import SettingsApprovals, settings_approvals
 from core.settings.audit import SettingsAudit, settings_audit
 from core.settings.errors import (
@@ -286,15 +287,13 @@ class SettingsV2Service:
 
     @staticmethod
     def _badge_label(definition: SettingDefinition) -> str:
-        if definition.locked_by_platform:
-            return "Locked by platform"
-        if definition.status is SettingStatus.ACTION:
-            return "Action"
-        if definition.status is SettingStatus.HIDDEN:
-            return "Hidden"
-        if definition.enforced_by:
-            return "Enforced"
-        return "Saved but not applied yet"
+        status_value = enforcement_status(
+            definition.key,
+            enforced_by=definition.enforced_by,
+            locked_by_platform=definition.locked_by_platform,
+            status=definition.status.value,
+        )
+        return badge_label(status_value)
 
     def _latest_audit_map(
         self,
@@ -490,12 +489,11 @@ class SettingsV2Service:
                     "required_permission": definition.required_permission,
                     "enforced_by": definition.enforced_by,
                     "enforced": bool(definition.enforced_by),
-                    "enforcement_status": (
-                        "LOCKED_BY_PLATFORM" if definition.locked_by_platform
-                        else "ACTION" if definition.status is SettingStatus.ACTION
-                        else "HIDDEN" if definition.status is SettingStatus.HIDDEN
-                        else "ENFORCED" if definition.enforced_by
-                        else "NOT_APPLIED"
+                    "enforcement_status": enforcement_status(
+                        definition.key,
+                        enforced_by=definition.enforced_by,
+                        locked_by_platform=definition.locked_by_platform,
+                        status=definition.status.value,
                     ),
                     "status": definition.status.value,
                     "allowed_scopes": [scope.value for scope in definition.allowed_scopes],
@@ -642,7 +640,12 @@ class SettingsV2Service:
             "hint": definition.hint,
             "enforced_by": definition.enforced_by,
             "enforced": bool(definition.enforced_by),
-            "enforcement_status": "ENFORCED" if definition.enforced_by else "NOT_APPLIED",
+            "enforcement_status": enforcement_status(
+                definition.key,
+                enforced_by=definition.enforced_by,
+                locked_by_platform=definition.locked_by_platform,
+                status=definition.status.value,
+            ),
             "requires_approval": definition.requires_approval,
             "editable_by": definition.editable_by,
             "allowed_scopes": [scope.value for scope in definition.allowed_scopes],
@@ -847,7 +850,12 @@ class SettingsV2Service:
             self.resolver.invalidate(principal.tenant_id)
             self._invalidate_legacy_cache()
             result["applied"] = bool(definition.enforced_by)
-            result["enforcement_status"] = "ENFORCED" if definition.enforced_by else "NOT_APPLIED"
+            result["enforcement_status"] = enforcement_status(
+                definition.key,
+                enforced_by=definition.enforced_by,
+                locked_by_platform=definition.locked_by_platform,
+                status=definition.status.value,
+            )
             return result
 
     def _needs_approval(self, principal: rbac.Principal, definition: SettingDefinition) -> bool:

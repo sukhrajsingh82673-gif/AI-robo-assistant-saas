@@ -736,6 +736,90 @@ def _parse_step_report_and_preflight_gaps(repo_root: str) -> List[GapRow]:
     return rows
 
 
+def _parse_prompt03_truth_gaps(root: str) -> List[GapRow]:
+    rows: List[GapRow] = []
+    untested = (
+        (
+            "settings:files_antivirus_enabled_behaviour_test",
+            "files_antivirus_enabled",
+            "Prompt 06",
+            "storage-backed upload quarantine",
+        ),
+        (
+            "settings:coworker_working_hours_behaviour_test",
+            "coworker_working_hours",
+            "Prompt 04",
+            "scheduled background missions",
+        ),
+        (
+            "settings:term_allowed_command_prefixes_behaviour_test",
+            "term_allowed_command_prefixes",
+            "Prompt 05",
+            "allowed-terminal command execution",
+        ),
+        (
+            "settings:records_retention_years_general_behaviour_test",
+            "records_retention_years_general",
+            "Prompt 06",
+            "general record retention expiry",
+        ),
+        (
+            "settings:user_scope_override_behaviour_test",
+            "user-scope override",
+            "Prompt 06",
+            "user override precedence without bypassing company hard limits",
+        ),
+    )
+    for item, key, prompt, detail in untested:
+        rows.append(GapRow(
+            item=item,
+            category="settings_truth",
+            source="docs/reviews/03-settings-control-centre-review.md",
+            status="IMPLEMENTED_UNVERIFIED",
+            clearing_action=(
+                f"Add an automated behaviour test for {key} proving {detail}; "
+                f"scheduled with {prompt} before labelling the setting Enforced (tested)."
+            ),
+            owner="builder",
+            blocking=False,
+            blocking_reason=(
+                "Enforcement wiring exists but no registered behaviour test proves the setting changes runtime behaviour."
+            ),
+            target_date="2026-12-31",
+        ))
+    rows.extend([
+        GapRow(
+            item="ci:hardcoded_prompt03_test_postgres_credentials",
+            category="ci_hygiene",
+            source=".github/workflows/ci.yml",
+            status="PARTIAL",
+            clearing_action=(
+                "Owner moves the CI-only PostgreSQL test credentials at lines 360, 361 and 370 "
+                "to repository secrets or job-generated ephemeral values; schedule with Prompt 06."
+            ),
+            owner="owner",
+            blocking=False,
+            blocking_reason="Workflow contains hardcoded CI-only test database credentials for the ephemeral service container.",
+            target_date="2026-12-31",
+        ),
+        GapRow(
+            item="fix_lane:fix-073_same_tool_review",
+            category="fix_lane",
+            source="security/fix_requests/fix-073.md",
+            status="UNVERIFIED",
+            clearing_action=(
+                "Owner obtains an independent external OpenCode Appendix A review for fix-073; "
+                "the recorded review was written by the same tool that authored the fix; track with Prompt 06 sign-off."
+            ),
+            owner="owner",
+            blocking=True,
+            blocking_reason="Rule 85 independent-review intent is not met when author and reviewer are the same tool.",
+            target_date="2026-12-31",
+        ),
+    ])
+    return rows
+
+
 def collect_gap_rows(
     repo_root: Optional[str] = None,
     capability_status_path: Optional[str] = None,
@@ -754,6 +838,7 @@ def collect_gap_rows(
     rows.extend(_parse_jurisdictions(root))
     rows.extend(_parse_security_posture_gaps(root))
     rows.extend(_parse_step_report_and_preflight_gaps(root))
+    rows.extend(_parse_prompt03_truth_gaps(root))
 
     rows.sort(key=lambda r: (0 if r.blocking else 1, r.category, r.item))
     validate_gap_rows(rows)

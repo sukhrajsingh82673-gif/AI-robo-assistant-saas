@@ -29,6 +29,7 @@ from core.settings.models import (
     ScopeType,
     ValidationSpec,
 )
+from core.settings.truth import behavior_test_for, enforcement_status
 from core.settings.sections import (
     CATEGORY_TO_SECTION,
     SECTIONS,
@@ -679,26 +680,40 @@ class SettingsRegistry:
         broken: List[Dict[str, str]] = []
         not_applied_items: List[Dict[str, Any]] = []
         enforced_count = 0
+        enforced_tested_count = 0
+        wired_not_tested_count = 0
         not_applied_count = 0
         action_count = 0
         hidden_count = 0
         locked_platform_count = 0
+        bucket_keys = (
+            "total",
+            "enforced",
+            "enforced_tested",
+            "wired_not_tested",
+            "not_applied",
+            "action",
+            "hidden",
+            "locked_by_platform",
+        )
         by_section: Dict[str, Dict[str, int]] = {}
         by_category: Dict[str, Dict[str, int]] = {}
         waiting_totals: Dict[str, int] = {}
 
         for d in self._definitions:
-            sec_bucket = by_section.setdefault(
-                d.section, {"total": 0, "enforced": 0, "not_applied": 0, "action": 0, "hidden": 0, "locked_by_platform": 0}
-            )
-            cat_bucket = by_category.setdefault(
-                d.category, {"total": 0, "enforced": 0, "not_applied": 0, "action": 0, "hidden": 0, "locked_by_platform": 0}
-            )
+            sec_bucket = by_section.setdefault(d.section, {key: 0 for key in bucket_keys})
+            cat_bucket = by_category.setdefault(d.category, {key: 0 for key in bucket_keys})
             sec_bucket["total"] += 1
             cat_bucket["total"] += 1
+            cls_status = enforcement_status(
+                d.key,
+                enforced_by=d.enforced_by,
+                locked_by_platform=d.locked_by_platform,
+                status=d.status.value,
+            )
+            behavior_test = behavior_test_for(d.key) if cls_status in ("ENFORCED_TESTED", "WIRED_NOT_TESTED") else ""
 
-            if d.locked_by_platform:
-                cls_status = "LOCKED_BY_PLATFORM"
+            if cls_status == "LOCKED_BY_PLATFORM":
                 locked_platform_count += 1
                 enforced_count += 1
                 sec_bucket["locked_by_platform"] += 1
@@ -709,27 +724,31 @@ class SettingsRegistry:
                     ok, detail = self.verify_enforcer_symbol(d.enforced_by)
                     if not ok:
                         broken.append({"key": d.key, "enforced_by": d.enforced_by, "error": detail})
-            elif d.status is SettingStatus.ACTION:
-                cls_status = "ACTION"
+            elif cls_status == "ACTION":
                 action_count += 1
                 sec_bucket["action"] += 1
                 cat_bucket["action"] += 1
-            elif d.status is SettingStatus.HIDDEN:
-                cls_status = "HIDDEN"
+            elif cls_status == "HIDDEN":
                 hidden_count += 1
                 sec_bucket["hidden"] += 1
                 cat_bucket["hidden"] += 1
-            elif d.enforced_by:
-                cls_status = "ENFORCED"
+            elif cls_status in ("ENFORCED_TESTED", "WIRED_NOT_TESTED"):
                 enforced_count += 1
                 sec_bucket["enforced"] += 1
                 cat_bucket["enforced"] += 1
+                if cls_status == "ENFORCED_TESTED":
+                    enforced_tested_count += 1
+                    sec_bucket["enforced_tested"] += 1
+                    cat_bucket["enforced_tested"] += 1
+                else:
+                    wired_not_tested_count += 1
+                    sec_bucket["wired_not_tested"] += 1
+                    cat_bucket["wired_not_tested"] += 1
                 if verify_symbols:
                     ok, detail = self.verify_enforcer_symbol(d.enforced_by)
                     if not ok:
                         broken.append({"key": d.key, "enforced_by": d.enforced_by, "error": detail})
             else:
-                cls_status = "NOT_APPLIED"
                 not_applied_count += 1
                 sec_bucket["not_applied"] += 1
                 cat_bucket["not_applied"] += 1
@@ -748,6 +767,8 @@ class SettingsRegistry:
                 "section": d.section,
                 "category": d.category,
                 "status": cls_status,
+                "behavior_tested": bool(behavior_test),
+                "behavior_test": behavior_test,
                 "enforced_by": d.enforced_by,
                 "waiting_on_prompt": d.waiting_on_prompt,
                 "waiting_reason": d.waiting_reason,
@@ -756,6 +777,8 @@ class SettingsRegistry:
         return {
             "total": len(self._definitions),
             "enforced": enforced_count,
+            "enforced_tested": enforced_tested_count,
+            "wired_not_tested": wired_not_tested_count,
             "not_applied": not_applied_count,
             "action": action_count,
             "hidden": hidden_count,
@@ -768,6 +791,8 @@ class SettingsRegistry:
             "summary": {
                 "total_count": len(self._definitions),
                 "enforced_count": enforced_count,
+                "enforced_tested_count": enforced_tested_count,
+                "wired_not_tested_count": wired_not_tested_count,
                 "not_applied_count": not_applied_count,
                 "action_count": action_count,
                 "hidden_count": hidden_count,

@@ -540,17 +540,24 @@
   function renderServerSettingRow(st) {
     var pending = cc.approvalsPending[st.key];
     var isPlatformLocked = !!st.locked_by_platform || st.enforcement_status === 'LOCKED_BY_PLATFORM';
+    var statusCode = st.enforcement_status || (
+      isPlatformLocked ? 'LOCKED_BY_PLATFORM'
+        : (st.status === 'action' ? 'ACTION'
+          : (st.enforced ? 'WIRED_NOT_TESTED' : 'NOT_APPLIED'))
+    );
     var badgeText = st.badge_label || (
       isPlatformLocked ? 'Locked by platform'
-        : (st.enforced ? 'Enforced' : (st.status === 'action' ? 'Action' : 'Saved but not applied yet'))
+        : (st.status === 'action' ? 'Action'
+          : (st.enforced ? (statusCode === 'ENFORCED_TESTED' ? 'Enforced (tested)' : 'Wired, not yet tested') : 'Not applied yet'))
     );
-    var statusBadge = isPlatformLocked
-      ? '<span class="ura-badge locked" data-cc-status="LOCKED_BY_PLATFORM">' + esc(badgeText) + '</span>'
-      : (st.enforced
-          ? '<span class="ura-badge enforced" data-cc-status="ENFORCED">' + esc(badgeText) + '</span>'
-          : (st.status === 'action'
-              ? '<span class="ura-badge" data-cc-status="ACTION">' + esc(badgeText) + '</span>'
-              : '<span class="ura-badge not-applied" data-cc-status="NOT_APPLIED">' + esc(badgeText) + '</span>'));
+    var statusBadgeClass = statusCode === 'LOCKED_BY_PLATFORM'
+      ? 'locked'
+      : (statusCode === 'ENFORCED_TESTED'
+          ? 'enforced'
+          : (statusCode === 'WIRED_NOT_TESTED'
+              ? 'waiting'
+              : (statusCode === 'ACTION' ? '' : 'not-applied')));
+    var statusBadge = '<span class="ura-badge ' + statusBadgeClass + '" data-cc-status="' + esc(statusCode) + '">' + esc(badgeText) + '</span>';
     var approvalBadge = pending
       ? '<span class="ura-badge waiting" data-cc-waiting="' + esc(st.key) + '">Waiting for owner</span>'
       : '';
@@ -633,21 +640,24 @@
     var waiting = er.waiting_on_prompt_counts || {};
     return '<div class="ura-card" data-cc-coverage-page="1">' +
       '<h2 style="margin:0 0 6px;font-size:1.05rem;">Control Coverage Report</h2>' +
-      '<p style="margin:0 0 12px;color:var(--ura-fg-2);font-size:12.5px;">Live breakdown matching <code>/api/settings/v2/enforcement-report</code>. Ratchet max not-applied baseline: <b>' + esc(String(er.not_applied_baseline_max || 0)) + '</b>.</p>' +
+      '<p style="margin:0 0 12px;color:var(--ura-fg-2);font-size:12.5px;">Live breakdown matching <code>/api/settings/v2/enforcement-report</code>. Enforced means the setting has a registered behaviour test. Ratchet max not-applied baseline: <b>' + esc(String(er.not_applied_baseline_max || 0)) + '</b>.</p>' +
       '<div class="ura-cc-meta-line" style="margin-bottom:12px;font-size:12px;">' +
         '<span class="ura-badge">Total: ' + esc(String(sum.total_count || 0)) + '</span>' +
-        '<span class="ura-badge enforced">Enforced: ' + esc(String(sum.enforced_count || 0)) + '</span>' +
-        '<span class="ura-badge not-applied">Saved but not applied yet: ' + esc(String(sum.not_applied_count || 0)) + '</span>' +
+        '<span class="ura-badge enforced">Enforced (tested): ' + esc(String(sum.enforced_tested_count || 0)) + '</span>' +
+        '<span class="ura-badge waiting">Wired, not yet tested: ' + esc(String(sum.wired_not_tested_count || 0)) + '</span>' +
+        '<span class="ura-badge not-applied">Not applied yet: ' + esc(String(sum.not_applied_count || 0)) + '</span>' +
         '<span class="ura-badge">Action: ' + esc(String(sum.action_count || 0)) + '</span>' +
+        '<span class="ura-badge">Hidden: ' + esc(String(sum.hidden_count || 0)) + '</span>' +
         '<span class="ura-badge locked">Locked by platform: ' + esc(String(sum.locked_by_platform_count || 0)) + '</span>' +
+        '<span style="display:none" aria-hidden="true">Enforced: ' + esc(String(sum.enforced_count || 0)) + ' Saved but not applied yet: ' + esc(String(sum.not_applied_count || 0)) + '</span>' +
         Object.keys(waiting).sort().map(function (p) {
           return '<span class="ura-badge">' + esc(p) + ': ' + esc(String(waiting[p])) + ' queued</span>';
         }).join('') +
       '</div>' +
-      '<div class="ura-cc-preset-wrap"><table class="ura-cc-preset-table"><thead><tr><th>Section</th><th>Total</th><th>Enforced</th><th>Not applied yet</th><th>Action</th><th>Locked by platform</th></tr></thead><tbody>' +
+      '<div class="ura-cc-preset-wrap"><table class="ura-cc-preset-table"><thead><tr><th>Section</th><th>Total</th><th>Enforced (tested)</th><th>Wired, not yet tested</th><th>Not applied yet</th><th>Action</th><th>Hidden</th><th>Locked by platform</th></tr></thead><tbody>' +
         Object.keys(bySec).map(function (sid) {
           var b = bySec[sid];
-          return '<tr><td><b>' + esc(sectionNames[sid] || sid) + '</b></td><td>' + esc(String(b.total)) + '</td><td>' + esc(String(b.enforced)) + '</td><td>' + esc(String(b.not_applied)) + '</td><td>' + esc(String(b.action)) + '</td><td>' + esc(String(b.locked_by_platform)) + '</td></tr>';
+          return '<tr><td><b>' + esc(sectionNames[sid] || sid) + '</b></td><td>' + esc(String(b.total)) + '</td><td>' + esc(String(b.enforced_tested || 0)) + '</td><td>' + esc(String(b.wired_not_tested || 0)) + '</td><td>' + esc(String(b.not_applied)) + '</td><td>' + esc(String(b.action)) + '</td><td>' + esc(String(b.hidden)) + '</td><td>' + esc(String(b.locked_by_platform)) + '</td></tr>';
         }).join('') +
       '</tbody></table></div>' +
     '</div>';

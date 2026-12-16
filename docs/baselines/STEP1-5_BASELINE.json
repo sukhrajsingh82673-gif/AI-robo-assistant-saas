@@ -2997,8 +2997,8 @@
     },
     "core/settings/models.py": {
       "is_symlink": false,
-      "sha256": "7488bf5dba3b3b834a98a0fb48896ddf167dade667cfb50840b0ad0bcb9e7c5a",
-      "size": 13945
+      "sha256": "dcd8026a76bc80c31fb4bdaaceeb5438730948afa64710fa6b090d7635aaa01d",
+      "size": 13670
     },
     "core/settings/rbac.py": {
       "is_symlink": false,
@@ -3007,8 +3007,8 @@
     },
     "core/settings/registry.py": {
       "is_symlink": false,
-      "sha256": "9360175ccca3e5dc19fe6b926dfbebbb87c4c71a86d25232478b62b45a8b5e0f",
-      "size": 41235
+      "sha256": "176114473158db412a316557ffa46ac9b1a492b1d7b3da2a95effd5d05054f0f",
+      "size": 42330
     },
     "core/settings/resolver.py": {
       "is_symlink": false,
@@ -3032,8 +3032,8 @@
     },
     "core/settings/service.py": {
       "is_symlink": false,
-      "sha256": "5f7281de5b88c372f0ca5739f1dae0705a39ac6e2899e7439cb33e0cf1e374d1",
-      "size": 100830
+      "sha256": "77e47d7450061457734c4a6484ea76d2c161a6d9b0e7708e708406b25457f5fb",
+      "size": 101063
     },
     "core/settings_service.py": {
       "is_symlink": false,
@@ -9547,8 +9547,8 @@
     },
     "web/settings_v2.js": {
       "is_symlink": false,
-      "sha256": "140f68fe1df6ecec1bcdf078525d7b222ee3becf45f9d972d9e257ef73425aa8",
-      "size": 61661
+      "sha256": "2c9fb44ddb065fe88b90c36ce454e23a7ae2fbdc2af2619070bc193fc775ab2c",
+      "size": 61817
     },
     "web/styles.css": {
       "is_symlink": false,
@@ -9597,8 +9597,8 @@
     },
     "web/ura_settings.js": {
       "is_symlink": false,
-      "sha256": "fee98219cd35bcaeeca147b346ebeca3b824b5f2eb17e524cef6000a1cc75fbb",
-      "size": 74814
+      "sha256": "8417798acb631729021a246842d38cf17ed26cde06b5b692491cb4fce4e2e03d",
+      "size": 75646
     },
     "web/ura_shell.js": {
       "is_symlink": false,
