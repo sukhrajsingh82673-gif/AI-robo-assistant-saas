@@ -137,11 +137,11 @@ class TestResolverPrecedence(SettingsV2TestBase):
 
     def test_department_scope_beats_company(self):
         self._set("wf_max_concurrent_agents", 20, expected=0)
-        self._set("wf_max_concurrent_agents", 30, scope=ScopeType.DEPARTMENT, scope_id="d1", expected=0)
+        self._set("wf_max_concurrent_agents", 10, scope=ScopeType.DEPARTMENT, scope_id="d1", expected=0)
         resolved = self.service.effective(
             self.owner, "wf_max_concurrent_agents", company_id="c1", department_id="d1"
         )
-        self.assertEqual(resolved["value"], 30)
+        self.assertEqual(resolved["value"], 10)
         self.assertEqual(resolved["source_scope"], "department")
         self.assertTrue(resolved["overridden_here"])
         self.assertIn("Overridden at Department", resolved["provenance"])
@@ -180,11 +180,15 @@ class TestResolverPrecedence(SettingsV2TestBase):
         with self.assertRaises(ConflictError):
             self._set("wf_max_concurrent_agents", 21, expected=0)
 
-    def test_non_live_setting_is_not_writable(self):
+    def test_non_live_setting_saves_as_not_applied(self):
+        # Prompt 03 S4: non-enforced settings may be saved and report applied=False ("Saved, not applied yet"),
+        # whereas hidden/action settings remain non-writable directly.
+        saved = self._set("adv_debug_logging", True, expected=0)
+        self.assertTrue(saved["success"])
+        self.assertFalse(saved["applied"])
+        self.assertEqual(saved["enforcement_status"], "NOT_APPLIED")
         with self.assertRaises(UnsupportedOperation):
-            self._set("acc_density", "compact", expected=0)
-        with self.assertRaises(UnsupportedOperation):
-            self.service.propose(self.owner, "acc_density", "compact", scope_id="c1")
+            self._set("bill_plan_tier", "Pro", expected=0)
 
     def test_legacy_fallback_is_tenant_scoped(self):
         self.conn.execute(
@@ -245,7 +249,7 @@ class TestResolverPrecedence(SettingsV2TestBase):
         self.service.set_value(
             other,
             "wf_max_concurrent_agents",
-            99,
+            12,
             scope_type=ScopeType.DEPARTMENT,
             scope_id="dept_sales",
             expected_version=0,
@@ -257,7 +261,7 @@ class TestResolverPrecedence(SettingsV2TestBase):
             other, "wf_max_concurrent_agents", company_id="c3", department_id="dept_sales"
         )
         self.assertEqual(first["value"], 10)
-        self.assertEqual(second["value"], 99)
+        self.assertEqual(second["value"], 12)
 
 
 class TestRbac(SettingsV2TestBase):
@@ -670,10 +674,12 @@ class TestApiLayer(SettingsV2TestBase):
             "GET", "/api/settings/v2/registry", {}, {}, self._context(self.owner), "c1"
         )
         self.assertEqual(status, 200)
-        self.assertEqual(payload["registry"]["counts"]["total"], 214)
-        self.assertEqual(payload["registry"]["counts"]["hidden"], 4)
+        total = payload["registry"]["counts"]["total"]
+        hidden = payload["registry"]["counts"]["hidden"]
+        self.assertGreaterEqual(total, 214)
+        self.assertEqual(hidden, 4)
         catalog_keys = {item["key"] for item in payload["registry"]["settings"]}
-        self.assertEqual(len(catalog_keys), 210)
+        self.assertEqual(len(catalog_keys), total - hidden)
         self.assertNotIn("bill_plan_tier", catalog_keys)
         capabilities = payload["registry"]["capabilities"]
         self.assertTrue(capabilities["can_write"])

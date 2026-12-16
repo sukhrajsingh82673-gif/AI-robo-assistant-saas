@@ -289,26 +289,91 @@ class EnterpriseSettingsService:
             "recent_audits": recent_audits
         }
 
+    def _current_v2_revision(self, conn: Any, tenant_id: str) -> int:
+        try:
+            row = conn.execute(
+                "SELECT revision FROM settings_revision WHERE tenant_id = ?",
+                (tenant_id,),
+            ).fetchone()
+            return int(row[0]) if row else 0
+        except Exception:
+            return 0
+
+    def _effective_cache_ttl(self) -> float:
+        return 1.0
+
     def get_effective_setting(
         self,
         tenant_id: str = "tnt_primary",
         company_id: str = "comp_primary",
         setting_key: str = "",
-        default: Any = None
+        default: Any = None,
+        *,
+        fail_closed: bool = False,
+    ) -> Any:
+        from core.db import tenant_scope
+
+        with tenant_scope(tenant_id or "tnt_primary", company_id or "comp_primary"):
+            return self._get_effective_setting_impl(
+                tenant_id,
+                company_id,
+                setting_key,
+                default,
+                fail_closed=fail_closed,
+            )
+
+    def _get_effective_setting_impl(
+        self,
+        tenant_id: str = "tnt_primary",
+        company_id: str = "comp_primary",
+        setting_key: str = "",
+        default: Any = None,
+        *,
+        fail_closed: bool = False,
     ) -> Any:
         """
-        Returns the effective runtime setting with hierarchical scope resolution:
-        1. Explicit Company override: (tenant_id, company_id, setting_key)
-        2. Host/Tenant level default: (tenant_id, 'comp_primary', setting_key)
-        3. Global Host root: ('tnt_primary', 'comp_primary', setting_key)
-        4. Canonical schema definition default
-        5. Supplied fallback default
+        Returns the effective runtime setting with cross-process revision validation
+        and bounded TTL cache invalidation.
         """
         cache_key = (tenant_id, company_id, setting_key)
-        if cache_key in self._effective_cache:
-            return self._effective_cache[cache_key]
+        now = time.monotonic()
 
         with db.get_connection() as conn:
+            current_rev = self._current_v2_revision(conn, tenant_id)
+            cached = self._effective_cache.get(cache_key)
+            if isinstance(cached, tuple) and len(cached) == 3:
+                c_rev, c_exp, c_val = cached
+                if c_rev == current_rev and now < c_exp:
+                    return c_val
+
+            ttl = self._effective_cache_ttl()
+            # 0. Canonical Settings V2 store (`settings_values`, scope-resolved) takes precedence over legacy
+            try:
+                from core.settings.registry import settings_registry
+                from core.settings.service import settings_v2_service
+                from core.settings.resolver import ResolveContext
+
+                defn = settings_registry.get(setting_key)
+                if defn is not None and not defn.secret:
+                    has_v2 = conn.execute(
+                        "SELECT 1 FROM settings_values WHERE tenant_id = ? AND setting_key = ? LIMIT 1",
+                        (tenant_id, setting_key),
+                    ).fetchone()
+                    if has_v2:
+                        resolved = settings_v2_service.resolver.resolve(
+                            conn,
+                            setting_key,
+                            ResolveContext(tenant_id=tenant_id, company_id=company_id),
+                        )
+                        if resolved.source_id not in ("default", "env"):
+                            self._effective_cache[cache_key] = (current_rev, now + ttl, resolved.value)
+                            return resolved.value
+            except Exception as exc:
+                msg = str(exc).lower()
+                missing_v2 = ("no such table" in msg or "does not exist" in msg) and "settings_values" in msg
+                if fail_closed and not missing_v2:
+                    raise
+
             # 1. Exact tenant + company
             row = conn.execute("""
                 SELECT setting_value_json FROM enterprise_settings
@@ -317,11 +382,10 @@ class EnterpriseSettingsService:
             if row:
                 try:
                     val = json.loads(row[0])
-                    self._effective_cache[cache_key] = val
-                    return val
                 except Exception:
-                    self._effective_cache[cache_key] = row[0]
-                    return row[0]
+                    val = row[0]
+                self._effective_cache[cache_key] = (current_rev, now + ttl, val)
+                return val
 
             # 2. Tenant primary company (if checking secondary company)
             if company_id != "comp_primary":
@@ -332,11 +396,10 @@ class EnterpriseSettingsService:
                 if row_t:
                     try:
                         val = json.loads(row_t[0])
-                        self._effective_cache[cache_key] = val
-                        return val
                     except Exception:
-                        self._effective_cache[cache_key] = row_t[0]
-                        return row_t[0]
+                        val = row_t[0]
+                    self._effective_cache[cache_key] = (current_rev, now + ttl, val)
+                    return val
 
             # 3. Global primary root
             if tenant_id != "tnt_primary":
@@ -347,18 +410,17 @@ class EnterpriseSettingsService:
                 if row_g:
                     try:
                         val = json.loads(row_g[0])
-                        self._effective_cache[cache_key] = val
-                        return val
                     except Exception:
-                        self._effective_cache[cache_key] = row_g[0]
-                        return row_g[0]
+                        val = row_g[0]
+                    self._effective_cache[cache_key] = (current_rev, now + ttl, val)
+                    return val
 
-        # 4. Canonical schema definition default
-        definition = next((d for d in SETTINGS_DEFINITIONS if d["id"] == setting_key), None)
-        if definition:
-            def_val = definition.get("default")
-            self._effective_cache[cache_key] = def_val
-            return def_val
+            # 4. Canonical schema definition default
+            definition = next((d for d in SETTINGS_DEFINITIONS if d["id"] == setting_key), None)
+            if definition:
+                def_val = definition.get("default")
+                self._effective_cache[cache_key] = (current_rev, now + ttl, def_val)
+                return def_val
 
         return default
 
@@ -778,15 +840,22 @@ class EnterpriseSettingsService:
         return True, None
 
     def _propagate_to_runtime(self, setting_key: str, new_value: Any, tenant_id: str = "tnt_primary", company_id: str = "comp_primary"):
-        """Immediately applies setting updates to active runtime systems."""
+        """Immediately applies setting updates to active runtime systems & bumps cross-process revision."""
         try:
-            # Invalidate/update cache
-            self._effective_cache[(tenant_id, company_id, setting_key)] = new_value
+            # Invalidate/clear local cache and bump shared DB revision for cross-process workers
+            self._effective_cache.pop((tenant_id, company_id, setting_key), None)
             if tenant_id == "tnt_primary" and company_id == "comp_primary":
                 keys_to_clear = [k for k in self._effective_cache if k[2] == setting_key]
                 for k in keys_to_clear:
                     self._effective_cache.pop(k, None)
-                self._effective_cache[(tenant_id, company_id, setting_key)] = new_value
+            try:
+                from core.settings.service import settings_v2_service
+                with db.get_connection() as conn:
+                    settings_v2_service.audit.bump_revision(conn, tenant_id)
+                    conn.commit()
+                settings_v2_service.resolver.invalidate(tenant_id)
+            except Exception:
+                pass
 
             # Sync to storage/enterprise_settings.json for legacy subsystems
             json_file = os.environ.get("ZONATA_SETTINGS_PATH") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "storage/enterprise_settings.json")

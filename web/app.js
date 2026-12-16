@@ -66,6 +66,7 @@ window.USE_SAMPLE_DATA = false;
                               url.startsWith('/api/pilot/envelope') ||
                               url.startsWith('/api/v1/health');
 
+    let sentWithAuth = false;
     if (isApiCall) {
       init = init ? { ...init } : {};
       if (!init.credentials) {
@@ -86,9 +87,18 @@ window.USE_SAMPLE_DATA = false;
         }
       }
 
+      if (!window._zonataMemoryToken) {
+        try {
+          const bootTok = localStorage.getItem('zonata_auth_token');
+          if (bootTok) window._zonataMemoryToken = bootTok;
+        } catch (e) {}
+      }
+
       if (window._zonataMemoryToken && !headers['Authorization'] && !headers['authorization']) {
         headers['Authorization'] = `Bearer ${window._zonataMemoryToken}`;
       }
+
+      sentWithAuth = Boolean(headers['Authorization'] || headers['authorization'] || _readCsrfCookie());
 
       const tenantId = (typeof state !== 'undefined' && state.host && state.host.tenant_id) || localStorage.getItem('zonata_active_tenant_id');
       if (!isPublicAuthRoute && tenantId && !headers['X-Tenant-ID'] && !headers['x-tenant-id']) {
@@ -113,8 +123,8 @@ window.USE_SAMPLE_DATA = false;
       } catch (e) {}
     }
 
-    // If a protected API route returns 401 after refresh attempt, invalidate stale session cleanly
-    if (response.status === 401 && isApiCall && !isPublicAuthRoute && !url.startsWith('/api/auth/me')) {
+    // If an authenticated protected API route returns 401 after refresh attempt, invalidate stale session cleanly
+    if (response.status === 401 && isApiCall && !isPublicAuthRoute && !url.startsWith('/api/auth/me') && sentWithAuth) {
       console.warn('[Security] 401 Unauthorized on protected route:', url);
       if (typeof clearSession === 'function' && typeof state !== 'undefined' && state.host) {
         clearSession();
@@ -350,6 +360,8 @@ async function loadStoredSession() {
         saveSession(meData.context);
         return;
       }
+    } else if (meRes.status === 429 || meRes.status >= 500) {
+      return;
     }
   } catch (e) {}
 
@@ -660,7 +672,8 @@ window.navigateTo = function(path) {
   if (window.location.hash !== '#' + path) {
     window.location.hash = '#' + path;
   }
-  handleRoute(path);
+  if (typeof window.handleRoute === 'function') window.handleRoute(path);
+  else handleRoute(path);
 };
 
 function renderNotFoundView(requestedPath) {
@@ -977,20 +990,18 @@ function handleRoute(path) {
     } else if (navKey === 'design' && window.DesignPreviewWorkspace) {
       window.DesignPreviewWorkspace.render('view-design');
     } else if (navKey === 'settings') {
-      // The V2 console is the default Settings experience. The legacy console
-      // stays reachable at /settings-legacy and for legacy deep links such as
-      // /settings/ai_providers, which the V2 console does not own yet.
       const legacyAlias = /^(\/workspace)?\/settings-legacy(\/|$)/.test(cleanPath);
-      const legacyDomain = /^(\/workspace)?\/settings\/.+/.test(cleanPath);
-      if (!legacyAlias && !legacyDomain && window.SettingsV2) {
-        window.SettingsV2.render(cleanPath);
-      } else {
+      if (legacyAlias) {
         const es = window.EnterpriseSettings || (typeof EnterpriseSettings !== 'undefined' ? EnterpriseSettings : null);
         if (es && es.render) {
-          es.render(legacyAlias ? '/settings' : cleanPath);
+          es.render('/settings');
         } else {
           console.warn('[AppRouter] EnterpriseSettings not found');
         }
+      } else if (window.URASettings && window.URAScreens) {
+        window.URAScreens.renderRoute(window.URAScreens.resolve(cleanPath) || { screen: 'settings', sub: '', path: cleanPath }, cleanPath);
+      } else if (window.SettingsV2) {
+        window.SettingsV2.render(cleanPath);
       }
     } else {
       console.warn(`[AppRouter] No dedicated renderer registered for: ${navKey}`);
@@ -1026,7 +1037,8 @@ function setupEventListeners() {
   // Router hash listener
   window.addEventListener('hashchange', () => {
     const raw = window.location.hash.slice(1) || '/overview';
-    handleRoute(raw);
+    if (typeof window.handleRoute === 'function') window.handleRoute(raw);
+    else handleRoute(raw);
   });
 
   // Global search & Universal Command Palette dropdown
@@ -2898,15 +2910,19 @@ function renderSettingsSection() {
 
   const route = (window.location.hash.slice(1) || '/settings').replace(/^\/+/, '/');
   const legacyAlias = /^(\/workspace)?\/settings-legacy(\/|$)/.test(route);
-  const legacyDomain = /^(\/workspace)?\/settings\/.+/.test(route);
-  if (!legacyAlias && !legacyDomain && window.SettingsV2) {
-    window.SettingsV2.render(route);
+  if (legacyAlias) {
+    const es = window.EnterpriseSettings || (typeof EnterpriseSettings !== 'undefined' ? EnterpriseSettings : null);
+    if (es && es.render) es.render('/settings');
     return;
   }
-
-  const es = window.EnterpriseSettings || (typeof EnterpriseSettings !== 'undefined' ? EnterpriseSettings : null);
-  if (es && es.render) {
-    es.render(legacyAlias ? '/settings' : (route.startsWith('/settings') ? route : '/settings'));
+  if (window.URASettings && window.URASettings.render) {
+    const sub = route.startsWith('/settings/') ? route.slice('/settings/'.length) : '';
+    window.URASettings.render(container, sub);
+    window.URASettings.bind(container);
+    return;
+  }
+  if (window.SettingsV2) {
+    window.SettingsV2.render(route);
   }
 }
 

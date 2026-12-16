@@ -748,7 +748,20 @@ class UserManager:
                 return True, user_dict, "OK"
             else:
                 fails = cred.get("failed_attempts", 0) + 1
-                locked_until = now + 600 if fails >= 5 else 0
+                max_attempts = 5
+                try:
+                    from core.settings.service import settings_v2_service
+                    cfg_attempts = settings_v2_service.resolve_runtime_value(
+                        "sec_max_login_attempts",
+                        tenant_id=user.get("tenant_id") or "tnt_primary",
+                        company_id=user.get("company_id") or "comp_primary",
+                        default=5,
+                        fail_closed=False,
+                    )
+                    max_attempts = max(1, int(cfg_attempts or 5))
+                except Exception:
+                    max_attempts = 5
+                locked_until = now + 600 if fails >= max_attempts else 0
                 conn.execute(
                     "UPDATE auth_credentials SET failed_attempts = ?, locked_until = ?, updated_at = ? WHERE user_id = ?",
                     (fails, locked_until, now, uid)

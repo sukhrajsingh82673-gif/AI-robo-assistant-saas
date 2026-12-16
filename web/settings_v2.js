@@ -1152,7 +1152,10 @@
       meta.push('<span>Allowed: ' + definition.allowed_scopes.map(scopeLabel).join(' · ') + '</span>');
     }
     if (definition.enforced_by && definition.status === 'live') {
-      meta.push('<span>Enforced by <code>' + esc(definition.enforced_by) + '</code></span>');
+      const truthLabel = definition.enforcement_status === 'ENFORCED_TESTED'
+        ? 'Enforced (tested) by'
+        : 'Wired (not yet tested) by';
+      meta.push('<span>' + truthLabel + ' <code>' + esc(definition.enforced_by) + '</code></span>');
     }
     if (definition.requires_restart) meta.push('<span class="sz-warn">Restart required</span>');
     if (row && row.version) meta.push('<span>v' + esc(row.version) + '</span>');

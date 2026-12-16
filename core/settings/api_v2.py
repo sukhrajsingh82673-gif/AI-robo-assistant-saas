@@ -183,14 +183,20 @@ class SettingsV2API:
             key = _first(query, "key")
             if not key:
                 raise ValidationError("'key' is required.")
+            req_scope_type = _first(query, "scope_type")
+            req_scope_id = _first(query, "scope_id")
+            dept_id = _first(query, "department_id") or (req_scope_id if req_scope_type == "department" else None)
+            agent_id = _first(query, "agent_id") or (req_scope_id if req_scope_type == "agent" else None)
+            user_id = _first(query, "user_id") or (req_scope_id if req_scope_type == "user" else None)
+            view_scope = _optional_scope(_first(query, "scope") or req_scope_type)
             payload = self.service.effective(
                 principal,
                 key,
                 company_id=_first(query, "company_id") or company_id,
-                department_id=_first(query, "department_id"),
-                agent_id=_first(query, "agent_id"),
-                user_id=_first(query, "user_id"),
-                view_scope=_optional_scope(_first(query, "scope")),
+                department_id=dept_id,
+                agent_id=agent_id,
+                user_id=user_id,
+                view_scope=view_scope,
             )
             return 200, {"success": True, "setting": payload}
 
@@ -275,6 +281,42 @@ class SettingsV2API:
 
         if subpath == "revision":
             return 200, {"success": True, "revision": self.service.current_revision(principal)}
+
+        if subpath == "presets":
+            return 200, {
+                "success": True,
+                "presets": self.service.presets_catalog(
+                    principal, company_id=_first(query, "company_id") or company_id
+                ),
+            }
+
+        if subpath == "enforcement-report":
+            from core.settings.registry import settings_registry
+            verify = str(_first(query, "verify", "1")) == "1"
+            return 200, {"success": True, **settings_registry.enforcement_report(verify_symbols=verify)}
+
+        if subpath == "export":
+            return 200, {
+                "success": True,
+                **self.service.export_settings(
+                    principal, company_id=_first(query, "company_id") or company_id
+                ),
+            }
+
+        if subpath == "migration":
+            return 200, {"success": True, **self.service.migration_status(principal)}
+
+        if subpath == "antivirus-status":
+            from core.ports.antivirus import antivirus_status_summary
+            return 200, {"success": True, **antivirus_status_summary()}
+
+        if subpath == "saved-presets":
+            return 200, {
+                "success": True,
+                "saved_presets": self.service.list_saved_presets(
+                    principal, company_id=_first(query, "company_id") or company_id
+                ),
+            }
 
         raise NotFoundError(f"Unknown Settings V2 endpoint '/{subpath}'.")
 
@@ -470,6 +512,110 @@ class SettingsV2API:
                 confirmation=str(body.get("confirmation") or ""),
                 company_id=body.get("company_id") or company_id,
                 reason=str(body.get("reason") or ""),
+                request_id=str(body.get("request_id") or ""),
+                ip_address=str(body.get("ip_address") or ""),
+            )
+            return 200, result
+
+        if subpath == "presets/apply":
+            preset = str(body.get("preset") or body.get("name") or "")
+            result = self.service.apply_preset(
+                principal,
+                preset,
+                scope_type=_parse_scope(body.get("scope_type")),
+                scope_id=body.get("scope_id"),
+                company_id=body.get("company_id") or company_id,
+                reason=str(body.get("reason") or ""),
+                request_id=str(body.get("request_id") or ""),
+                ip_address=str(body.get("ip_address") or ""),
+            )
+            return 200, {"success": True, "result": result}
+
+        if subpath == "import":
+            result = self.service.import_settings(
+                principal,
+                body,
+                company_id=body.get("company_id") or company_id,
+                reason=str(body.get("reason") or "Imported from JSON"),
+                request_id=str(body.get("request_id") or ""),
+                ip_address=str(body.get("ip_address") or ""),
+            )
+            return 200, result
+
+        if subpath == "import/preview":
+            result = self.service.preview_import(
+                principal,
+                body,
+                company_id=body.get("company_id") or company_id,
+            )
+            return 200, result
+
+        if subpath == "reset-previous":
+            key = str(body.get("key") or "")
+            if not key:
+                raise ValidationError("'key' is required.")
+            result = self.service.reset_previous(
+                principal,
+                key,
+                scope_type=_parse_scope(body.get("scope_type")),
+                scope_id=body.get("scope_id"),
+                company_id=body.get("company_id") or company_id,
+                reason=str(body.get("reason") or ""),
+                request_id=str(body.get("request_id") or ""),
+                ip_address=str(body.get("ip_address") or ""),
+            )
+            return 200, {"success": True, "result": result}
+
+        if subpath == "saved-presets":
+            preset = self.service.save_preset(
+                principal,
+                str(body.get("name") or ""),
+                description=str(body.get("description") or ""),
+                company_id=body.get("company_id") or company_id,
+                keys=body.get("keys"),
+            )
+            return 200, {"success": True, "preset": preset}
+
+        if subpath == "saved-presets/apply":
+            preset_id = str(body.get("preset_id") or "")
+            if not preset_id:
+                raise ValidationError("'preset_id' is required.")
+            result = self.service.apply_saved_preset(
+                principal,
+                preset_id,
+                company_id=body.get("company_id") or company_id,
+                reason=str(body.get("reason") or ""),
+                request_id=str(body.get("request_id") or ""),
+                ip_address=str(body.get("ip_address") or ""),
+            )
+            return 200, result
+
+        if subpath == "saved-presets/delete":
+            preset_id = str(body.get("preset_id") or "")
+            if not preset_id:
+                raise ValidationError("'preset_id' is required.")
+            return 200, self.service.delete_saved_preset(
+                principal,
+                preset_id,
+                company_id=body.get("company_id") or company_id,
+            )
+
+        if subpath == "safe-mode":
+            result = self.service.activate_safe_mode(
+                principal,
+                company_id=body.get("company_id") or company_id,
+                reason=str(body.get("reason") or "Safe Mode activated"),
+                request_id=str(body.get("request_id") or ""),
+                ip_address=str(body.get("ip_address") or ""),
+            )
+            return 200, result
+
+        if subpath == "migration":
+            result = self.service.migrate_local_preferences(
+                principal,
+                body.get("settings") if isinstance(body.get("settings"), dict) else body,
+                company_id=body.get("company_id") or company_id,
+                source=str(body.get("source") or "ura.ui.settings.v1"),
                 request_id=str(body.get("request_id") or ""),
                 ip_address=str(body.get("ip_address") or ""),
             )

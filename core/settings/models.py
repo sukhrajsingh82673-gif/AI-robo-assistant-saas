@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Dict, Optional, Tuple
 
+from core.settings.truth import badge_label, enforcement_status
+
 
 class ScopeType(str, Enum):
     """Broad-to-specific settings scopes from the enterprise specification."""
@@ -193,6 +195,9 @@ class SettingDefinition:
     hint: str = ""
     suggestion: Any = None
     reason: str = ""
+    waiting_on_prompt: Optional[str] = None
+    waiting_reason: str = ""
+    locked_by_platform: bool = False
 
     @property
     def is_live(self) -> bool:
@@ -205,6 +210,12 @@ class SettingDefinition:
     def to_public_dict(self) -> Dict[str, Any]:
         """Serializable metadata.  Secret defaults are never returned."""
         default = "••••••••" if self.secret else self.default
+        truth_status = enforcement_status(
+            self.key,
+            enforced_by=self.enforced_by,
+            locked_by_platform=self.locked_by_platform,
+            status=self.status.value,
+        )
         return {
             "key": self.key,
             "section": self.section,
@@ -220,6 +231,12 @@ class SettingDefinition:
             "secret": self.secret,
             "requires_restart": self.requires_restart,
             "enforced_by": self.enforced_by,
+            "enforced": bool(self.enforced_by) and truth_status != "NOT_APPLIED",
+            "enforcement_status": truth_status,
+            "badge_label": badge_label(truth_status),
+            "locked_by_platform": self.locked_by_platform,
+            "waiting_on_prompt": self.waiting_on_prompt,
+            "waiting_reason": self.waiting_reason,
             "status": self.status.value,
             "risk": self.risk,
             "editable_by": self.editable_by,

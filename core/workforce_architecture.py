@@ -350,6 +350,11 @@ class WorkforceError(ValueError):
     """Raised when a workforce operation violates an architectural invariant."""
 
 
+class WorkforceDisabledError(WorkforceError):
+    """Raised when an agent/employee/department/tool is disabled by settings."""
+    code = "SETTING_DISABLED"
+
+
 # A database is reconciled at most once per process per database file. Schema
 # reconciliation runs the additive migrations in ``Database._init_db``.
 _SCHEMA_RECONCILED: set = set()
@@ -1848,6 +1853,55 @@ class WorkforceArchitecture:
             conn.commit()
         return version_id
 
+    def check_dispatch_allowed(
+        self,
+        *,
+        capability_code: str = "",
+        employee_id: Optional[str] = None,
+        department_id: Optional[str] = None,
+        tool_name: Optional[str] = None,
+        skill_name: Optional[str] = None,
+    ) -> None:
+        """Enforce agent/employee/department/tool/skill enable & disable settings (fail-closed)."""
+        from core.settings.errors import SettingsLookupError
+        from core.settings.service import settings_v2_service
+
+        def val(k: str, default: Any = None, *, aid: Optional[str] = None, did: Optional[str] = None) -> Any:
+            return settings_v2_service.resolve_runtime_value(
+                k,
+                tenant_id=self.tenant_id,
+                company_id=self.company_id,
+                department_id=did or department_id,
+                agent_id=aid or (capability_code or None),
+                default=default,
+            )
+
+        try:
+            if not bool(val("agent_enabled", False)):
+                raise WorkforceDisabledError("Agent dispatch is disabled by setting 'agent_enabled'.")
+            cap = (capability_code or "").strip().lower()
+            disabled_types = [str(x).strip().lower() for x in (val("agent_disabled_types", []) or []) if str(x).strip()]
+            if cap and cap in disabled_types:
+                raise WorkforceDisabledError(f"Agent type '{capability_code}' is disabled by setting 'agent_disabled_types'.")
+            if employee_id and not bool(val("employee_enabled", False, aid=employee_id)):
+                raise WorkforceDisabledError(f"AI employee '{employee_id}' is disabled by setting 'employee_enabled'.")
+            if department_id and not bool(val("department_enabled", False, did=department_id)):
+                raise WorkforceDisabledError(f"Department '{department_id}' is disabled by setting 'department_enabled'.")
+            if tool_name:
+                disabled_tools = [str(x).strip().lower() for x in (val("tools_disabled_list", []) or []) if str(x).strip()]
+                if str(tool_name).strip().lower() in disabled_tools:
+                    raise WorkforceDisabledError(f"Tool '{tool_name}' is disabled by setting 'tools_disabled_list'.")
+            if skill_name:
+                disabled_skills = [str(x).strip().lower() for x in (val("skills_disabled_list", []) or []) if str(x).strip()]
+                if str(skill_name).strip().lower() in disabled_skills:
+                    raise WorkforceDisabledError(f"Skill '{skill_name}' is disabled by setting 'skills_disabled_list'.")
+        except WorkforceDisabledError:
+            raise
+        except SettingsLookupError as exc:
+            raise WorkforceDisabledError(
+                f"SETTINGS_UNAVAILABLE: Workforce policy lookup failed ({exc}); failing closed."
+            ) from exc
+
     def provision_agent(self, *, employee_id: str, capability_code: str,
                         task_id: Optional[str] = None,
                         mission_id: Optional[str] = None,
@@ -1855,6 +1909,7 @@ class WorkforceArchitecture:
                         allocated_tokens: int = 100000,
                         quota: Optional[int] = None) -> Dict[str, Any]:
         """Provision an isolated agent instance for one employee's task."""
+        self.check_dispatch_allowed(capability_code=capability_code, employee_id=employee_id)
         if ttl_seconds <= 0 or ttl_seconds > 86400:
             raise WorkforceError("ttl_seconds must be between 1 and 86400.")
         quota = quota or self.DEFAULT_AGENT_QUOTA

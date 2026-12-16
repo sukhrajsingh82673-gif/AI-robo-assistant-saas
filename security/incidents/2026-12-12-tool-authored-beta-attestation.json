@@ -1,0 +1,20 @@
+{
+  "schema_version": "zonata.governance.incident_registry/v1",
+  "incident_id": "2026-12-12-tool-authored-beta-attestation",
+  "title": "Tool-authored owner beta attestation was added and merged in PR #55",
+  "discovered_at": "2026-12-12",
+  "affected_pull_request": 55,
+  "affected_commit": "c6aad2aead5ad3f72e08688793c9f8bfce0acce2",
+  "merge_commit": "8453f707258bcd88540e3dc0d26781bd26546ea4",
+  "affected_path": "security/OWNER_BETA_ATTESTATION.md",
+  "effective_status": "TOOL_AUTHORED_ATTESTATION_INVALID",
+  "reason": "written_by_tool_not_owner",
+  "treated_as_valid_authorization": false,
+  "summary": "The attestation added in PR #55 was tool-authored, not owner-authored. It must not be treated as owner authorization. An owner-authored replacement supersedes it.",
+  "owner_replacement": "Owner replacement required.",
+  "verification": "security/OWNER_BETA_ATTESTATION.md was authored by the tool and committed as c6aad2aead5ad3f72e08688793c9f8bfce0acce2, then merged in 8453f707258bcd88540e3dc0d26781bd26546ea4.",
+  "local_github_auth": {
+    "removed_at": "2026-12-12T17:29:00Z",
+    "gh_auth_status": "You are not logged into any GitHub hosts."
+  }
+}

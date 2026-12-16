@@ -359,7 +359,9 @@ jobs:
         env:
           OWNER_DATABASE_URL: postgresql://zonata_ci_user:ci_secure_password_2026@localhost:5432/zonata_ci_contract
           DATABASE_URL: postgresql://zonata_p02_app:prompt02_ci_password_2026@localhost:5432/zonata_ci_contract
+          ZONATA_DB_DIALECT: postgresql
           ZONATA_TEST_MODE: "1"
+          MAX_DESIGN_PARTNER_ORGS: "10"
         run: |
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           DO $$
@@ -392,9 +394,14 @@ jobs:
           TwoStepService._ensure_schema()
           from core.mcp.client import GovernedMCPClient
           GovernedMCPClient()
-          print("Prompt 02 PostgreSQL schema ready")
+          from core.settings.service import settings_v2_service
+          settings_v2_service.ensure_schema()
+          from core.secret_vault import SecretVault
+          SecretVault("tnt_bootstrap")
+          print("Prompt 02 & 03 PostgreSQL schema ready")
           PY
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0045_step12_p2_records_company.sql
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0046_step12_p3_settings_control_centre.sql
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           GRANT CONNECT ON DATABASE zonata_ci_contract TO zonata_p02_app;
           GRANT USAGE ON SCHEMA public TO zonata_p02_app;
@@ -402,6 +409,7 @@ jobs:
           GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO zonata_p02_app;
           SQL
           python3 -m pytest -q tests/test_prompt02_records_company.py
+          python3 -m pytest -q tests/test_prompt03_settings_control_centre.py tests/test_prompt03b_settings_repairs_and_control.py
 
       - name: Run Capability Reality Probe against Live Service Containers
         env:

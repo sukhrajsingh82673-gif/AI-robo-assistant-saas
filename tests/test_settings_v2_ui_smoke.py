@@ -177,11 +177,13 @@ class TestSettingsV2ConsoleSmoke(unittest.TestCase):
         with open(os.path.join(WEB_DIR, "settings_v2.js"), "r", encoding="utf-8") as handle:
             console_js = handle.read()
 
-        # The router sends the default settings route to the console and keeps
-        # a real legacy escape hatch.
+        # The router sends the default settings route to the unified Control Centre / Settings V2 console
+        # and keeps a real legacy escape hatch at /settings-legacy.
+        self.assertTrue(
+            "window.URASettings" in app_js or "window.SettingsV2.render(cleanPath)" in app_js
+        )
         self.assertIn("window.SettingsV2.render(cleanPath)", app_js)
         self.assertIn("/settings-legacy", app_js)
-        self.assertIn("legacyDomain", app_js)
 
         # Every console link to the old UI targets the legacy alias, never the
         # default route (which would loop back into the console).

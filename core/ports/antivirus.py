@@ -257,15 +257,142 @@ class SandboxAntivirusProvider(AntivirusPort):
         )
 
 
+class StagingTestDataAntivirusProvider(AntivirusPort):
+    """Staging-only simulation strictly for synthetic test data (PARTIAL truth status)."""
+
+    def __init__(self):
+        super().__init__(provider_name="staging_test_data_antivirus", sandbox=True)
+
+    def _app_env(self) -> str:
+        return (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
+
+    def _is_allowed(self) -> bool:
+        env = self._app_env()
+        return env == "staging"
+
+    def _meta(self, extra: Optional[dict] = None) -> dict:
+        meta = {
+            "sandbox": True,
+            "mode": "staging_test_data_only",
+            "label": "Staging test-data only (PARTIAL)",
+            "truth_status": "PARTIAL",
+            "test_data_only": True,
+            "warning": "Synthetic test-data scan only; ClamAV daemon is not connected.",
+        }
+        if extra:
+            meta.update(extra)
+        return meta
+
+    def probe(self) -> ProviderResult:
+        if self._app_env() in ("production", "prod") or not self._is_allowed():
+            return ProviderResult(
+                status=PortStatus.FAILED,
+                provider=self.provider_name,
+                error="Staging test-data antivirus mode is refused outside staging environments.",
+                metadata={"truth_status": "NOT_CONFIGURED", "production_refused": True},
+            )
+        return ProviderResult(
+            status=PortStatus.SANDBOX,
+            provider=self.provider_name,
+            provider_ref="staging_test_data_v1",
+            sandbox=True,
+            latency_ms=0.1,
+            cost=0.0,
+            metadata=self._meta({"verdict": "CLEAN"}),
+        )
+
+    def scan_bytes(self, data: bytes, filename: Optional[str] = None) -> ProviderResult:
+        if self._app_env() in ("production", "prod") or not self._is_allowed():
+            return ProviderResult(
+                status=PortStatus.FAILED,
+                provider=self.provider_name,
+                error="Staging test-data antivirus mode is refused outside staging environments.",
+                metadata={"truth_status": "NOT_CONFIGURED", "production_refused": True},
+            )
+        if EICAR_TEST_SIGNATURE in data or b"X5O!P%@AP" in data:
+            return ProviderResult(
+                status=PortStatus.SANDBOX,
+                provider=self.provider_name,
+                provider_ref="staging_test_data_v1",
+                sandbox=True,
+                latency_ms=0.2,
+                cost=0.0,
+                metadata=self._meta({
+                    "verdict": "INFECTED",
+                    "virus_name": "Eicar-Test-Signature",
+                    "filename": filename,
+                    "size_bytes": len(data),
+                }),
+            )
+        return ProviderResult(
+            status=PortStatus.SANDBOX,
+            provider=self.provider_name,
+            provider_ref="staging_test_data_v1",
+            sandbox=True,
+            latency_ms=0.1,
+            cost=0.0,
+            metadata=self._meta({
+                "verdict": "CLEAN",
+                "filename": filename,
+                "size_bytes": len(data),
+            }),
+        )
+
+
 def resolve_antivirus_provider() -> AntivirusPort:
     clamav_host = os.environ.get("CLAMAV_HOST")
     clamav_port = os.environ.get("CLAMAV_PORT")
     if clamav_host and clamav_port:
         return ClamAVDaemonProvider(clamav_host, int(clamav_port))
     app_env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
-    if app_env in ("staging", "production", "prod"):
-        return NotConfiguredAntivirusProvider()
+    if app_env in ("production", "prod"):
+        return NotConfiguredAntivirusProvider(
+            "ClamAV not configured and staging test-data mode is refused in production"
+        )
+    if app_env == "staging":
+        if os.environ.get("ZONATA_STAGING_TEST_ANTIVIRUS") == "1":
+            return StagingTestDataAntivirusProvider()
+        return NotConfiguredAntivirusProvider("ClamAV not configured in staging")
     is_test = os.environ.get("ZONATA_TEST_MODE") == "1" or app_env in ("test", "testing")
     if is_test:
         return SandboxAntivirusProvider()
     return NotConfiguredAntivirusProvider()
+
+
+def antivirus_status_summary() -> dict:
+    """Return honest operational status for the antivirus subsystem."""
+    provider = resolve_antivirus_provider()
+    res = provider.probe()
+    meta = dict(res.metadata or {})
+    app_env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
+    if isinstance(provider, ClamAVDaemonProvider):
+        truth_status = "LIVE_VERIFIED" if res.status == PortStatus.OK else "BROKEN"
+        mode = "clamav_daemon"
+        label = "ClamAV network daemon"
+        test_data_only = False
+    elif isinstance(provider, StagingTestDataAntivirusProvider):
+        truth_status = "PARTIAL"
+        mode = "staging_test_data_only"
+        label = "Staging test-data only (PARTIAL)"
+        test_data_only = True
+    elif isinstance(provider, SandboxAntivirusProvider):
+        truth_status = "SANDBOX"
+        mode = "test_sandbox"
+        label = "Test mode simulation (SANDBOX)"
+        test_data_only = True
+    else:
+        truth_status = "NOT_CONFIGURED"
+        mode = "not_configured"
+        label = "Not connected (ClamAV daemon required)"
+        test_data_only = False
+    return {
+        "provider": provider.provider_name,
+        "status": res.status.value if hasattr(res.status, "value") else str(res.status),
+        "truth_status": truth_status,
+        "mode": mode,
+        "label": label,
+        "test_data_only": test_data_only,
+        "production_refused": app_env in ("production", "prod") and not isinstance(provider, ClamAVDaemonProvider),
+        "app_env": app_env or "development",
+        "warning": meta.get("warning") or res.error or "",
+    }

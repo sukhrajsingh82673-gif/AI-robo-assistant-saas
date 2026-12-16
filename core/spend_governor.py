@@ -95,18 +95,23 @@ class SpendGovernor:
         Check if an entity has budget capacity for an operation.
         Returns: (status: BudgetStatus, reason: str)
         """
-        # Dynamic Enterprise Settings Checks (Gate G10, G2)
+        # Dynamic Enterprise Settings Checks (Gate G10, G2) — fail closed on lookup error
         try:
             from core.settings_service import settings_service
-            if settings_service.get_effective_setting("tnt_primary", "comp_primary", "host_emergency_stop", False) or \
-               settings_service.get_effective_setting("tnt_primary", "comp_primary", "host_killswitch_finances", False):
-                return BudgetStatus.EMERGENCY_STOP, f"Financial operation halted by Host emergency stop / killswitch."
+            if settings_service.get_effective_setting("tnt_primary", "comp_primary", "host_emergency_stop", False, fail_closed=True) or \
+               settings_service.get_effective_setting("tnt_primary", "comp_primary", "host_killswitch_finances", False, fail_closed=True):
+                return BudgetStatus.EMERGENCY_STOP, "Financial operation halted by Host emergency stop / killswitch."
 
-            global_budget_cap = float(settings_service.get_effective_setting("tnt_primary", "comp_primary", "cost_global_budget_monthly", 100000.0))
-            if requested_spend_usd > global_budget_cap:
-                return BudgetStatus.HARD_LIMIT_EXCEEDED, f"Requested spend (${requested_spend_usd:.2f}) exceeds global monthly spending cap (${global_budget_cap:.2f})."
-        except Exception:
-            pass
+            global_budget_cap = float(settings_service.get_effective_setting("tnt_primary", "comp_primary", "cost_global_budget_monthly", 100000.0, fail_closed=True))
+            overage_cap = float(settings_service.get_effective_setting("tnt_primary", "comp_primary", "cost_overage_charge_cap_usd", 100000.0, fail_closed=True))
+            hard_stop = bool(settings_service.get_effective_setting("tnt_primary", "comp_primary", "cost_hard_stop_at_threshold", True, fail_closed=True))
+            effective_cap = min(global_budget_cap, overage_cap) if overage_cap > 0 else global_budget_cap
+            if hard_stop and requested_spend_usd > effective_cap:
+                if requested_spend_usd > global_budget_cap:
+                    return BudgetStatus.HARD_LIMIT_EXCEEDED, f"Requested spend (${requested_spend_usd:.2f}) exceeds global monthly spending cap (${global_budget_cap:.2f})."
+                return BudgetStatus.HARD_LIMIT_EXCEEDED, f"Requested spend (${requested_spend_usd:.2f}) exceeds spending cap (${effective_cap:.2f})."
+        except Exception as exc:
+            return BudgetStatus.EMERGENCY_STOP, f"SETTINGS_UNAVAILABLE: Spend policy lookup failed ({exc}); failing closed."
 
         with engine.connection(workload=WorkloadType.READ) as conn:
             cursor = conn.execute("SELECT * FROM enterprise_budgets WHERE entity_id = ?", (entity_id,))

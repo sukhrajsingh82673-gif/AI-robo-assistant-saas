@@ -236,8 +236,28 @@ class SettingsApprovals:
                 conn.commit()
             raise PermissionDenied(f"Approval '{approval_id}' has expired.")
 
-        # Two-person rule: the proposer can never decide their own request.
-        if current.proposed_by == principal.user_id:
+        # Two-person rule governed by rbac_two_person_rule / gov_two_person_rule (fail-closed True)
+        two_person = True
+        try:
+            from core.settings.service import settings_v2_service
+            two_person = bool(
+                settings_v2_service.resolve_runtime_value(
+                    "gov_two_person_rule",
+                    tenant_id=tenant_id,
+                    company_id=current.company_id or "comp_primary",
+                    default=True,
+                )
+            ) and bool(
+                settings_v2_service.resolve_runtime_value(
+                    "rbac_two_person_rule",
+                    tenant_id=tenant_id,
+                    company_id=current.company_id or "comp_primary",
+                    default=True,
+                )
+            )
+        except Exception:
+            two_person = True
+        if two_person and current.proposed_by == principal.user_id:
             raise PermissionDenied("The proposer cannot approve or reject their own request.")
 
         # The AI CEO may not approve its own class of self-limit change even

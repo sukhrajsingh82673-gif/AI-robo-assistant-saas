@@ -74,7 +74,8 @@
     clean = clean.replace(/\/+$/, '') || '/';
     if (clean === '/company') return { screen: 'companies', path: '/' };
     if (clean === '/companies') return { screen: 'companies', path: '/' };
-    if (clean === '/settings' || clean === '/settings-legacy') return { screen: 'settings', sub: '', path: clean };
+    if (clean === '/settings-legacy') return null;
+    if (clean === '/settings') return { screen: 'settings', sub: '', path: clean };
     if (clean.indexOf('/settings/') === 0) return { screen: 'settings', sub: clean.slice('/settings/'.length), path: clean };
     if (legacyPath(clean)) return null;
     if (ALIASES[clean]) {

@@ -29,6 +29,7 @@ from core.settings.models import (
     ScopeType,
     ValidationSpec,
 )
+from core.settings.truth import behavior_test_for, enforcement_status
 from core.settings.sections import (
     CATEGORY_TO_SECTION,
     SECTIONS,
@@ -79,6 +80,8 @@ PERMISSION_BY_CATEGORY: Dict[str, str] = {
     "browser": "agents.manage",
     "terminal": "agents.manage",
     "openhands": "agents.manage",
+    "coworker": "agents.manage",
+    "reports": "settings.write",
     "users": "users.manage",
     "approvals": "settings.write",
 }
@@ -95,10 +98,10 @@ ENFORCED_BY: Dict[str, str] = {
     "llm_temperature": "core/llm_runtime.py:LLMRuntime.resolve_config",
     "llm_max_tokens": "core/llm_runtime.py:LLMRuntime.resolve_config",
     "llm_timeout_seconds": "core/llm_runtime.py:LLMRuntime.resolve_config",
-    "ceo_autonomy_level": "core/executive_decision.py:ExecutiveDecisionEngine.evaluate",
-    "ceo_spending_limit": "core/executive_decision.py:ExecutiveDecisionEngine.evaluate",
-    "fin_high_expense_approval": "core/executive_decision.py:ExecutiveDecisionEngine.evaluate; core/enterprise_finance.py",
-    "host_emergency_stop": "core/executive_decision.py; core/spend_governor.py; core/agent_factory_runtime.py; core/browser_use_execution_runtime.py; api_server.py:terminal",
+    "ceo_autonomy_level": "core/executive_decision.py:ExecutiveDecisionEngine",
+    "ceo_spending_limit": "core/executive_decision.py:ExecutiveDecisionEngine",
+    "fin_high_expense_approval": "core/executive_decision.py:ExecutiveDecisionEngine; core/enterprise_finance.py",
+    "host_emergency_stop": "core/executive_decision.py; core/spend_governor.py; core/agent_factory_runtime.py; core/browser_use_execution_runtime.py; api_server.py:RoboAssistantRequestHandler",
     "host_killswitch_finances": "core/spend_governor.py:SpendGovernor.evaluate_spend",
     "gov_kill_switch_active": "core/browser_use_execution_runtime.py:BrowserKillSwitch.is_killed",
     "cost_global_budget_monthly": "core/spend_governor.py:SpendGovernor.evaluate_spend",
@@ -117,6 +120,193 @@ ENFORCED_BY: Dict[str, str] = {
     "assistant_web_allowlist": "core/ura_assistant_web.py:load_web_access",
     "assistant_web_blocklist": "core/ura_assistant_web.py:load_web_access",
     "assistant_meeting_recording_notice": "core/ura_assistant_meetings.py:recording_notice",
+    # --- Prompt 03 wired enforcers ---
+    "ai_openrouter_enabled": "core/llm_runtime.py:LLMRuntime.resolve_config",
+    "ai_openrouter_api_key": "core/llm_runtime.py:LLMRuntime.resolve_config",
+    "ai_openrouter_base_url": "core/llm_runtime.py:LLMRuntime.resolve_config",
+    "ai_gemini_enabled": "core/llm_runtime.py:LLMRuntime.resolve_config",
+    "ai_openai_compatible_enabled": "core/llm_runtime.py:LLMRuntime.resolve_config",
+    "ai_openai_compatible_api_key": "core/llm_runtime.py:LLMRuntime.resolve_config",
+    "ai_anthropic_enabled": "core/llm_runtime.py:LLMRuntime.resolve_config",
+    "ai_anthropic_api_key": "core/llm_runtime.py:LLMRuntime.resolve_config",
+    "ai_ollama_enabled": "core/llm_runtime.py:LLMRuntime.resolve_config",
+    "ai_ollama_base_url": "core/llm_runtime.py:LLMRuntime.resolve_config",
+    "llm_provider_retries": "core/llm_runtime.py:LLMRuntime.chat",
+    "ai_model_cost_mode": "core/llm_runtime.py:LLMRuntime.chat",
+    "ai_tenant_data_class": "core/llm_runtime.py:LLMRuntime.chat",
+    "ai_model_planning": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_model_reasoning": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_model_coding": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_model_summarising": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_model_extraction": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_model_vision": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_model_embeddings": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_model_chat": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_fallback_planning": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_fallback_reasoning": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_fallback_coding": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_fallback_summarising": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_fallback_extraction": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_fallback_vision": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_fallback_embeddings": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_fallback_chat": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_max_input_tokens_per_request": "core/llm_runtime.py:LLMRuntime.chat",
+    "ai_max_output_tokens_planning": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_max_output_tokens_reasoning": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_max_output_tokens_coding": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_max_output_tokens_summarising": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_max_output_tokens_extraction": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_max_output_tokens_vision": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_max_output_tokens_embeddings": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "ai_max_output_tokens_chat": "core/llm_runtime.py:LLMRuntime.resolve_task_route",
+    "usage_daily_tokens_cap_agent": "core/llm_runtime.py:LLMRuntime.check_token_caps",
+    "usage_daily_tokens_cap_department": "core/llm_runtime.py:LLMRuntime.check_token_caps",
+    "usage_daily_tokens_cap_company": "core/llm_runtime.py:LLMRuntime.check_token_caps",
+    "usage_monthly_tokens_cap": "core/llm_runtime.py:LLMRuntime.check_token_caps",
+    "usage_token_cap_action": "core/llm_runtime.py:LLMRuntime.check_token_caps",
+    "usage_alert_50_pct": "core/llm_runtime.py:LLMRuntime.record_usage_ledger",
+    "usage_alert_80_pct": "core/llm_runtime.py:LLMRuntime.record_usage_ledger",
+    "usage_alert_100_pct": "core/llm_runtime.py:LLMRuntime.record_usage_ledger",
+    "agent_behavior_preset": "core/workforce_scheduler.py:WorkforceScheduler.effective_parallel_limit",
+    "agent_self_check_rounds": "core/workforce_scheduler.py:WorkforceScheduler.behavior_profile",
+    "agent_research_depth_sources": "core/workforce_scheduler.py:WorkforceScheduler.behavior_profile",
+    "agent_retries_per_step": "core/workforce_scheduler.py:WorkforceScheduler.behavior_profile",
+    "agent_creativity_level": "core/llm_runtime.py:LLMRuntime.resolve_config",
+    "agent_enabled": "core/workforce_architecture.py:WorkforceArchitecture.check_dispatch_allowed",
+    "agent_disabled_types": "core/workforce_architecture.py:WorkforceArchitecture.check_dispatch_allowed",
+    "employee_enabled": "core/workforce_architecture.py:WorkforceArchitecture.check_dispatch_allowed",
+    "department_enabled": "core/workforce_architecture.py:WorkforceArchitecture.check_dispatch_allowed",
+    "tools_disabled_list": "core/workforce_architecture.py:WorkforceArchitecture.check_dispatch_allowed",
+    "coworker_enabled": "core/coworker/background_dispatcher.py:BackgroundMissionDispatcher.submit_background_prompt",
+    "coworker_working_hours": "core/coworker/background_dispatcher.py:BackgroundMissionDispatcher.submit_background_prompt",
+    "coworker_cap_browser": "core/coworker/background_dispatcher.py:BackgroundMissionDispatcher.submit_background_prompt",
+    "coworker_cap_desktop": "core/coworker/background_dispatcher.py:BackgroundMissionDispatcher.submit_background_prompt",
+    "coworker_cap_terminal": "core/universal_terminal/security_gateway.py:TerminalSecurityGateway.check_settings_policy",
+    "coworker_cap_github": "core/coworker/background_dispatcher.py:BackgroundMissionDispatcher.submit_background_prompt",
+    "coworker_human_takeover_triggers": "core/coworker/background_dispatcher.py:BackgroundMissionDispatcher.submit_background_prompt",
+    "term_allowed_command_prefixes": "core/universal_terminal/security_gateway.py:TerminalSecurityGateway.check_settings_policy",
+    "term_denied_command_prefixes": "core/universal_terminal/security_gateway.py:TerminalSecurityGateway.check_settings_policy",
+    "files_max_upload_mb": "core/records_workspace.py:_effective_upload_limit_bytes",
+    "files_antivirus_enabled": "core/records_workspace.py:RecordFolderService._scan_and_store_bytes",
+    "ent_tenant_storage_quota_gb": "core/records_workspace.py:_storage_quota_bytes",
+    "records_retention_years_financial": "core/records_workspace.py:RecordFolderService.create_document",
+    "records_retention_years_legal": "core/records_workspace.py:RecordFolderService.create_document",
+    "records_retention_years_hr": "core/records_workspace.py:RecordFolderService.create_document",
+    "records_retention_years_general": "core/records_workspace.py:RecordFolderService.create_document",
+    "app_theme": "web/ura_settings.js:apply",
+    "app_accent_color": "web/ura_settings.js:apply",
+    "acc_density": "web/ura_settings.js:apply",
+    "app_sidebar_mode": "web/ura_settings.js:apply",
+    "app_font_scale_pct": "web/ura_settings.js:apply",
+    "app_reduced_motion": "web/ura_settings.js:apply",
+    "app_high_contrast": "web/ura_settings.js:apply",
+    "loc_base_locale": "web/ura_settings.js:apply",
+    "ui_hidden_nav_screens": "web/ura_shell.js:renderNav",
+    "ui_show_terminal": "web/ura_shell.js:renderNav; web/ura_screens.js:isHidden",
+    # Prompt 03b newly wired & verified runtime enforcers
+    "ai_gemini_api_token": "core/llm_runtime.py:LLMRuntime.resolve_config",
+    "ai_prompt_injection_guard": "core/llm_runtime.py:LLMRuntime.chat",
+    "ai_cost_cap_per_turn_usd": "core/llm_runtime.py:LLMRuntime.chat",
+    "ai_request_timeout_seconds": "core/llm_runtime.py:LLMRuntime.resolve_config",
+    "ai_circuit_breaker_retries": "core/llm_runtime.py:LLMRuntime.resolve_config",
+    "ai_primary_provider": "core/llm_runtime.py:LLMRuntime.resolve_config",
+    "ai_fallback_provider": "core/llm_runtime.py:LLMRuntime.resolve_config",
+    "ai_reasoning_depth": "core/llm_runtime.py:LLMRuntime.resolve_config",
+    "priv_ai_training_zero_retention": "core/llm_runtime.py:LLMRuntime.chat",
+    "agent_speed_vs_quality": "core/workforce_scheduler.py:WorkforceScheduler.behavior_profile",
+    "agent_answer_length": "core/workforce_scheduler.py:WorkforceScheduler.behavior_profile",
+    "agent_tool_breadth": "core/workforce_scheduler.py:WorkforceScheduler.behavior_profile",
+    "skills_disabled_list": "core/workforce_architecture.py:WorkforceArchitecture.check_dispatch_allowed",
+    "host_killswitch_desktop": "core/coworker/background_dispatcher.py:BackgroundMissionDispatcher.submit_background_prompt",
+    "cost_overage_charge_cap_usd": "core/spend_governor.py:SpendGovernor.evaluate_spend",
+    "cost_hard_stop_at_threshold": "core/spend_governor.py:SpendGovernor.evaluate_spend",
+    "cost_alert_threshold_pct": "core/llm_runtime.py:LLMRuntime.check_token_caps",
+    "sec_max_login_attempts": "core/auth.py:UserManager.authenticate_user",
+    "sec_require_mfa": "core/company_setup/service.py:CompanySetupService._mfa_required",
+    "company_delete_recovery_days": "core/company_setup/service.py:CompanySetupService._recovery_days",
+    "comp_base_currency": "core/company_setup/service.py:CompanySetupService.preferences",
+    "comp_operating_timezones": "core/company_setup/service.py:CompanySetupService.preferences",
+    "loc_number_format": "core/company_setup/service.py:CompanySetupService.preferences",
+    "loc_currency_display": "core/company_setup/service.py:CompanySetupService.preferences",
+    "loc_reporting_timezone": "web/ura_core.js:applyServerValuesToCache",
+    "loc_date_format": "web/ura_core.js:applyServerValuesToCache",
+    "loc_clock_format": "web/ura_core.js:applyServerValuesToCache",
+    "ceo_working_hours": "web/ura_core.js:applyServerValuesToCache",
+    "ceo_answer_tone": "web/ura_core.js:applyServerValuesToCache",
+    "notify_approvals": "web/ura_core.js:applyServerValuesToCache",
+    "notify_security": "web/ura_core.js:applyServerValuesToCache",
+    "notify_reports": "web/ura_core.js:applyServerValuesToCache",
+    "notify_builds": "web/ura_core.js:applyServerValuesToCache",
+    "notify_quiet_hours": "web/ura_core.js:applyServerValuesToCache",
+    "rep_frequency": "web/ura_core.js:applyServerValuesToCache",
+    "rep_email": "web/ura_core.js:applyServerValuesToCache",
+    "rep_include_profit": "web/ura_core.js:applyServerValuesToCache",
+    "rep_include_sales": "web/ura_core.js:applyServerValuesToCache",
+    "rep_include_security": "web/ura_core.js:applyServerValuesToCache",
+    "comm_smtp_server": "core/company_setup/email_adapter.py:ExportEmailAdapter.send",
+    "comm_smtp_port": "core/company_setup/email_adapter.py:ExportEmailAdapter.send",
+    "comm_sender_identity": "core/company_setup/email_adapter.py:ExportEmailAdapter.send",
+    "comm_tls_enforced": "core/company_setup/email_adapter.py:ExportEmailAdapter.send",
+    "rbac_two_person_rule": "core/settings/approvals.py:SettingsApprovals.decide",
+    "gov_two_person_rule": "core/settings/approvals.py:SettingsApprovals.decide",
+    "data_max_file_upload_mb": "core/records_workspace.py:_effective_upload_limit_bytes",
+    "safe_mode_enabled": "core/settings/service.py:SettingsV2Service.activate_safe_mode",
+    "plat_terminal_hard_deny_list": "core/universal_terminal/security_gateway.py:TerminalSecurityGateway.check_forbidden",
+    "plat_data_class_firewall": "core/llm_runtime.py:LLMRuntime.chat",
+    "plat_secret_masking_policy": "core/settings/service.py:SettingsV2Service.export_settings",
+    "plat_tenant_isolation_rls": "core/settings/rbac.py:can_access_company",
+    "plat_one_company_per_login": "core/company_tenancy.py:acquire_company_lock",
+    "plat_reserved_owner_decisions": "core/settings/approvals.py:SettingsApprovals.decide",
+}
+
+NOT_APPLIED_BASELINE_MAX = 159
+
+# Prompt target assignment for every unapplied category/setting waiting on later prompts.
+WAITING_PROMPT_BY_CATEGORY: Dict[str, Tuple[str, str]] = {
+    "ai_ceo": ("Prompt 04", "Awaiting autonomous AI CEO continuous cognition loop & executive council runtime."),
+    "agent_factory": ("Prompt 04", "Awaiting Agent Factory simulation gate integration."),
+    "workforce": ("Prompt 04", "Awaiting training programme scheduler & long-term agent memory governance."),
+    "missions": ("Prompt 04", "Awaiting mission orchestrator outcome verifier integration."),
+    "workflows": ("Prompt 04", "Awaiting durable Temporal workflow setting bindings."),
+    "a2a": ("Prompt 04", "Awaiting cross-agent A2A protocol & discovery wiring."),
+    "coworker": ("Prompt 05", "Awaiting Co-worker desktop/browser node runner & screenshot lifecycle."),
+    "desktop": ("Prompt 05", "Awaiting desktop robot automation node integration."),
+    "browser": ("Prompt 05", "Awaiting governed headless browser worker policy integration."),
+    "openhands": ("Prompt 05", "Awaiting OpenHands sandboxing node wiring."),
+    "terminal": ("Prompt 05", "Awaiting container/cgroup sandboxing runtime in Co-worker node."),
+    "tools": ("Prompt 05", "Awaiting governed tool sandbox & egress controller."),
+    "features": ("Prompt 05", "Awaiting HAL multimodal worker rollout."),
+    "company": ("Prompt 06", "Awaiting multi-entity & fiscal organization ERP wiring."),
+    "organization": ("Prompt 06", "Awaiting full org hierarchy & delegation graph enforcement."),
+    "users": ("Prompt 06", "Awaiting team provisioning, WebAuthn passkeys & concurrent session caps."),
+    "localization": ("Prompt 06", "Awaiting regional workspace scheduling & multi-timezone rules."),
+    "communication": ("Prompt 06", "Awaiting org-wide dispatch rate-limiting gateway."),
+    "notifications": ("Prompt 06", "Awaiting SMS escalation & digest notification worker."),
+    "reports": ("Prompt 06", "Awaiting scheduled report generator & folder export worker."),
+    "finance": ("Prompt 06", "Awaiting ERP accounting close & receipt reconciliation."),
+    "billing": ("Prompt 06", "Awaiting external billing & plan-tier metering webhook wiring."),
+    "usage": ("Prompt 06", "Awaiting live usage alert dispatch integrations."),
+    "data": ("Prompt 06", "Awaiting semantic indexing & DLP pipeline policy bindings."),
+    "files": ("Prompt 06", "Awaiting external S3/R2 & backup verification workers."),
+    "records": ("Prompt 06", "Awaiting automated records deduplication & default folder routing."),
+    "privacy": ("Prompt 06", "Awaiting automated DSAR & SIEM export anonymization pipeline."),
+    "compliance": ("Prompt 06", "Awaiting compliance profile rule packs."),
+    "audit": ("Prompt 06", "Awaiting external SIEM webhook alerts & scheduled Merkle verifier."),
+    "security": ("Prompt 06", "Awaiting hardware passkey, device trust & IP allowlist middleware."),
+    "governance": ("Prompt 06", "Awaiting full risk-matrix & sovereign PIN challenge gates."),
+    "approvals": ("Prompt 06", "Awaiting scheduled auto-escalation worker."),
+    "enterprise": ("Prompt 06", "Awaiting enterprise SCIM, SAML SSO & residency routing."),
+    "integrations": ("Prompt 06", "Awaiting Nango OAuth sync & webhook integration plane."),
+    "mcp": ("Prompt 06", "Awaiting external MCP registry TLS & server pooling."),
+    "api": ("Prompt 06", "Awaiting custom developer key vault & per-tenant CORS/IP rules."),
+    "webhooks": ("Prompt 06", "Awaiting outbound webhook retry & signing configuration bindings."),
+    "recovery": ("Prompt 06", "Awaiting scheduled off-host backup replication & DR drills."),
+    "monitoring": ("Prompt 06", "Awaiting observability probes & circuit-breaker telemetry exporters."),
+    "diagnostics": ("Prompt 06", "Awaiting runtime WAL checkpoint & heap diagnostic collectors."),
+    "account": ("Prompt 06", "Awaiting per-user WebAuthn MFA & idle UI session lock."),
+    "appearance": ("Prompt 06", "Awaiting extended shell layout density modes."),
+    "advanced": ("Prompt 06", "Awaiting kernel cache & quarantine runtime controls."),
+    "host": ("Prompt 06", "Awaiting multi-node host orchestration."),
 }
 
 # Text values that should be redacted in audit/API even though they are not
@@ -261,6 +451,14 @@ def build_definition(raw: Dict[str, Any]) -> SettingDefinition:
     sensitive = secret or key in SENSITIVE_TEXT_KEYS
     enforced_by = ENFORCED_BY.get(key)
     value_type = str(raw.get("type", "text"))
+    status_val = _status_for(raw, enforced_by)
+    is_platform_locked = str(raw.get("editable_by", "")) == "PLATFORM_LOCKED"
+    waiting_prompt: Optional[str] = None
+    waiting_reason = ""
+    if status_val is SettingStatus.COMING_SOON and not enforced_by:
+        wp = WAITING_PROMPT_BY_CATEGORY.get(category) or ("Prompt 06", "Awaiting later subsystem rollout.")
+        waiting_prompt = wp[0]
+        waiting_reason = wp[1]
     return SettingDefinition(
         key=key,
         section=section_for_category(category),
@@ -276,7 +474,7 @@ def build_definition(raw: Dict[str, Any]) -> SettingDefinition:
         secret=secret,
         requires_restart=key in REQUIRES_RESTART,
         enforced_by=enforced_by,
-        status=_status_for(raw, enforced_by),
+        status=status_val,
         risk=str(raw.get("risk", "LOW")),
         editable_by=str(raw.get("editable_by", "OWNER")),
         plan_gate=PLAN_GATES.get(key),
@@ -288,6 +486,9 @@ def build_definition(raw: Dict[str, Any]) -> SettingDefinition:
         hint=str(raw.get("hint", "") or ""),
         suggestion=raw.get("suggestion"),
         reason=str(raw.get("reason", "") or ""),
+        waiting_on_prompt=waiting_prompt,
+        waiting_reason=waiting_reason,
+        locked_by_platform=is_platform_locked,
     )
 
 
@@ -332,9 +533,6 @@ class SettingsRegistry:
             if definition.status is SettingStatus.ACTION and not definition.action_id:
                 errors.append(f"{definition.key}: action without action_id")
         missing_sections = [sid for sid in SECTION_IDS if not self._by_section.get(sid)]
-        # Reports & Documents has no legacy category yet; it is allowed to be
-        # empty in Phase 1 and will be populated when section 9 is built.
-        missing_sections = [sid for sid in missing_sections if sid != "reports_documents"]
         if missing_sections:
             errors.append(f"sections without definitions: {missing_sections}")
         if errors:
@@ -436,6 +634,172 @@ class SettingsRegistry:
             "sensitive_text_keys": [d.key for d in self._definitions if d.sensitive and not d.secret],
             "requires_restart_keys": [d.key for d in self._definitions if d.requires_restart],
             "plan_gated_keys": [d.key for d in self._definitions if d.plan_gate],
+        }
+
+    @staticmethod
+    def verify_enforcer_symbol(spec: str) -> Tuple[bool, str]:
+        """Verify that every module:symbol target in `enforced_by` exists in the repo."""
+        import importlib
+        import os
+
+        repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        parts = [p.strip() for p in str(spec or "").split(";") if p.strip()]
+        if not parts:
+            return False, "empty enforcer spec"
+        for target in parts:
+            file_part, sep, sym_part = target.partition(":")
+            file_part = file_part.strip()
+            sym_part = sym_part.strip()
+            full_path = os.path.join(repo_root, file_part)
+            if file_part.endswith(".js"):
+                if not os.path.isfile(full_path):
+                    return False, f"missing JS file: {file_part}"
+                if sym_part:
+                    with open(full_path, "r", encoding="utf-8", errors="replace") as handle:
+                        src = handle.read()
+                    if sym_part not in src:
+                        return False, f"missing JS symbol {sym_part} in {file_part}"
+                continue
+            if file_part.endswith(".py"):
+                if not os.path.isfile(full_path):
+                    return False, f"missing Python file: {file_part}"
+                if sym_part and " " not in sym_part and "/" not in sym_part:
+                    mod_name = file_part[:-3].replace("/", ".")
+                    try:
+                        obj: Any = importlib.import_module(mod_name)
+                        for attr in sym_part.split("."):
+                            obj = getattr(obj, attr)
+                    except Exception as exc:
+                        return False, f"unresolvable symbol {file_part}:{sym_part} ({type(exc).__name__})"
+                continue
+        return True, "ok"
+
+    def enforcement_report(self, verify_symbols: bool = True) -> Dict[str, Any]:
+        """Walk every registry definition and return full area/category coverage counts & matrix."""
+        entries: List[Dict[str, Any]] = []
+        broken: List[Dict[str, str]] = []
+        not_applied_items: List[Dict[str, Any]] = []
+        enforced_count = 0
+        enforced_tested_count = 0
+        wired_not_tested_count = 0
+        not_applied_count = 0
+        action_count = 0
+        hidden_count = 0
+        locked_platform_count = 0
+        bucket_keys = (
+            "total",
+            "enforced",
+            "enforced_tested",
+            "wired_not_tested",
+            "not_applied",
+            "action",
+            "hidden",
+            "locked_by_platform",
+        )
+        by_section: Dict[str, Dict[str, int]] = {}
+        by_category: Dict[str, Dict[str, int]] = {}
+        waiting_totals: Dict[str, int] = {}
+
+        for d in self._definitions:
+            sec_bucket = by_section.setdefault(d.section, {key: 0 for key in bucket_keys})
+            cat_bucket = by_category.setdefault(d.category, {key: 0 for key in bucket_keys})
+            sec_bucket["total"] += 1
+            cat_bucket["total"] += 1
+            cls_status = enforcement_status(
+                d.key,
+                enforced_by=d.enforced_by,
+                locked_by_platform=d.locked_by_platform,
+                status=d.status.value,
+            )
+            behavior_test = behavior_test_for(d.key) if cls_status in ("ENFORCED_TESTED", "WIRED_NOT_TESTED") else ""
+
+            if cls_status == "LOCKED_BY_PLATFORM":
+                locked_platform_count += 1
+                enforced_count += 1
+                sec_bucket["locked_by_platform"] += 1
+                cat_bucket["locked_by_platform"] += 1
+                sec_bucket["enforced"] += 1
+                cat_bucket["enforced"] += 1
+                if verify_symbols and d.enforced_by:
+                    ok, detail = self.verify_enforcer_symbol(d.enforced_by)
+                    if not ok:
+                        broken.append({"key": d.key, "enforced_by": d.enforced_by, "error": detail})
+            elif cls_status == "ACTION":
+                action_count += 1
+                sec_bucket["action"] += 1
+                cat_bucket["action"] += 1
+            elif cls_status == "HIDDEN":
+                hidden_count += 1
+                sec_bucket["hidden"] += 1
+                cat_bucket["hidden"] += 1
+            elif cls_status in ("ENFORCED_TESTED", "WIRED_NOT_TESTED"):
+                enforced_count += 1
+                sec_bucket["enforced"] += 1
+                cat_bucket["enforced"] += 1
+                if cls_status == "ENFORCED_TESTED":
+                    enforced_tested_count += 1
+                    sec_bucket["enforced_tested"] += 1
+                    cat_bucket["enforced_tested"] += 1
+                else:
+                    wired_not_tested_count += 1
+                    sec_bucket["wired_not_tested"] += 1
+                    cat_bucket["wired_not_tested"] += 1
+                if verify_symbols:
+                    ok, detail = self.verify_enforcer_symbol(d.enforced_by)
+                    if not ok:
+                        broken.append({"key": d.key, "enforced_by": d.enforced_by, "error": detail})
+            else:
+                not_applied_count += 1
+                sec_bucket["not_applied"] += 1
+                cat_bucket["not_applied"] += 1
+                if d.waiting_on_prompt:
+                    waiting_totals[d.waiting_on_prompt] = waiting_totals.get(d.waiting_on_prompt, 0) + 1
+                not_applied_items.append({
+                    "key": d.key,
+                    "label": d.label,
+                    "section": d.section,
+                    "category": d.category,
+                    "waiting_on_prompt": d.waiting_on_prompt,
+                    "waiting_reason": d.waiting_reason,
+                })
+            entries.append({
+                "key": d.key,
+                "section": d.section,
+                "category": d.category,
+                "status": cls_status,
+                "behavior_tested": bool(behavior_test),
+                "behavior_test": behavior_test,
+                "enforced_by": d.enforced_by,
+                "waiting_on_prompt": d.waiting_on_prompt,
+                "waiting_reason": d.waiting_reason,
+            })
+
+        return {
+            "total": len(self._definitions),
+            "enforced": enforced_count,
+            "enforced_tested": enforced_tested_count,
+            "wired_not_tested": wired_not_tested_count,
+            "not_applied": not_applied_count,
+            "action": action_count,
+            "hidden": hidden_count,
+            "locked_by_platform": locked_platform_count,
+            "not_applied_baseline_max": NOT_APPLIED_BASELINE_MAX,
+            "waiting_on_prompt_counts": waiting_totals,
+            "by_section": by_section,
+            "by_category": by_category,
+            "not_applied_items": not_applied_items,
+            "summary": {
+                "total_count": len(self._definitions),
+                "enforced_count": enforced_count,
+                "enforced_tested_count": enforced_tested_count,
+                "wired_not_tested_count": wired_not_tested_count,
+                "not_applied_count": not_applied_count,
+                "action_count": action_count,
+                "hidden_count": hidden_count,
+                "locked_by_platform_count": locked_platform_count,
+                "broken": broken,
+            },
+            "entries": entries,
         }
 
 

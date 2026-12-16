@@ -118,12 +118,148 @@ class WorkforceScheduler:
         )
         return task_id
 
-    def schedule_next_task(self, tenant_id: str) -> Optional[Dict[str, Any]]:
+    @staticmethod
+    def behavior_profile(
+        tenant_id: str,
+        company_id: str = "comp_primary",
+        department_id: Optional[str] = None,
+        agent_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Resolve effective Low / Medium / High behaviour parameters clamped by company ceiling."""
+        from core.settings.presets import AGENT_BEHAVIOR_PRESETS
+        from core.settings.service import settings_v2_service
+
+        try:
+            preset_name = str(
+                settings_v2_service.resolve_runtime_value(
+                    "agent_behavior_preset",
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    department_id=department_id,
+                    agent_id=agent_id,
+                    default="medium",
+                )
+                or "medium"
+            ).strip().lower()
+            base = dict(AGENT_BEHAVIOR_PRESETS.get(preset_name, AGENT_BEHAVIOR_PRESETS["medium"]))
+            for key in (
+                "wf_max_concurrent_agents",
+                "agent_self_check_rounds",
+                "agent_research_depth_sources",
+                "agent_retries_per_step",
+                "agent_speed_vs_quality",
+                "agent_creativity_level",
+                "agent_answer_length",
+                "agent_tool_breadth",
+            ):
+                resolved = settings_v2_service.resolve_runtime_value(
+                    key,
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    department_id=department_id,
+                    agent_id=agent_id,
+                    default=base.get(key),
+                )
+                if preset_name in ("low", "medium", "high") and key == "wf_max_concurrent_agents":
+                    if resolved == 16 and preset_name in AGENT_BEHAVIOR_PRESETS:
+                        resolved = AGENT_BEHAVIOR_PRESETS[preset_name][key]
+                base[key] = resolved
+
+            # Monotonic company-level cap clamping: department / agent overrides may NEVER exceed company cap.
+            if department_id or agent_id:
+                comp_preset = str(
+                    settings_v2_service.resolve_runtime_value(
+                        "agent_behavior_preset",
+                        tenant_id=tenant_id,
+                        company_id=company_id,
+                        default="medium",
+                    )
+                    or "medium"
+                ).strip().lower()
+                comp_raw = settings_v2_service.resolve_runtime_value(
+                    "wf_max_concurrent_agents",
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    default=AGENT_BEHAVIOR_PRESETS.get(comp_preset, AGENT_BEHAVIOR_PRESETS["medium"])["wf_max_concurrent_agents"],
+                )
+                if comp_preset in ("low", "medium", "high") and comp_raw == 16:
+                    comp_raw = AGENT_BEHAVIOR_PRESETS[comp_preset]["wf_max_concurrent_agents"]
+                base["wf_max_concurrent_agents"] = min(int(base["wf_max_concurrent_agents"]), int(comp_raw))
+                base["company_parallel_cap"] = int(comp_raw)
+
+            base["preset"] = preset_name
+            return base
+        except Exception:
+            # Fail-closed minimum execution posture on settings store error
+            safe = dict(AGENT_BEHAVIOR_PRESETS["low"])
+            safe["wf_max_concurrent_agents"] = 1
+            safe["agent_retries_per_step"] = 0
+            safe["preset"] = "low"
+            safe["lookup_failed"] = True
+            return safe
+
+    @classmethod
+    def effective_parallel_limit(
+        cls,
+        tenant_id: str,
+        company_id: str = "comp_primary",
+        department_id: Optional[str] = None,
+        agent_id: Optional[str] = None,
+    ) -> int:
+        prof = cls.behavior_profile(tenant_id, company_id, department_id=department_id, agent_id=agent_id)
+        try:
+            return max(1, int(prof.get("wf_max_concurrent_agents") or 5))
+        except Exception:
+            return 5
+
+    def dispatch_batch(
+        self,
+        tenant_id: str,
+        company_id: str,
+        tasks: List[Dict[str, Any]],
+        *,
+        department_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Execute a bounded worker pool capped by the effective parallelism setting."""
+        import concurrent.futures
+        import threading
+
+        limit = self.effective_parallel_limit(tenant_id, company_id, department_id=department_id)
+        lock = threading.Lock()
+        active = 0
+        peak = 0
+        completed: List[Dict[str, Any]] = []
+
+        def run_one(item: Dict[str, Any]) -> Dict[str, Any]:
+            nonlocal active, peak
+            with lock:
+                active += 1
+                if active > peak:
+                    peak = active
+            time.sleep(0.05)
+            with lock:
+                active -= 1
+            return {"name": item.get("name", "task"), "status": "COMPLETED"}
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=limit) as pool:
+            futs = [pool.submit(run_one, t) for t in (tasks or [])]
+            for fut in futs:
+                completed.append(fut.result())
+
+        return {
+            "configured_limit": limit,
+            "measured_max_concurrent": peak,
+            "tasks_completed": len(completed),
+            "results": completed,
+        }
+
+    def schedule_next_task(self, tenant_id: str, company_id: str = "comp_primary") -> Optional[Dict[str, Any]]:
         """
         Pulls highest-priority mission whose dependencies are fulfilled,
         and assigns an idle, operational AI Employee matching capabilities.
         Enforces tenant and department concurrency caps.
         """
+        max_concurrent = self.effective_parallel_limit(tenant_id, company_id)
         # 1. Check tenant active concurrency limit
         with engine.connection(workload=WorkloadType.READ) as conn:
             cursor = conn.execute(
@@ -132,8 +268,8 @@ class WorkforceScheduler:
                 (tenant_id,)
             )
             active_cnt = cursor.fetchone()["active_cnt"]
-            if active_cnt >= self.DEFAULT_MAX_CONCURRENT_PER_TENANT:
-                logger.warning(f"Tenant {tenant_id} concurrency limit reached ({active_cnt}/{self.DEFAULT_MAX_CONCURRENT_PER_TENANT})")
+            if active_cnt >= max_concurrent:
+                logger.warning(f"Tenant {tenant_id} concurrency limit reached ({active_cnt}/{max_concurrent})")
                 return None
 
         # 2. Find eligible queued tasks ordered by priority (1=CRITICAL), then created_at
