@@ -207,6 +207,46 @@ def ensure_schema(
                     conn.execute(stmt)
                 if commit:
                     conn.commit()
+
+        # Prompt 04 additive tables & thinking columns
+        if normalized == "postgresql":
+            p4_pg_path = os.path.join(MIGRATIONS_ROOT, "pg", "0047_step12_p4_llm_gateway.sql")
+            already_p4 = False
+            try:
+                chk4 = conn.execute(
+                    "SELECT COUNT(*) FROM information_schema.tables "
+                    "WHERE table_schema = current_schema() "
+                    "AND table_name IN ('llm_model_catalogue', 'llm_deferred_queue', 'llm_model_eval_scores')"
+                ).fetchone()
+                already_p4 = bool(chk4 and int(chk4[0]) >= 3)
+            except Exception:
+                already_p4 = False
+            if not already_p4 and os.path.exists(p4_pg_path):
+                with open(p4_pg_path, "r", encoding="utf-8") as p4_handle:
+                    for stmt in split_sql_statements(p4_handle.read(), dialect=normalized):
+                        conn.execute(stmt)
+                if commit:
+                    conn.commit()
+        else:
+            p4_path = os.path.join(MIGRATIONS_ROOT, "common", "0047_step12_p4_llm_gateway.sql")
+            if os.path.exists(p4_path):
+                with open(p4_path, "r", encoding="utf-8") as p4_handle:
+                    for stmt in split_sql_statements(p4_handle.read(), dialect=normalized):
+                        conn.execute(stmt)
+            cols = {
+                str(r[1])
+                for r in conn.execute("PRAGMA table_info(llm_usage_ledger)").fetchall()
+            }
+            for col_name, col_ddl in (
+                ("thinking_tokens", "INTEGER NOT NULL DEFAULT 0"),
+                ("thinking_budget", "INTEGER NOT NULL DEFAULT 0"),
+                ("reasoning_effort", "TEXT DEFAULT ''"),
+                ("queue_id", "TEXT DEFAULT ''"),
+            ):
+                if col_name not in cols:
+                    conn.execute(f"ALTER TABLE llm_usage_ledger ADD COLUMN {col_name} {col_ddl}")
+            if commit:
+                conn.commit()
     except Exception:
         try:
             conn.rollback()

@@ -23,7 +23,7 @@ from typing import Dict, Any, List, Optional
 from dataclasses import dataclass, field, asdict
 
 from core.cognitive_model_provider import CognitiveModelProvider, Gemma4Provider, CognitiveMessage
-from core.cognitive_model_router import CognitiveModelRouter, cognitive_router
+from core.ports.llm import llm_gateway
 from core.executive_context_builder import ExecutiveContextBuilder, AssembledExecutiveContext
 from core.structured_executive_decision import (
     ExecutiveIntentClassifier,
@@ -84,7 +84,7 @@ class CEOConversationEngine:
         self.tenant_id = tenant_id
         self.company_id = company_id
         self.provider = provider or Gemma4Provider(model_id="gemma-4-31b-it")
-        self.router = cognitive_router
+        self.router = llm_gateway
         self.planning_engine = ExecutivePlanningEngine(tenant_id, company_id)
         self.mission_manager = ExecutiveMissionManager(tenant_id, company_id)
         self.attention_manager = ExecutiveAttentionManager(tenant_id, company_id)

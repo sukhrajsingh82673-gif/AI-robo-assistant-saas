@@ -1248,12 +1248,20 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 tenant_id=tick_tenant,
                 check_model_config=True,
             )
+            from core.llm.catalogue_sync import sync_due_catalogues
+            from core.llm.rate_limit import drain_deferred_queue
+
+            cat_sync = sync_due_catalogues()
+            queue_drain = drain_deferred_queue(max_items=int(tick_req.get("max_llm_queue_items") or 25))
             response_payload = {
                 "status": "OK",
                 "profile": tier_status["profile"],
                 "free_tier": tier_status,
                 "report": report,
                 "daily_improvement": daily_result,
+                "catalogue_sync": cat_sync,
+                "llm_queue_drained": int(queue_drain.get("drained", 0)),
+                "llm_queue_drain": queue_drain,
             }
         finally:
             cls._internal_tick_lock.release()
@@ -3176,7 +3184,8 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 "id", "tenant_id", "company_id", "department_id", "agent_id", "user_id",
                 "task_class", "provider", "model", "requested_max_tokens",
                 "input_tokens", "output_tokens", "total_tokens", "cost_usd",
-                "downgraded", "downgrade_reason", "alert_level_pct", "created_at",
+                "downgraded", "downgrade_reason", "alert_level_pct",
+                "thinking_tokens", "thinking_budget", "reasoning_effort", "queue_id", "created_at",
             )
             with db_tenant_scope(tenant_id, company_id):
                 with db.get_connection() as conn:
@@ -3185,7 +3194,8 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                         SELECT id, tenant_id, company_id, department_id, agent_id, user_id,
                                task_class, provider, model, requested_max_tokens,
                                input_tokens, output_tokens, total_tokens, cost_usd,
-                               downgraded, downgrade_reason, alert_level_pct, created_at
+                               downgraded, downgrade_reason, alert_level_pct,
+                               thinking_tokens, thinking_budget, reasoning_effort, queue_id, created_at
                         FROM llm_usage_ledger
 
                         WHERE tenant_id = ? AND company_id = ?
@@ -3201,8 +3211,50 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 "success": True,
                 "count": len(entries),
                 "total_tokens": sum(int(e.get("total_tokens") or 0) for e in entries),
+                "total_thinking_tokens": sum(int(e.get("thinking_tokens") or 0) for e in entries),
                 "entries": entries,
             })
+            return
+
+        elif path in ("/api/llm/catalogue", "/api/v1/llm/catalogue"):
+            from core.llm.catalogue_sync import list_catalogue_models
+            from core.llm.openrouter_facts import OPENROUTER_FACTS
+            prov = (query_params.get("provider") or [None])[0]
+            tcls = (query_params.get("task_class") or [None])[0]
+            inc_ret = (query_params.get("include_retired") or ["0"])[0] in ("1", "true", "yes")
+            free_only = (query_params.get("free_only") or ["0"])[0] in ("1", "true", "yes")
+            models = list_catalogue_models(
+                provider=prov,
+                free_only=free_only,
+                task_class=tcls,
+                include_retired=inc_ret,
+            )
+            self._send_json({
+                "success": True,
+                "count": len(models),
+                "models": models,
+                "facts": OPENROUTER_FACTS,
+            })
+            return
+
+        elif path in ("/api/llm/evaluations", "/api/v1/llm/evaluations"):
+            from core.llm.evaluator import get_evaluations
+            tcls = (query_params.get("task_class") or [None])[0]
+            with db_tenant_scope(tenant_id, company_id):
+                res = get_evaluations(tenant_id, task_class=tcls)
+            self._send_json({"success": True, **res})
+            return
+
+        elif path in ("/api/llm/queue", "/api/v1/llm/queue"):
+            from core.llm.rate_limit import list_queue_items
+            with db_tenant_scope(tenant_id, company_id):
+                items = list_queue_items(tenant_id)
+            self._send_json({"success": True, "count": len(items), "items": items})
+            return
+
+        elif path in ("/api/llm/routing-authority", "/api/v1/llm/routing-authority"):
+            from core.ports.llm import llm_gateway
+            self._send_json({"success": True, **llm_gateway.routing_authority_report()})
             return
 
         elif path == "/api/settings":
@@ -7650,12 +7702,52 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         elif path in ("/api/llm/chat", "/api/v1/llm/chat"):
             from core.llm_runtime import llm_runtime
+            from core.llm.typed_output import LLMOutputValidationError
             messages = req_data.get("messages")
             if not isinstance(messages, list) or not messages:
                 prompt_text = str(req_data.get("prompt") or "").strip()
                 messages = [{"role": "user", "content": prompt_text}] if prompt_text else []
             if not messages:
                 self._send_json({"ok": False, "code": "VALIDATION_ERROR", "error": "'messages' or 'prompt' is required."}, status=400)
+                return
+            structured_fields = req_data.get("structured_fields")
+            if isinstance(structured_fields, dict) and structured_fields:
+                from pydantic import create_model
+                type_map = {"str": str, "string": str, "float": float, "number": float, "int": int, "integer": int, "bool": bool, "boolean": bool, "list": list, "dict": dict}
+                field_defs = {str(k): (type_map.get(str(v).lower(), str), ...) for k, v in structured_fields.items()}
+                dyn_schema = create_model("DynamicStructuredOutput", **field_defs)
+                try:
+                    parsed_obj, res = llm_runtime.chat_structured(
+                        tenant_id=tenant_id,
+                        company_id=company_id,
+                        messages=messages,
+                        schema_cls=dyn_schema,
+                        system=req_data.get("system"),
+                        max_tokens=int(req_data["max_tokens"]) if req_data.get("max_tokens") is not None else None,
+                        temperature=float(req_data["temperature"]) if req_data.get("temperature") is not None else 0.0,
+                        task_class=str(req_data.get("task_class") or "extraction"),
+                        department_id=req_data.get("department_id"),
+                        agent_id=req_data.get("agent_id"),
+                        model_override=req_data.get("model") or req_data.get("model_override"),
+                    )
+                except LLMOutputValidationError as verr:
+                    self._send_json({
+                        "ok": False,
+                        "code": "TYPED_OUTPUT_VALIDATION_FAILED",
+                        "error": str(verr),
+                        "validation_error": verr.validation_error,
+                    }, status=422)
+                    return
+                dumped = parsed_obj.model_dump() if hasattr(parsed_obj, "model_dump") else parsed_obj.dict()
+                self._send_json({
+                    "ok": True,
+                    "provider": res.provider,
+                    "model": res.model,
+                    "task_class": res.task_class,
+                    "parsed": dumped,
+                    "content": res.content,
+                    "latency_ms": round(res.latency_ms, 1),
+                }, status=200)
                 return
             res = llm_runtime.chat(
                 tenant_id=tenant_id,
@@ -7669,14 +7761,15 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 department_id=req_data.get("department_id"),
                 agent_id=req_data.get("agent_id"),
                 user_id=auth_context.get("user_id"),
-                model_override=req_data.get("model"),
+                model_override=req_data.get("model") or req_data.get("model_override"),
+                allow_queue=bool(req_data.get("allow_queue", False)),
             )
             status_code = 200
             if res.code in ("FREE_ONLY_POLICY_BLOCKED", "DATA_CLASS_POLICY_BLOCKED", "SETTING_DISABLED"):
                 status_code = 403
-            elif res.code == "TOKEN_CAP_EXCEEDED":
+            elif res.code in ("TOKEN_CAP_EXCEEDED", "FREE_QUOTA_EXHAUSTED"):
                 status_code = 429
-            elif res.code == "CAP_REQUIRES_OWNER_APPROVAL":
+            elif res.code in ("CAP_REQUIRES_OWNER_APPROVAL", "RATE_LIMITED_QUEUED") or res.queued:
                 status_code = 202
             elif res.code == "INPUT_TOKEN_LIMIT_EXCEEDED":
                 status_code = 413
@@ -7690,6 +7783,14 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 "requested_max_tokens": res.requested_max_tokens,
                 "prompt_tokens": res.prompt_tokens,
                 "completion_tokens": res.completion_tokens,
+                "thinking_tokens": res.thinking_tokens,
+                "thinking_budget": res.thinking_budget,
+                "thinking_stages": res.thinking_stages,
+                "thinking_skipped_reason": res.thinking_skipped_reason,
+                "queued": res.queued,
+                "queue_id": res.queue_id,
+                "status": res.status,
+                "reset_at": res.reset_at,
                 "downgraded": res.downgraded,
                 "downgrade_reason": res.downgrade_reason,
                 "remaining_quota": res.remaining_quota,
@@ -7697,6 +7798,38 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 "degraded": res.degraded,
                 "latency_ms": round(res.latency_ms, 1),
             }, status=status_code)
+            return
+
+        elif path in ("/api/llm/catalogue/sync", "/api/v1/llm/catalogue/sync"):
+            from core.llm.catalogue_sync import sync_provider_catalogue
+            prov = str(req_data.get("provider") or "openrouter")
+            base_url = req_data.get("base_url")
+            try:
+                res = sync_provider_catalogue(
+                    provider=prov,
+                    base_url=base_url,
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                )
+                self._send_json(res, status=200 if res.get("ok") else 400)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:180]}"}, status=502)
+            return
+
+        elif path in ("/api/llm/evaluate", "/api/v1/llm/evaluate"):
+            from core.llm.evaluator import evaluate_models_for_task_class
+            tcls = str(req_data.get("task_class") or "chat")
+            models = req_data.get("models") if isinstance(req_data.get("models"), list) else None
+            prov = str(req_data.get("provider") or "openrouter_free")
+            with db_tenant_scope(tenant_id, company_id):
+                res = evaluate_models_for_task_class(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    task_class=tcls,
+                    models=models,
+                    provider=prov,
+                )
+            self._send_json({"success": True, **res})
             return
 
         elif path == "/api/settings":

@@ -50,6 +50,34 @@ BEHAVIOUR_TESTED_BY: Dict[str, str] = {
         "tests/test_settings_enterprise_qualification.py::"
         "test_gate_g10_cost_spend_governors"
     ),
+    "ai_model_cost_mode": (
+        "tests/test_prompt04_llm_gateway.py::"
+        "test_03_d3_free_only_guard_property_across_many_fallback_lists"
+    ),
+    "ai_tenant_data_class": (
+        "tests/test_prompt04_llm_gateway.py::"
+        "test_05_d6_real_tenant_free_model_refused_and_logged_to_evidence_ledger"
+    ),
+    "ai_model_summarising": (
+        "tests/test_prompt04_llm_gateway.py::"
+        "test_06_d7_l3_l6_summarising_model_thinking_evals_and_typed_output"
+    ),
+    "ai_thinking_budget_planning": (
+        "tests/test_prompt04_llm_gateway.py::"
+        "test_06_d7_l3_l6_summarising_model_thinking_evals_and_typed_output"
+    ),
+    "ai_openrouter_http_referer": (
+        "tests/test_prompt04_llm_gateway.py::"
+        "test_06_d7_l3_l6_summarising_model_thinking_evals_and_typed_output"
+    ),
+    "ai_openrouter_x_title": (
+        "tests/test_prompt04_llm_gateway.py::"
+        "test_06_d7_l3_l6_summarising_model_thinking_evals_and_typed_output"
+    ),
+    "ai_openrouter_rpm_limit": (
+        "tests/test_prompt04_llm_gateway.py::"
+        "test_08_d5_rate_limiter_25_requests_20_sent_5_queued_and_drained_by_tick"
+    ),
 }
 
 LABEL_BY_STATUS: Dict[str, str] = {

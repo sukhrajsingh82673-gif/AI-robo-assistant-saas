@@ -44,9 +44,11 @@ class ModelSpec:
 
 class ModelGateway:
     """
-    Central gateway routing all AI model requests.
-    Delegates policy, DLP, metering, and dispatch authority to core/ports/llm.py (llm_gateway).
+    DEPRECATED / RETIRED SHIM (Prompt 04 D9).
+    Use core.ports.llm.llm_gateway (+ core.llm_runtime) as the single routing authority.
     """
+    retired: bool = True
+    replaced_by: str = "core.ports.llm.llm_gateway"
     uses_unified_gateway: bool = True
 
     REGISTRY: Dict[str, ModelSpec] = {

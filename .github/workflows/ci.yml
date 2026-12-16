@@ -398,10 +398,11 @@ jobs:
           settings_v2_service.ensure_schema()
           from core.secret_vault import SecretVault
           SecretVault("tnt_bootstrap")
-          print("Prompt 02 & 03 PostgreSQL schema ready")
+          print("Prompt 02, 03 & 04 PostgreSQL schema ready")
           PY
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0045_step12_p2_records_company.sql
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0046_step12_p3_settings_control_centre.sql
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0047_step12_p4_llm_gateway.sql
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           GRANT CONNECT ON DATABASE zonata_ci_contract TO zonata_p02_app;
           GRANT USAGE ON SCHEMA public TO zonata_p02_app;
@@ -410,6 +411,7 @@ jobs:
           SQL
           python3 -m pytest -q tests/test_prompt02_records_company.py
           python3 -m pytest -q tests/test_prompt03_settings_control_centre.py tests/test_prompt03b_settings_repairs_and_control.py
+          python3 -m pytest -q tests/test_prompt04_llm_gateway.py
 
       - name: Run Capability Reality Probe against Live Service Containers
         env:

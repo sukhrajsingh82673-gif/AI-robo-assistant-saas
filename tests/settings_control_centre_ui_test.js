@@ -172,6 +172,11 @@ async function openApp({ width, height, localSeed, creds }) {
     check('S3 behaviour preset table shown',
       presetHtml.includes('Parallel agents') && presetHtml.includes('Self-check rounds'),
       presetHtml.slice(0, 120));
+    check('P04 gateway catalogue & eval controls shown with TEST privacy notice',
+      !!d.querySelector('[data-cc-catalogue-sync]') &&
+      !!d.querySelector('[data-cc-eval-models]') &&
+      presetHtml.includes('Free models are for testing'),
+      presetHtml.slice(0, 160));
 
     // Check "Saved, not applied yet" badge is displayed for un-enforced items
     check('S4 Saved not applied yet badge present',

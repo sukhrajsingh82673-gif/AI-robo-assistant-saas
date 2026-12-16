@@ -16,7 +16,7 @@ import logging
 from typing import Dict, Any, List, Tuple
 from core.knowledge_gateway import knowledge_gateway
 from core.model_data_firewall import model_data_firewall
-from core.model_gateway_v4 import ModelSecurityException
+from core.ports.llm import ModelSecurityException
 from core.policy_engine_v2 import policy_engine_v2, PolicyContext, PolicyDecision
 from core.memory_governance import memory_governance_gateway, EpistemicMemoryTier
 
