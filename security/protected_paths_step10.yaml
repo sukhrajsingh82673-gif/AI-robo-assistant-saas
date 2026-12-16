@@ -398,3 +398,10 @@ remediated_step10_paths:
 - core/settings/truth.py
 - tests/test_fix074_settings_truth_and_export.py
 - web/settings_v2.js
+- requirements.txt
+- requirements/agents.txt
+- requirements/browser.txt
+- requirements/connectors.txt
+- requirements/core-pydantic2.txt
+- requirements/core.txt
+- requirements/durable.txt

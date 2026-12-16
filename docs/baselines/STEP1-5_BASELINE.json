@@ -67,7 +67,7 @@
     },
     "Dockerfile": {
       "is_symlink": false,
-      "sha256": "d0665f24ad8f79a44884151cb761f0c1a56e7b06618bad76829d9d0c5aba3d91",
+      "sha256": "f7415446850d003aff297d5460b65024b7ab8f4b4371a2fbd269f73616b508dd",
       "size": 1344
     },
     "GEMINI.md": {
@@ -7252,13 +7252,13 @@
     },
     "package-lock.json": {
       "is_symlink": false,
-      "sha256": "d176d30da87156bd29e621691a0c606a0f9f240a6c01175089e3c7a977bc5ec2",
-      "size": 28363
+      "sha256": "5c822859dc96974fb5c8e569e4f32898e30a5ae7b6008c295f2f68464084e200",
+      "size": 29229
     },
     "package.json": {
       "is_symlink": false,
-      "sha256": "918fc954454b10783a845906e9c7c25bb69ec449bf141fcfc369fba812ff4ba8",
-      "size": 1204
+      "sha256": "ba5c24a697ef9d3881aaf9c0c02e68571b5dc521dd866b6cb7baf7f9793fdca4",
+      "size": 1205
     },
     "packs/compliance_and_risk/v1/pack.yaml": {
       "is_symlink": false,
@@ -7662,8 +7662,8 @@
     },
     "requirements.txt": {
       "is_symlink": false,
-      "sha256": "57cc4aa47897058ba6ebcdf07af30f3cfbd7d50516b5567b325611ea8b730d4f",
-      "size": 33207
+      "sha256": "ebea761e13b7587b5e2b41b6a5b117b6c6a708d69d8c9649086604beb994b808",
+      "size": 36948
     },
     "run_local.sh": {
       "is_symlink": false,
