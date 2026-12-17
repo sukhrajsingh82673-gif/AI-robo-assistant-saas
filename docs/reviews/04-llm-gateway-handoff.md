@@ -1,8 +1,8 @@
 # Prompt 04 — LLM Gateway Handoff
 
-- **Branch:** `llm-gateway` (created from `main` at `1a09b9b`)
-- **Date:** `2026-12-16`
-- **Fix Request:** `security/fix_requests/fix-075.md` (`owner_signature.signed: false`, `status: PENDING_EXTERNAL_OPENCODE_REVIEW`)
+- **Branch:** `llm-gateway` (rebased onto `main` at `e8ba70a`, repaired via `security/fix_requests/fix-077.md`)
+- **Date:** `2026-12-17`
+- **Fix Requests:** `security/fix_requests/fix-075.md` + `security/fix_requests/fix-077.md` (both unsigned: `owner_signature.signed: false`)
 - **Live Hosting Checks (B1–B3):** `UNVERIFIED_ON_REAL_HOST` (requires staging deployment + TEST tenant + live free OpenRouter key)
 
 ## 1. Existing State Verified Before Implementation
@@ -64,6 +64,26 @@ Stored in `core/llm/openrouter_facts.py` (`CHECKED_ON = "2026-12-16"`):
   - **Known Pre-Existing `main` Blocker (`1a09b9b` / `df75fea`):** `python3 scripts/reseal_baselines_for_fix_lane.py` refuses (`exit 1`) because `main` already contains Dependabot merges modifying `Dockerfile` (`fix-023`), `package.json` & `package-lock.json` (`fix-049`), and `requirements.txt` (`MISSING_FIX_REQUEST`) without a fix request. Consequently `test_preservation_step10` (`test_02`, `test_05`) and `test_step10b_fix_lane` (`test_01`) remain red until either `main` Dependabot hashes are remediated/resealed or `fix-075` is signed and resealed after resolving those 4 files.
 - **Frontend & Python Syntax Build:** `npm run build` -> `exit 0`.
 
+## 5b. OpenCode Review Remediation (`fix-077`, Rebased onto `e8ba70a`)
+Addressed all confirmed blockers from `docs/reviews/04-llm-gateway-review.md` (`1b8851e`) with failing-first tests before minimal implementation:
+1. **PostgreSQL 16 Forced RLS & Dialect Fixes (`migrations/pg/0047_step12_p4_llm_gateway.sql`, `migrations/common/0047_step12_p4_llm_gateway.sql`, `core/settings/schema.py`, `core/llm/catalogue_sync.py`, `core/llm/rate_limit.py`, `tests/test_prompt04_llm_gateway.py`):**
+   - Added `tenant_id`, `ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY`, and `tenant_isolation_*` policies (`current_setting('zonata.tenant_id', true)`) to `llm_model_catalogue` (`UNIQUE(tenant_id, provider, model_id)`) and `llm_rate_limit_windows` (`PRIMARY KEY (tenant_id, api_key_hash)`), plus idempotent forced-RLS guard on `llm_usage_ledger`.
+   - Scoped `consume_rate_slot`, `enqueue_deferred_chat`, `list_queue_items`, `drain_deferred_queue`, `sync_provider_catalogue`, `list_catalogue_models`, `is_model_retired`, and `sync_due_catalogues` under `tenant_scope`; fixed `/internal/tick` tenant discovery (`SELECT tenant_id FROM tenants`).
+   - Updated `test_08` dialect handling for PG16 and added `test_12_pg16_forced_rls_isolates_all_0047_and_usage_tables`.
+2. **Shared IP-Pinned Catalogue SSRF Guard, RBAC & Missing Config (`core/net_safety.py`, `core/company_setup/profile.py`, `core/llm/catalogue_sync.py`, `core/settings/rbac.py`, `api_server.py`):**
+   - Extracted shared single-DNS-resolution + IP-pinning guard into `core/net_safety.py` (`pinned_http_request` with loopback/private/link-local/`169.254.169.254` blocking, `<= 3` redirect hop re-validation, bounded timeout, and 8 MiB response size cap).
+   - Wired `catalogue_sync` to read Settings V2 provider base URLs (`ai_*_base_url`), return `NOT_CONFIGURED` cleanly without crashing, and enforce `OWNER`/`GLOBAL_ADMIN`-only RBAC on `PROVIDER_BASE_URL_KEYS` and `POST /api/llm/catalogue/sync` `base_url` overrides.
+3. **Settings UI Truth (`web/ura_settings.js`, `tests/settings_control_centre_ui_test.js`):**
+   - Fixed `res.retired_count` -> `retired_models.length`, replaced stale `ai_free_only_mode` with `ai_model_cost_mode`, and synchronized toolbar & Control Coverage counters directly with `/api/settings/v2/enforcement-report`.
+4. **Atomic Rate Limiter & SQLite Concurrency (`core/llm/rate_limit.py`, `core/llm_runtime.py`, `core/settings/service.py`, `core/db.py`, `api_server.py`):**
+   - Added SQLite `BEGIN IMMEDIATE` write-lock serialization and PostgreSQL `ON CONFLICT DO NOTHING` + `SELECT ... FOR UPDATE` in `consume_rate_slot`, cached per-path WAL initialization in `core/db.py`, shared connection across `resolve_config`, and raised `ThreadedHTTPServer.request_queue_size = 128`.
+   - Verified with fake clock (`<60s`, `>=60s`, UTC day rollover), 50 parallel direct + 50 parallel live HTTP `/api/llm/chat` calls (`20` sent, `30` queued), and two separate child processes sharing one DB (`12 + 8 = 20`).
+5. **Settings Coverage & Ratchet:**
+   - Total settings: `345` (`180` enforced: `17` `ENFORCED_TESTED`, `157` `WIRED_NOT_TESTED`, `6` `LOCKED_BY_PLATFORM`; `159` `NOT_APPLIED <= NOT_APPLIED_BASELINE_MAX (159)`; `2` `ACTION`; `4` `HIDDEN`; `0` broken symbols). Prompt 04 newly wired **15** enforcers (`4` newly `ENFORCED_TESTED` + `11` `WIRED_NOT_TESTED`, totaling `69` AI/LLM keys with `0 NOT_APPLIED`).
+6. **Step 0 Dependency & CI Checks:**
+   - Copied `PyYAML==6.0.4` + hashes from `requirements/core-pydantic2.txt` into `requirements/agents.txt`. Combined `pip install --dry-run` across `core-pydantic2.txt`, `agents.txt`, `durable.txt`, `connectors.txt` is `UNVERIFIED` offline (`files.pythonhosted.org` unreachable from Termux; note pre-existing `requirements/connectors.txt` `opentelemetry-api==1.46.1` vs `agents.txt` `1.45.2` noted honestly).
+   - Logged pre-Job-A `docker_staging:test_11_production_refuses_unintended_sqlite_fallback` in `core/readiness/gap_register.py` (`GAP_REGISTER.md` regenerated; isolated run `1 passed`).
+
 ## 6. Acceptance Test Results
 | # | Test | Result | Evidence / Notes |
 |---|---|---|---|
@@ -76,7 +96,11 @@ Stored in `core/llm/openrouter_facts.py` (`CHECKED_ON = "2026-12-16"`):
 | D7 | Changing `ai_model_summarising` switches model in ledger (+ L3/L6) | PASS | `test_06_d7_l3_l6_summarising_model_thinking_evals_and_typed_output` |
 | D8 | `"Test connection"` with bad key fails clearly, secret never echoed | PASS | `test_07_d8_test_connection_bad_key_fails_clearly_and_never_echoes_secret` |
 | D9 | Single routing authority; retired routers listed & unimported | PASS | `test_09_d9_single_routing_authority_and_no_active_imports_of_retired_routers` |
-| D10 | Full Prompt 04 regressions, UI checks & preservation contract | PARTIAL | Functional/UI/ratchet/truth regressions & `fix-075` structure PASS; `test_preservation_step10` (`test_02`, `test_05`) & `reseal` blocked by pre-existing `main` Dependabot commits + unsigned `fix-075` |
+| R2 | Catalogue SSRF guard (`127.0.0.1`, `169.254.169.254`, 302 private redirect, size cap), `ai_*_base_url` owner/admin RBAC, `NOT_CONFIGURED` | PASS | `test_10_catalogue_ssrf_rbac_configured_base_url_and_missing_config` |
+| R4 | Rate limiter fake clock (RPM + UTC day rollover), 50 parallel direct + HTTP requests (`20/50`), 2-process persistence (`12+8=20`) | PASS | `test_11_rate_limiter_fake_clock_parallel_50_and_cross_process` |
+| R1 | PostgreSQL 16 `ENABLE`+`FORCE` RLS across all `0047` + `llm_usage_ledger` tables | CI_TARGET | `test_12_pg16_forced_rls_isolates_all_0047_and_usage_tables` (runs in PG16 CI; SQLite-skipped locally) |
+| R3 | Settings UI truth (`ai_model_cost_mode`, `retired_models.length`, Control Coverage/Toolbar API match) | PASS | `test_13_ui_truth_settings_js_matches_api_and_retired_models` & `test_c2_and_c11_browser_ui_desktop_and_mobile` |
+| D10 | Full Prompt 04 regressions, UI checks & preservation contract | PASS (local SQLite) | `pytest` x3 + preservation Steps 6–10 + `step12_prove_it.py` + freshness + `npm run build` PASS |
 | B1 | Live: one call per task class with real free OpenRouter key | `UNVERIFIED_ON_REAL_HOST` | Run staging commands below with `TEST` tenant |
 | B2 | Live: send requests until OpenRouter HTTP 429 | `UNVERIFIED_ON_REAL_HOST` | Run staging commands below with `TEST` tenant |
 | B3 | Live: golden-set evaluation on 3 free models | `UNVERIFIED_ON_REAL_HOST` | Run staging commands below with `TEST` tenant |

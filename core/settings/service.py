@@ -1914,6 +1914,7 @@ class SettingsV2Service:
         user_id: Optional[str] = None,
         default: Any = None,
         fail_closed: bool = True,
+        conn: Optional[Any] = None,
     ) -> Any:
         definition = settings_registry.get(key)
         if definition is None:
@@ -1922,7 +1923,7 @@ class SettingsV2Service:
             from core.db import tenant_scope
 
             with tenant_scope(tenant_id or "tnt_primary", company_id or "comp_primary"):
-                with self._use_conn() as connection:
+                with self._use_conn(conn) as connection:
                     ctx = ResolveContext(
                         tenant_id=tenant_id or "tnt_primary",
                         company_id=company_id or "comp_primary",
@@ -1945,13 +1946,14 @@ class SettingsV2Service:
         *,
         tenant_id: str = "tnt_primary",
         company_id: str = "comp_primary",
+        conn: Optional[Any] = None,
     ) -> str:
         """Internal runtime-only secret decryption. Never exposed via HTTP."""
         try:
             from core.db import tenant_scope
 
             with tenant_scope(tenant_id or "tnt_primary", company_id or "comp_primary"):
-                with self._use_conn() as connection:
+                with self._use_conn(conn) as connection:
                     for scope_type, scope_id in (
                         (ScopeType.COMPANY, company_id or "comp_primary"),
                         (ScopeType.ORGANIZATION, tenant_id or "tnt_primary"),

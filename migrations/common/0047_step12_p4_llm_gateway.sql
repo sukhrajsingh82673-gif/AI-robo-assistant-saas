@@ -2,6 +2,7 @@
 
 CREATE TABLE IF NOT EXISTS llm_model_catalogue (
     id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL DEFAULT 'tnt_primary',
     provider TEXT NOT NULL,
     model_id TEXT NOT NULL,
     name TEXT NOT NULL DEFAULT '',
@@ -18,14 +19,15 @@ CREATE TABLE IF NOT EXISTS llm_model_catalogue (
     retired_at REAL,
     raw_metadata_json TEXT NOT NULL DEFAULT '{}',
     updated_at REAL NOT NULL,
-    UNIQUE(provider, model_id)
+    UNIQUE(tenant_id, provider, model_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_llm_model_catalogue_provider_status
-    ON llm_model_catalogue(provider, status, is_free);
+    ON llm_model_catalogue(tenant_id, provider, status, is_free);
 
 CREATE TABLE IF NOT EXISTS llm_rate_limit_windows (
-    api_key_hash TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL DEFAULT 'tnt_primary',
+    api_key_hash TEXT NOT NULL,
     provider TEXT NOT NULL DEFAULT 'openrouter_free',
     rpm_window_start REAL NOT NULL,
     rpm_count INTEGER NOT NULL DEFAULT 0,
@@ -35,7 +37,8 @@ CREATE TABLE IF NOT EXISTS llm_rate_limit_windows (
     daily_limit INTEGER NOT NULL DEFAULT 50,
     last_429_at REAL,
     retry_after_until REAL,
-    updated_at REAL NOT NULL
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (tenant_id, api_key_hash)
 );
 
 CREATE TABLE IF NOT EXISTS llm_deferred_queue (

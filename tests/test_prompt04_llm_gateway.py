@@ -35,8 +35,10 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -72,6 +74,7 @@ class _MockOpenRouterHandler(BaseHTTPRequestHandler):
 
     lock = threading.Lock()
     models_fixture: list = []
+    models_requests: list = []
     recorded_chats: list = []
     mode: str = "ok"  # "ok" | "always_429" | "bad_key_echo" | "malformed_once_then_valid" | "always_malformed"
     malformed_calls: int = 0
@@ -81,8 +84,24 @@ class _MockOpenRouterHandler(BaseHTTPRequestHandler):
         return
 
     def do_GET(self):  # noqa: N802
+        if "/redirect-private" in self.path:
+            self.send_response(302)
+            self.send_header("Location", "http://10.0.0.1/api/v1/models")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if "/oversized/" in self.path:
+            # Exceeds 8 MiB catalogue response size cap
+            raw = b'{"data":[]}' + (b" " * (9 * 1024 * 1024))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
         if self.path.endswith("/models"):
             with self.lock:
+                self.__class__.models_requests.append(self.path)
                 payload = {"data": list(self.__class__.models_fixture)}
             raw = json.dumps(payload).encode("utf-8")
             self.send_response(200)
@@ -254,7 +273,11 @@ class TestPrompt04LLMGatewayHTTP(unittest.TestCase):
         _MockOpenRouterHandler.retry_after_header = "0"
 
         mock_port = _free_port()
-        cls._mock_srv = ThreadingHTTPServer(("127.0.0.1", mock_port), _MockOpenRouterHandler)
+
+        class _LargeQueueMockServer(ThreadingHTTPServer):
+            request_queue_size = 128
+
+        cls._mock_srv = _LargeQueueMockServer(("127.0.0.1", mock_port), _MockOpenRouterHandler)
         threading.Thread(target=cls._mock_srv.serve_forever, daemon=True).start()
         cls.mock_base_url = f"http://127.0.0.1:{mock_port}/api/v1"
 
@@ -270,10 +293,14 @@ class TestPrompt04LLMGatewayHTTP(unittest.TestCase):
             "ZONATA_AUTH_SECRET": secret,
             "ZONATA_BOOTSTRAP_ALLOW": "1",
             "ZONATA_AUTO_SEED_DEMO": "0",
+            "ZONATA_TEST_MODE": "1",
+            "ZONATA_TEST_ALLOW_MOCK_ORIGIN": f"http://127.0.0.1:{mock_port}",
+            "ZONATA_TENANT_RATE_LIMIT_OVERRIDE": "ENTERPRISE",
             "APP_ENV": "staging",
             "INTERNAL_TICK_TOKEN": INTERNAL_TICK_TOKEN,
             "PYTHONUNBUFFERED": "1",
         })
+        cls._auth_secret = secret
         for k in (
             "OPENAI_API_KEY",
             "ANTHROPIC_API_KEY",
@@ -741,13 +768,23 @@ class TestPrompt04LLMGatewayHTTP(unittest.TestCase):
         self.assertEqual(c_q, 200, q_res)
         self.assertEqual(len([x for x in q_res.get("items", []) if x["status"] == "QUEUED"]), 5)
 
-        # Reset the test RPM bucket timestamp slightly via API/DB or wait 1s test window;
-        # Advance stored window_start in SQLite by 65s to avoid sleeping 60s in tests, then call /internal/tick!
-        import sqlite3
-        with sqlite3.connect(self.db_path) as conn:
-            conn.execute("UPDATE llm_rate_limit_windows SET rpm_window_start = rpm_window_start - 65.0")
-            conn.execute("UPDATE llm_deferred_queue SET not_before = not_before - 65.0")
-            conn.commit()
+        # Advance stored window_start by 65s to avoid sleeping 60s in tests, then call /internal/tick!
+        if os.environ.get("ZONATA_DB_DIALECT", "").lower() == "postgresql":
+            import psycopg
+            pg_url = os.environ.get("OWNER_DATABASE_URL") or os.environ.get("DATABASE_URL")
+            d5_tid = (r_reg.get("user") or {}).get("tenant_id") or ""
+            with psycopg.connect(pg_url) as pconn:
+                if d5_tid and not os.environ.get("OWNER_DATABASE_URL"):
+                    pconn.execute("SELECT set_config('zonata.tenant_id', %s, true)", (d5_tid,))
+                pconn.execute("UPDATE llm_rate_limit_windows SET rpm_window_start = rpm_window_start - 65.0")
+                pconn.execute("UPDATE llm_deferred_queue SET not_before = not_before - 65.0")
+                pconn.commit()
+        else:
+            import sqlite3
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute("UPDATE llm_rate_limit_windows SET rpm_window_start = rpm_window_start - 65.0")
+                conn.execute("UPDATE llm_deferred_queue SET not_before = not_before - 65.0")
+                conn.commit()
 
         c_tick, tick_res = self._http(
             "POST",
@@ -794,6 +831,368 @@ class TestPrompt04LLMGatewayHTTP(unittest.TestCase):
                 if ("import " in line) and pattern.search(line) and "importlib" not in line and not line.lstrip().startswith("#"):
                     offenders.append(f"{fpath.relative_to(ROOT)}:{lineno}: {line.strip()}")
         self.assertEqual(offenders, [], f"Active runtime still imports retired routers: {offenders}")
+
+    # ------------------------------------------------------------------ Repair 2: SSRF, RBAC, Config
+    def test_10_catalogue_ssrf_rbac_configured_base_url_and_missing_config(self):
+        self._configure_openrouter()
+        mock_port = self.mock_base_url.split(":")[2].split("/")[0]
+
+        # 2a. SSRF blocking: 127.0.0.1 (non-allowlisted port), 169.254.169.254 metadata, redirect -> 10.0.0.1, oversized
+        for bad_url in (
+            "http://127.0.0.1:9/api/v1",
+            "http://169.254.169.254/latest/meta-data",
+            f"http://127.0.0.1:{mock_port}/redirect-private",
+        ):
+            c_bad, r_bad = self._http(
+                "POST",
+                "/api/llm/catalogue/sync",
+                {"provider": "openrouter", "base_url": bad_url},
+                token=self.owner_token,
+            )
+            self.assertEqual(c_bad, 400, f"Expected SSRF 400 for {bad_url}, got {c_bad}: {r_bad}")
+            self.assertEqual(r_bad.get("code"), "SSRF_BLOCKED", f"Expected SSRF_BLOCKED for {bad_url}: {r_bad}")
+
+        c_big, r_big = self._http(
+            "POST",
+            "/api/llm/catalogue/sync",
+            {"provider": "openrouter", "base_url": f"http://127.0.0.1:{mock_port}/oversized"},
+            token=self.owner_token,
+        )
+        self.assertEqual(c_big, 400, f"Expected 400 size-cap rejection, got {c_big}: {r_big}")
+        self.assertIn("LARGE", str(r_big.get("code") or r_big.get("error") or "").upper(), r_big)
+
+        # 2b. Catalogue sync reads configured ai_openrouter_base_url from Settings V2 when base_url omitted
+        _MockOpenRouterHandler.models_requests = []
+        custom_prefix_url = f"http://127.0.0.1:{mock_port}/custom-prefix/api/v1"
+        c_set, r_set = self._set_bulk([
+            {"key": "ai_openrouter_base_url", "value": custom_prefix_url, "scope_type": "company"},
+        ])
+        self.assertEqual(c_set, 200, r_set)
+        try:
+            c_csync, r_csync = self._http(
+                "POST",
+                "/api/llm/catalogue/sync",
+                {"provider": "openrouter"},
+                token=self.owner_token,
+            )
+            self.assertEqual(c_csync, 200, r_csync)
+            self.assertIn("/custom-prefix/api/v1/models", _MockOpenRouterHandler.models_requests)
+        finally:
+            self._set_bulk([{"key": "ai_openrouter_base_url", "value": self.mock_base_url, "scope_type": "company"}])
+
+        # 2c. Only owner or admin may set provider base URL or pass base_url override
+        from core.auth import UserManager
+        orig_secret = os.environ.get("ZONATA_AUTH_SECRET")
+        os.environ["ZONATA_AUTH_SECRET"] = self._auth_secret
+        try:
+            mgr_tok = UserManager.generate_token({
+                "user_id": "usr_p04_mgr",
+                "tenant_id": self.owner_user["tenant_id"],
+                "company_id": self.owner_user["company_id"],
+                "role": "MANAGER",
+                "permissions": ["settings.read", "settings.write", "agents.manage"],
+            })
+        finally:
+            if orig_secret is None:
+                os.environ.pop("ZONATA_AUTH_SECRET", None)
+            else:
+                os.environ["ZONATA_AUTH_SECRET"] = orig_secret
+
+        c_mgr_set, r_mgr_set = self._http(
+            "POST",
+            "/api/settings/v2/values",
+            {
+                "key": "ai_openrouter_base_url",
+                "value": "https://evil.example/v1",
+                "scope_type": "company",
+                "expected_version": 0,
+            },
+            token=mgr_tok,
+        )
+        self.assertEqual(c_mgr_set, 403, f"Non-owner MANAGER must be blocked from changing provider base URL: {r_mgr_set}")
+
+        c_mgr_sync, r_mgr_sync = self._http(
+            "POST",
+            "/api/llm/catalogue/sync",
+            {"provider": "openrouter", "base_url": self.mock_base_url},
+            token=mgr_tok,
+        )
+        self.assertEqual(c_mgr_sync, 403, f"Non-owner MANAGER must be blocked from passing base_url override: {r_mgr_sync}")
+
+        # 2d. Missing config returns NOT_CONFIGURED cleanly without crashing
+        c_miss, r_miss = self._http(
+            "POST",
+            "/api/llm/catalogue/sync",
+            {"provider": "openai_compatible"},
+            token=self.owner_token,
+        )
+        self.assertEqual(c_miss, 400, r_miss)
+        self.assertEqual(r_miss.get("status"), "NOT_CONFIGURED", r_miss)
+        self.assertEqual(r_miss.get("code"), "NOT_CONFIGURED", r_miss)
+
+    # ------------------------------------------------------------------ Repair 4: Rate limiter fake clock, 50 parallel, restart/2-process
+    def test_11_rate_limiter_fake_clock_parallel_50_and_cross_process(self):
+        from core.db import configure_isolated_test_db
+        from core.llm import rate_limit
+
+        # 4a. Fake clock: 20 RPM limit + daily_limit=45 UTC day rollover
+        with tempfile.TemporaryDirectory(prefix="p04_rl_clock_") as td:
+            dbfile = os.path.join(td, "clock.db")
+            old_dialect = os.environ.pop("ZONATA_DB_DIALECT", None)
+            old_dburl = os.environ.pop("DATABASE_URL", None)
+            try:
+                configure_isolated_test_db(dbfile)
+                fake_now = [1765886400.0]  # 2025-12-16 12:00:00 UTC
+
+                def _fake_time():
+                    return fake_now[0]
+
+                with mock.patch("core.llm.rate_limit.time.time", side_effect=_fake_time):
+                    for idx in range(20):
+                        slot = rate_limit.consume_rate_slot("sk-fake-clock-key", tenant_id="tnt_clk", rpm_limit=20, daily_limit=45)
+                        self.assertTrue(slot.get("allowed"), f"Call {idx} should pass: {slot}")
+                    blocked = rate_limit.consume_rate_slot("sk-fake-clock-key", tenant_id="tnt_clk", rpm_limit=20, daily_limit=45)
+                    self.assertFalse(blocked.get("allowed"))
+                    self.assertEqual(blocked.get("reason"), "RPM_LIMIT_REACHED")
+
+                    fake_now[0] += 30.0  # 12:00:30 UTC - still within 60s window
+                    still_blk = rate_limit.consume_rate_slot("sk-fake-clock-key", tenant_id="tnt_clk", rpm_limit=20, daily_limit=45)
+                    self.assertFalse(still_blk.get("allowed"))
+                    self.assertEqual(still_blk.get("reason"), "RPM_LIMIT_REACHED")
+
+                    # Move >= 60s forward within SAME UTC day -> RPM resets, daily keeps incrementing to 45
+                    fake_now[0] += 65.0  # 12:01:35 UTC
+                    for idx in range(20):
+                        slot = rate_limit.consume_rate_slot("sk-fake-clock-key", tenant_id="tnt_clk", rpm_limit=20, daily_limit=45)
+                        self.assertTrue(slot.get("allowed"), f"Window 2 call {idx} failed: {slot}")
+                    fake_now[0] += 65.0  # 12:02:40 UTC
+                    for idx in range(5):
+                        slot = rate_limit.consume_rate_slot("sk-fake-clock-key", tenant_id="tnt_clk", rpm_limit=20, daily_limit=45)
+                        self.assertTrue(slot.get("allowed"), f"Window 3 call {idx} failed: {slot}")
+                    day_blk = rate_limit.consume_rate_slot("sk-fake-clock-key", tenant_id="tnt_clk", rpm_limit=20, daily_limit=45)
+                    self.assertFalse(day_blk.get("allowed"))
+                    self.assertEqual(day_blk.get("reason"), "DAILY_LIMIT_REACHED")
+
+                    # Advance past UTC midnight (2025-12-17 00:00:05 UTC) -> daily cap resets cleanly
+                    fake_now[0] = 1765929605.0
+                    after_midnight = rate_limit.consume_rate_slot("sk-fake-clock-key", tenant_id="tnt_clk", rpm_limit=20, daily_limit=45)
+                    self.assertTrue(after_midnight.get("allowed"), f"UTC rollover failed: {after_midnight}")
+
+                # Also verify 50 concurrent direct consume_rate_slot calls (SQLite BEGIN IMMEDIATE locking)
+                with ThreadPoolExecutor(max_workers=50) as pool_direct:
+                    direct_res = list(
+                        pool_direct.map(
+                            lambda _: rate_limit.consume_rate_slot(
+                                "sk-direct-par50-key", tenant_id="tnt_clk", rpm_limit=20, daily_limit=50
+                            ).get("allowed"),
+                            range(50),
+                        )
+                    )
+                self.assertEqual(sum(1 for x in direct_res if x), 20, f"Direct 50 parallel allowed={sum(1 for x in direct_res if x)}")
+            finally:
+                if old_dialect is not None:
+                    os.environ["ZONATA_DB_DIALECT"] = old_dialect
+                if old_dburl is not None:
+                    os.environ["DATABASE_URL"] = old_dburl
+                if not os.environ.get("ZONATA_DB_DIALECT"):
+                    configure_isolated_test_db(self.db_path)
+
+        # 4b. 50 parallel HTTP requests on one fresh tenant & key -> <= 20 pass, remainder queued
+        c_reg, r_reg = self._http(
+            "POST",
+            "/api/auth/register",
+            {
+                "name": "P04 Parallel Owner",
+                "email": "p04-par50@example.com",
+                "password": "P04StrongPassword!99",
+                "company_name": "P04 Parallel Co",
+            },
+        )
+        self.assertIn(c_reg, (200, 201), r_reg)
+        par_tok = r_reg.get("token") or r_reg.get("access_token") or ""
+        if not par_tok:
+            _, lin = self._http("POST", "/api/auth/login", {"email": "p04-par50@example.com", "password": "P04StrongPassword!99"})
+            par_tok = lin.get("token") or lin.get("access_token") or ""
+        self._configure_openrouter(token=par_tok, key="sk-or-v1-p04-parallel-50-bucket-key-01")
+        # Raise daily cap cleanly in Settings or leave at default 50 (>= 20)
+        def _send_one(idx: int):
+            headers = {"Content-Type": "application/json", "Authorization": f"Bearer {par_tok}"}
+            req = urllib.request.Request(
+                self.base_url + "/api/llm/chat",
+                data=json.dumps({"messages": [{"role": "user", "content": f"Parallel #{idx}"}], "task_class": "chat", "allow_queue": True}).encode("utf-8"),
+                method="POST",
+                headers=headers,
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=90.0) as resp:
+                    raw = resp.read().decode("utf-8", "replace")
+                    return resp.status, (json.loads(raw) if raw.strip() else {})
+            except urllib.error.HTTPError as err:
+                raw = err.read().decode("utf-8", "replace")
+                return err.code, (json.loads(raw) if raw.strip() else {"raw": raw})
+
+        with ThreadPoolExecutor(max_workers=50) as pool:
+            results = list(pool.map(_send_one, range(50)))
+        sent_50 = sum(1 for code, res in results if code == 200 and res.get("queued") is not True)
+        queued_50 = sum(1 for code, res in results if code == 202 and res.get("queued") is True)
+        self.assertEqual(sent_50, 20, f"Expected exactly 20 immediate passes across 50 parallel requests, got sent={sent_50}, queued={queued_50}")
+        self.assertEqual(queued_50, 30, f"Expected 30 queued, got {queued_50}")
+
+        # 4c. Two separate processes sharing DB cannot bypass 20 RPM bucket
+        with tempfile.TemporaryDirectory(prefix="p04_rl_2proc_") as td:
+            dbfile = os.path.join(td, "two_proc.db")
+            child_env = {**os.environ, "ZONATA_DB_PATH": dbfile, "DB_PATH": dbfile}
+            child_env.pop("ZONATA_DB_DIALECT", None)
+            child_env.pop("DATABASE_URL", None)
+            child_code = (
+                "import json, sys; "
+                "from core.db import configure_isolated_test_db; "
+                "configure_isolated_test_db(sys.argv[1]); "
+                "from core.llm.rate_limit import consume_rate_slot; "
+                "res = [consume_rate_slot('sk-two-proc-key', tenant_id='tnt_2p', rpm_limit=20, daily_limit=50).get('allowed') for _ in range(12)]; "
+                "print(json.dumps({'allowed': sum(1 for x in res if x)}))"
+            )
+            p1 = subprocess.run([sys.executable, "-c", child_code, dbfile], cwd=ROOT, env=child_env, capture_output=True, text=True, check=True)
+            p2 = subprocess.run([sys.executable, "-c", child_code, dbfile], cwd=ROOT, env=child_env, capture_output=True, text=True, check=True)
+            c1 = json.loads(p1.stdout.strip())["allowed"]
+            c2 = json.loads(p2.stdout.strip())["allowed"]
+            self.assertEqual(c1, 12, p1.stdout)
+            self.assertEqual(c2, 8, f"Second process must only receive remaining 8 slots, got {c2}")
+            self.assertEqual(c1 + c2, 20)
+
+    # ------------------------------------------------------------------ Repair 1: PG16 Forced RLS Isolation
+    def test_12_pg16_forced_rls_isolates_all_0047_and_usage_tables(self):
+        if os.environ.get("ZONATA_DB_DIALECT", "").lower() != "postgresql":
+            self.skipTest("Requires ZONATA_DB_DIALECT=postgresql")
+        import psycopg
+        owner_url = os.environ.get("OWNER_DATABASE_URL")
+        app_url = os.environ.get("DATABASE_URL")
+        self.assertTrue(owner_url and app_url, "Both OWNER_DATABASE_URL and DATABASE_URL must be set")
+
+        tables = (
+            "llm_model_catalogue",
+            "llm_rate_limit_windows",
+            "llm_deferred_queue",
+            "llm_model_eval_scores",
+            "llm_usage_ledger",
+        )
+        with psycopg.connect(owner_url) as oconn:
+            for tbl in tables:
+                row = oconn.execute(
+                    "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = %s",
+                    (tbl,),
+                ).fetchone()
+                self.assertIsNotNone(row, f"Missing PG table {tbl}")
+                self.assertTrue(row[0] and row[1], f"{tbl} must have ENABLE + FORCE ROW LEVEL SECURITY: {row}")
+
+        now = time.time()
+        with psycopg.connect(app_url) as aconn:
+            for tid, suffix in (("tnt_p04_rls_a", "a"), ("tnt_p04_rls_b", "b")):
+                aconn.execute("SELECT set_config('zonata.tenant_id', %s, true)", (tid,))
+                aconn.execute(
+                    "INSERT INTO llm_model_catalogue (id, tenant_id, provider, model_id, name, updated_at) VALUES (%s, %s, 'openrouter', %s, 'm', %s)",
+                    (f"cat_{suffix}", tid, f"m/{suffix}:free", now),
+                )
+                aconn.execute(
+                    "INSERT INTO llm_rate_limit_windows (tenant_id, api_key_hash, provider, rpm_window_start, rpm_count, rpm_limit, day_key, daily_count, daily_limit, updated_at) "
+                    "VALUES (%s, %s, 'openrouter_free', %s, 1, 20, '2026-12-17', 1, 50, %s)",
+                    (tid, f"hash_{suffix}", now, now),
+                )
+                aconn.execute(
+                    "INSERT INTO llm_deferred_queue (id, tenant_id, company_id, task_class, provider, model, payload_json, status, not_before, created_at, updated_at) "
+                    "VALUES (%s, %s, 'comp_x', 'chat', 'openrouter_free', 'openrouter/free', '{}', 'QUEUED', %s, %s, %s)",
+                    (f"dq_{suffix}", tid, now, now, now),
+                )
+                aconn.execute(
+                    "INSERT INTO llm_model_eval_scores (id, tenant_id, provider, model_id, task_class, evaluated_at) VALUES (%s, %s, 'openrouter_free', %s, 'chat', %s)",
+                    (f"ev_{suffix}", tid, f"m/{suffix}:free", now),
+                )
+                aconn.execute(
+                    "INSERT INTO llm_usage_ledger (id, tenant_id, model_name, input_tokens, output_tokens, cost_usd, created_at) VALUES (%s, %s, 'openrouter/free', 1, 1, 0.0, %s)",
+                    (f"ul_{suffix}", tid, now),
+                )
+            aconn.commit()
+
+            aconn.execute("SELECT set_config('zonata.tenant_id', 'tnt_p04_rls_a', true)")
+            for tbl in tables:
+                b_cnt = aconn.execute(f"SELECT COUNT(*) FROM {tbl} WHERE tenant_id = 'tnt_p04_rls_b'").fetchone()[0]
+                self.assertEqual(b_cnt, 0, f"Tenant A saw Tenant B rows in {tbl} under forced RLS!")
+                all_tids = {r[0] for r in aconn.execute(f"SELECT DISTINCT tenant_id FROM {tbl}").fetchall()}
+                self.assertNotIn("tnt_p04_rls_b", all_tids, f"{tbl} leaked tnt_p04_rls_b: {all_tids}")
+            aconn.commit()
+
+    # ------------------------------------------------------------------ Repair 3: Settings UI Truth
+    def test_13_ui_truth_settings_js_matches_api_and_retired_models(self):
+        ui_src = (Path(ROOT) / "web" / "ura_settings.js").read_text(encoding="utf-8")
+        self.assertNotIn("ai_free_only_mode", ui_src, "Stale key ai_free_only_mode must be replaced by ai_model_cost_mode")
+        self.assertIn("ai_model_cost_mode", ui_src)
+        self.assertIn("retired_models", ui_src)
+
+        c_er, er = self._http("GET", "/api/settings/v2/enforcement-report?verify=0", token=self.owner_token)
+        self.assertEqual(c_er, 200, er)
+        summary = er.get("summary") or {}
+        self.assertEqual(
+            summary.get("enforced_tested_count", 0) + summary.get("wired_not_tested_count", 0) + summary.get("locked_by_platform_count", 0),
+            summary.get("enforced_count", 0),
+            summary,
+        )
+
+        # Configure OpenRouter with 1 retired model in catalogue & verify picker/UI sync count via node + jsdom if available
+        if __import__("shutil").which("node") is None:
+            self.skipTest("node not installed")
+        jsdom_chk = subprocess.run(["node", "-e", "require.resolve('jsdom')"], cwd=ROOT, capture_output=True)
+        if jsdom_chk.returncode != 0:
+            self.skipTest("jsdom not installed")
+
+        self._configure_openrouter()
+        _MockOpenRouterHandler.models_fixture = list(INITIAL_FIXTURE)
+        c1, _ = self._http("POST", "/api/llm/catalogue/sync", {"provider": "openrouter", "base_url": self.mock_base_url}, token=self.owner_token)
+        self.assertEqual(c1, 200)
+        _MockOpenRouterHandler.models_fixture = [m for m in INITIAL_FIXTURE if m["id"] != "qwen/qwen2.5-vl-32b-instruct:free"]
+        self._set_bulk([{"key": "ai_openrouter_base_url", "value": self.mock_base_url, "scope_type": "company"}])
+
+        auth_path = os.path.join(self._tmpdir, "p04_ui_auth.json")
+        with open(auth_path, "w", encoding="utf-8") as fh:
+            json.dump({"token": self.owner_token, "user": self.owner_user}, fh)
+
+        node_script = (
+            "const fs = require('fs'); const { JSDOM } = require('jsdom'); "
+            "const auth = JSON.parse(fs.readFileSync(process.argv[1], 'utf8')); "
+            "const base = process.argv[2].replace(/\\/?$/, '/') ; "
+            "(async () => { "
+            "  const dom = await JSDOM.fromURL(base, { runScripts: 'dangerously', resources: 'usable', pretendToBeVisual: true, "
+            "    beforeParse(w) { "
+            "      w.innerWidth = 1440; w.innerHeight = 900; "
+            "      w.fetch = (u, i) => fetch(new URL(typeof u === 'string' ? u : u.url, base).toString(), i); "
+            "      w.matchMedia = () => ({ matches: false, addEventListener(){}, removeEventListener(){}, addListener(){}, removeListener(){} }); "
+            "      w.scrollTo = () => {}; w.ResizeObserver = class { observe(){} unobserve(){} disconnect(){} }; "
+            "      w.requestAnimationFrame = (cb) => setTimeout(() => cb(Date.now()), 0); "
+            "      w.HTMLCanvasElement.prototype.getContext = () => ({ scale(){}, clearRect(){}, fillRect(){}, beginPath(){}, moveTo(){}, lineTo(){}, stroke(){}, fill(){}, arc(){}, closePath(){}, setTransform(){}, fillText(){}, save(){}, restore(){}, measureText:()=>({width:0}), createLinearGradient:()=>({addColorStop(){}}) }); "
+            "      w.localStorage.setItem('zonata_host_session', JSON.stringify(Object.assign({}, auth.user, { token: auth.token }))); "
+            "      w.localStorage.setItem('zonata_auth_token', auth.token); "
+            "      w.localStorage.setItem('ura.ui.settings.migrated.v1', '1'); "
+            "    } }); "
+            "  const w = dom.window, d = w.document; "
+            "  await new Promise((r) => d.readyState === 'complete' ? r() : w.addEventListener('load', r)); "
+            "  const waitFor = async (fn, ms) => { const e = Date.now() + (ms||8000); while (Date.now()<e){ try{ if(fn()) return true; }catch(_){} await new Promise(r=>setTimeout(r,100)); } return false; }; "
+            "  await waitFor(() => d.getElementById('appShell')?.style.display === 'flex', 12000); "
+            "  w.navigateTo('/settings/ai_agents_employees'); "
+            "  await waitFor(() => !!d.querySelector('[data-cc-catalogue-sync]') && !!d.querySelector('select[data-cc-select=\"ai_model_summarising\"]'), 12000); "
+            "  const selOpts = Array.from(d.querySelectorAll('select[data-cc-select=\"ai_model_summarising\"] option')).map(o => o.value); "
+            "  const hasPaidInFree = selOpts.includes('google/gemini-2.0-flash-lite-001'); "
+            "  d.querySelector('[data-cc-catalogue-sync]').dispatchEvent(new w.MouseEvent('click', { bubbles: true })); "
+            "  await waitFor(() => (d.getElementById('view-settings')?.textContent || '').includes('(1 retired)'), 8000); "
+            "  const txt = d.getElementById('view-settings')?.textContent || ''; "
+            "  const ok = !hasPaidInFree && txt.includes('(1 retired)') && txt.includes('" + str(summary.get("total_count")) + " settings') && txt.includes('" + str(summary.get("enforced_count")) + " live-enforced') && txt.includes('" + str(summary.get("not_applied_count")) + " saved but not applied yet'); "
+            "  dom.window.close(); "
+            "  if (!ok) { console.error(JSON.stringify({ hasPaidInFree, selOpts, hasRet: txt.includes('(1 retired)'), snippet: txt.slice(0, 350) })); process.exit(1); } "
+            "  console.log('UI_TRUTH_OK'); "
+            "})().catch(e => { console.error(e); process.exit(2); });"
+        )
+        proc = subprocess.run(["node", "-e", node_script, auth_path, self.base_url], cwd=ROOT, capture_output=True, text=True, timeout=45)
+        self.assertEqual(proc.returncode, 0, f"UI truth probe failed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}")
+        self.assertIn("UI_TRUTH_OK", proc.stdout)
+        _MockOpenRouterHandler.models_fixture = list(INITIAL_FIXTURE)
 
 
 if __name__ == "__main__":

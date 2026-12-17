@@ -233,6 +233,15 @@ def ensure_schema(
                 with open(p4_path, "r", encoding="utf-8") as p4_handle:
                     for stmt in split_sql_statements(p4_handle.read(), dialect=normalized):
                         conn.execute(stmt)
+            for tbl_upgrade in ("llm_model_catalogue", "llm_rate_limit_windows"):
+                tcols = {
+                    str(r[1])
+                    for r in conn.execute(f"PRAGMA table_info({tbl_upgrade})").fetchall()
+                }
+                if tcols and "tenant_id" not in tcols:
+                    conn.execute(
+                        f"ALTER TABLE {tbl_upgrade} ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'tnt_primary'"
+                    )
             cols = {
                 str(r[1])
                 for r in conn.execute("PRAGMA table_info(llm_usage_ledger)").fetchall()

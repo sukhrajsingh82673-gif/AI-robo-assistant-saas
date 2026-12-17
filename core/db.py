@@ -5367,7 +5367,19 @@ class Database:
         conn = sqlite3.connect(self.db_path, timeout=60.0, factory=_ClosingSQLiteConnection)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
+        abs_path = os.path.abspath(self.db_path)
+        wal_cache = getattr(self, "_wal_initialized_paths", None)
+        wal_lock = getattr(self, "_wal_lock", None)
+        if wal_cache is None or wal_lock is None:
+            wal_cache = set()
+            wal_lock = threading.Lock()
+            self._wal_initialized_paths = wal_cache
+            self._wal_lock = wal_lock
+        if abs_path not in wal_cache:
+            with wal_lock:
+                if abs_path not in wal_cache:
+                    conn.execute("PRAGMA journal_mode = WAL")
+                    wal_cache.add(abs_path)
         conn.execute("PRAGMA busy_timeout = 60000")
         conn.execute("PRAGMA synchronous = NORMAL")
         return conn

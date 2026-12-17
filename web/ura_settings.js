@@ -533,7 +533,8 @@
     }
     var txtVal = Array.isArray(st.value) ? st.value.join(', ') : (st.value !== undefined && st.value !== null ? String(st.value) : '');
     if ((st.key === 'llm_model' || /^ai_model_/.test(st.key)) && cc.catalogue && cc.catalogue.length) {
-      var freeOnlyVal = !!(cc.byKey.ai_free_only_mode && cc.byKey.ai_free_only_mode.value);
+      var costModeObj = cc.byKey.ai_model_cost_mode;
+      var freeOnlyVal = !costModeObj || String(costModeObj.value || 'free_only').toLowerCase() === 'free_only';
       var catChoices = cc.catalogue.filter(function (m) {
         if (String(m.status || '').toUpperCase() === 'RETIRED') return false;
         if (freeOnlyVal && !m.is_free && m.model_id !== 'openrouter/free') return false;
@@ -945,9 +946,14 @@
     }
     cc.activeSection = sectionId;
 
-    var appliedCount = cc.values.filter(function (v) { return !!v.enforced; }).length;
-    var notAppliedCount = cc.values.filter(function (v) { return !v.enforced && v.status !== 'action' && v.status !== 'hidden' && !v.locked_by_platform; }).length;
-    var totalVisible = cc.values.length || SET.length;
+    var erSum = (cc.enforcementReport && cc.enforcementReport.summary) || null;
+    var appliedCount = erSum
+      ? Number(erSum.enforced_count || 0)
+      : cc.values.filter(function (v) { return !!v.enforced || !!v.locked_by_platform; }).length;
+    var notAppliedCount = erSum
+      ? Number(erSum.not_applied_count || 0)
+      : cc.values.filter(function (v) { return !v.enforced && v.status !== 'action' && v.status !== 'hidden' && !v.locked_by_platform; }).length;
+    var totalVisible = erSum ? Number(erSum.total_count || 0) : (cc.values.length || SET.length);
 
     var navHtml = sections.length
       ? sections.map(function (sec) {
@@ -1268,7 +1274,8 @@
         render(container, cc.activeSection);
         C.api('/api/llm/catalogue/sync', { method: 'POST', body: {} })
           .then(function (res) {
-            cc.catalogueMsg = 'Synced ' + String(res.synced_count || 0) + ' models (' + String(res.retired_count || 0) + ' retired).';
+            var retCount = Array.isArray(res.retired_models) ? res.retired_models.length : (res.retired_count || 0);
+            cc.catalogueMsg = 'Synced ' + String(res.synced_count || 0) + ' models (' + String(retCount) + ' retired).';
             C.toast(cc.catalogueMsg, 'success');
             loadServerState(true);
           })

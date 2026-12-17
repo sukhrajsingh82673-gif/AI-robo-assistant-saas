@@ -1251,8 +1251,15 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             from core.llm.catalogue_sync import sync_due_catalogues
             from core.llm.rate_limit import drain_deferred_queue
 
-            cat_sync = sync_due_catalogues()
-            queue_drain = drain_deferred_queue(max_items=int(tick_req.get("max_llm_queue_items") or 25))
+            cat_sync = sync_due_catalogues(
+                tenant_id=tick_req.get("tenant_id"),
+                company_id=tick_req.get("company_id"),
+            )
+            queue_drain = drain_deferred_queue(
+                max_items=int(tick_req.get("max_llm_queue_items") or 25),
+                tenant_id=tick_req.get("tenant_id"),
+                company_id=tick_req.get("company_id"),
+            )
             response_payload = {
                 "status": "OK",
                 "profile": tier_status["profile"],
@@ -3228,6 +3235,8 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 free_only=free_only,
                 task_class=tcls,
                 include_retired=inc_ret,
+                tenant_id=tenant_id,
+                company_id=company_id,
             )
             self._send_json({
                 "success": True,
@@ -7804,6 +7813,17 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             from core.llm.catalogue_sync import sync_provider_catalogue
             prov = str(req_data.get("provider") or "openrouter")
             base_url = req_data.get("base_url")
+            caller_role = str(auth_context.get("role") or "").upper()
+            if base_url is not None and str(base_url).strip() and caller_role not in ("OWNER", "GLOBAL_ADMIN"):
+                self._send_json(
+                    {
+                        "ok": False,
+                        "code": "PERMISSION_DENIED",
+                        "error": "Only an owner or administrator may specify a provider base URL.",
+                    },
+                    status=403,
+                )
+                return
             try:
                 res = sync_provider_catalogue(
                     provider=prov,
@@ -12249,6 +12269,7 @@ SaaSHTTPRequestHandler = RoboAssistantRequestHandler
 class ThreadedHTTPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
     allow_reuse_address = True
+    request_queue_size = 128
 
 def run_server(port=8080):
     ThreadedHTTPServer.allow_reuse_address = True

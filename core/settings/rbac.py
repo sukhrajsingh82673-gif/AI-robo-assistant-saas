@@ -103,6 +103,18 @@ CEO_SELF_LIMIT_KEYS = frozenset(
     }
 )
 
+# Provider base URL settings affect outbound routing & SSRF surface; only Owner/Admin may change them.
+PROVIDER_BASE_URL_KEYS = frozenset(
+    {
+        "llm_base_url",
+        "ai_openrouter_base_url",
+        "ai_gemini_base_url",
+        "ai_openai_compatible_base_url",
+        "ai_anthropic_base_url",
+        "ai_ollama_base_url",
+    }
+)
+
 
 @dataclass(frozen=True)
 class Principal:
@@ -289,6 +301,11 @@ def require_write(
 ) -> None:
     require_permission(principal, definition.required_permission)
     require_scope(conn, principal, scope_type, scope_id, company_id)
+    if definition.key in PROVIDER_BASE_URL_KEYS and principal.role not in (
+        ROLE_OWNER,
+        ROLE_GLOBAL_ADMIN,
+    ):
+        raise PermissionDenied("Only an owner or administrator may modify a provider base URL.")
     if principal.actor_type is ActorType.AGENT:
         if definition.secret or definition.requires_approval:
             raise PermissionDenied("Agents may propose this change but may not apply it.")

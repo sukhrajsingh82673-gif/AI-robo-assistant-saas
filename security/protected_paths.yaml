@@ -435,6 +435,21 @@ remediated_step5_paths:
 - .github/workflows/ci-evolution.yml
 - .github/workflows/ci-step10.yml
 - .github/workflows/cloud_staging_deploy.yml
+- core/adversarial_suite.py
+- core/ceo_conversation_engine.py
+- core/llm/catalogue_sync.py
+- core/llm/evaluator.py
+- core/llm/openrouter_facts.py
+- core/llm/rate_limit.py
+- core/net_safety.py
+- core/settings/rbac.py
+- docs/reviews/04-llm-gateway-handoff.md
+- migrations/common/0047_step12_p4_llm_gateway.down.sql
+- migrations/common/0047_step12_p4_llm_gateway.sql
+- migrations/pg/0047_step12_p4_llm_gateway.down.sql
+- migrations/pg/0047_step12_p4_llm_gateway.sql
+- tests/test_prompt04_llm_gateway.py
+- docs/reviews/04-llm-gateway-review.md
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

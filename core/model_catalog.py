@@ -123,7 +123,8 @@ def registry_snapshot() -> Dict[str, Any]:
     # Overlay live synced catalogue entries from DB so /api/models reflects current catalogue & retired status
     try:
         from core.llm.catalogue_sync import list_catalogue_models
-        live_rows = list_catalogue_models(include_retired=True)
+        from core.db import get_current_tenant_id
+        live_rows = list_catalogue_models(include_retired=True, tenant_id=get_current_tenant_id() or "tnt_primary")
         for lr in live_rows:
             mid = lr["model_id"]
             src = lr.get("source_url") or None

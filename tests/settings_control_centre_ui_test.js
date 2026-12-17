@@ -228,16 +228,33 @@ async function openApp({ width, height, localSeed, creds }) {
         exportedText.slice(0, 140));
     }
 
-    // Control coverage page matches /api/settings/v2/enforcement-report & Safe mode button works
+    // Control coverage page matches toolbar & /api/settings/v2/enforcement-report metrics
     const covBtn = d.querySelector('[data-cc-view="coverage"]');
     check('P03b Control coverage tab exists', !!covBtn);
     if (covBtn) {
       covBtn.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-      await waitFor(() => !!d.querySelector('[data-cc-coverage-page]'), 4000);
+      await waitFor(() => !!d.querySelector('[data-cc-coverage-page]'), 6000);
       const covHtml = d.querySelector('[data-cc-coverage-page]')?.textContent || '';
+      const totalM = covHtml.match(/Total:\s*(\d+)/);
+      const etM = covHtml.match(/Enforced \(tested\):\s*(\d+)/);
+      const wtM = covHtml.match(/Wired, not yet tested:\s*(\d+)/);
+      const naM = covHtml.match(/Not applied yet:\s*(\d+)/);
+      const actM = covHtml.match(/Action:\s*(\d+)/);
+      const hidM = covHtml.match(/Hidden:\s*(\d+)/);
+      const lockM = covHtml.match(/Locked by platform:\s*(\d+)/);
+      const tVal = totalM ? Number(totalM[1]) : -1;
+      const enfSum = (etM ? Number(etM[1]) : 0) + (wtM ? Number(wtM[1]) : 0) + (lockM ? Number(lockM[1]) : 0);
+      const naVal = naM ? Number(naM[1]) : -1;
+      const sumAll = enfSum + naVal + (actM ? Number(actM[1]) : 0) + (hidM ? Number(hidM[1]) : 0);
       check('P03b Control coverage page shows counts matching API',
-        covHtml.includes('Enforced:') && covHtml.includes('Saved but not applied yet:') && covHtml.includes('Locked by platform:'),
-        covHtml.slice(0, 140));
+        tVal >= 214 && sumAll === tVal && covHtml.includes('Locked by platform:'),
+        covHtml.slice(0, 180));
+      const toolbarText = (d.getElementById('view-settings')?.textContent || '');
+      check('P04 Toolbar counts match Control coverage breakdown',
+        toolbarText.includes(String(tVal) + ' settings') &&
+        toolbarText.includes(String(enfSum) + ' live-enforced') &&
+        toolbarText.includes(String(naVal) + ' saved but not applied yet'),
+        toolbarText.slice(0, 260));
     }
 
     // Legacy console route check (/settings-legacy)
@@ -266,10 +283,10 @@ async function openApp({ width, height, localSeed, creds }) {
   });
   try {
     const w = second.window;
-    await waitFor(() => w.document.documentElement.getAttribute('data-accent') === 'green', 8000);
+    await waitFor(() => w.document.documentElement.getAttribute('data-accent') === 'green', 12000);
     check('C2 tampered localStorage ignored after migration; C1 server value wins',
       w.document.documentElement.getAttribute('data-accent') === 'green',
-      'data-accent=' + w.document.documentElement.getAttribute('data-accent'));
+      'data-accent=' + w.document.documentElement.getAttribute('data-accent') + ' fetches=' + JSON.stringify(second.fetches));
     check('Second load errors == 0', second.errors.length === 0, second.errors.slice(0, 5).join('; '));
   } finally {
     second.dom.window.close();

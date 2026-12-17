@@ -91,7 +91,13 @@ def evaluate_models_for_task_class(
 
     candidates = list(models or [])
     if not candidates:
-        cat_rows = list_catalogue_models(provider="openrouter", free_only=True, task_class=tcls)
+        cat_rows = list_catalogue_models(
+            provider="openrouter",
+            free_only=True,
+            task_class=tcls,
+            tenant_id=tenant_id,
+            company_id=company_id,
+        )
         candidates = [r["model_id"] for r in cat_rows[:5]]
     if not candidates:
         candidates = ["meta-llama/llama-3.3-70b-instruct:free"]
@@ -103,7 +109,10 @@ def evaluate_models_for_task_class(
     for d in depts[:2]:
         golden_count += len(harness.load_department_tasks(d))
 
-    cat_by_id = {r["model_id"]: r for r in list_catalogue_models(include_retired=False)}
+    cat_by_id = {
+        r["model_id"]: r
+        for r in list_catalogue_models(include_retired=False, tenant_id=tenant_id, company_id=company_id)
+    }
     from core.llm_runtime import llm_runtime
 
     prompts = _GOLDEN_TASK_PROMPTS.get(tcls, _GOLDEN_TASK_PROMPTS["chat"])

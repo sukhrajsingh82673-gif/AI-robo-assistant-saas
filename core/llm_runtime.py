@@ -307,6 +307,7 @@ class LLMRuntime:
         department_id: Optional[str] = None,
         agent_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        conn: Optional[Any] = None,
     ) -> Any:
         from core.settings.errors import SettingsLookupError
 
@@ -333,6 +334,7 @@ class LLMRuntime:
                 agent_id=agent_id,
                 user_id=user_id,
                 default=None,
+                conn=conn,
             )
             if val is not None:
                 return val
@@ -380,78 +382,83 @@ class LLMRuntime:
             "provider_secrets": {},
         }
         try:
-            def eff(key: str, default: Any = None) -> Any:
-                return self._v2_eff(
-                    key,
-                    default,
-                    tenant_id=tenant_id,
-                    company_id=company_id,
-                    department_id=department_id,
-                    agent_id=agent_id,
-                    user_id=user_id,
-                )
-
-            raw_llm_prov = str(eff("llm_provider", "") or "").strip()
-            raw_primary_prov = str(eff("ai_primary_provider", cfg["provider"]) or cfg["provider"]).strip()
-            mapped_primary = _PRIMARY_PROVIDER_ALIASES.get(raw_primary_prov.lower(), raw_primary_prov)
-            if (not raw_llm_prov) or (raw_llm_prov == "embedded_free" and raw_primary_prov and raw_primary_prov != "Embedded Free (zero-config)"):
-                cfg["provider"] = mapped_primary or cfg["provider"]
-            else:
-                cfg["provider"] = raw_llm_prov
-            cfg["fallback_provider"] = str(eff("ai_fallback_provider", "") or "").strip()
-            cfg["model"] = str(eff("llm_model", cfg["model"]) or cfg["model"]).strip()
-            cfg["base_url"] = str(eff("llm_base_url", cfg["base_url"]) or cfg["base_url"]).strip()
-            key = eff("llm_api_key", cfg["api_key"])
-            cfg["api_key"] = key if _is_real_secret(key) else cfg["api_key"]
-            cfg["temperature"] = float(eff("agent_creativity_level", eff("llm_temperature", cfg["temperature"])))
-            cfg["max_tokens"] = int(eff("llm_max_tokens", cfg["max_tokens"]))
-            cfg["max_input_tokens"] = int(eff("ai_max_input_tokens_per_request", cfg["max_input_tokens"]))
-            cfg["timeout"] = float(eff("llm_timeout_seconds", eff("ai_request_timeout_seconds", cfg["timeout"])))
-            cfg["retries"] = int(eff("llm_provider_retries", eff("ai_circuit_breaker_retries", cfg["retries"])))
-            cfg["cost_mode"] = str(eff("ai_model_cost_mode", "free_only") or "free_only").strip().lower()
-            cfg["data_class"] = str(eff("ai_tenant_data_class", "TEST") or "TEST").strip().upper()
-            cfg["zero_retention"] = bool(eff("priv_ai_training_zero_retention", False))
-            cfg["prompt_injection_guard"] = bool(eff("ai_prompt_injection_guard", True))
-            cfg["cost_cap_per_turn_usd"] = float(eff("ai_cost_cap_per_turn_usd", 2.5) or 2.5)
-            cfg["reasoning_depth"] = str(eff("ai_reasoning_depth", "standard") or "standard")
-            cfg["enabled"] = bool(eff("ai_master_enablement", True))
-            cfg["openrouter_http_referer"] = str(eff("ai_openrouter_http_referer", "") or "").strip()
-            cfg["openrouter_x_title"] = str(eff("ai_openrouter_x_title", "ZONATA") or "ZONATA").strip()
-            cfg["openrouter_rpm_limit"] = int(eff("ai_openrouter_rpm_limit", OPENROUTER_FACTS["free_rpm_limit"]) or OPENROUTER_FACTS["free_rpm_limit"])
-            cfg["openrouter_daily_limit"] = int(eff("ai_openrouter_daily_limit", OPENROUTER_FACTS["free_daily_limit_under_10_credits"]) or OPENROUTER_FACTS["free_daily_limit_under_10_credits"])
-            cfg["provider_enabled"] = {
-                "openrouter": bool(eff("ai_openrouter_enabled", False)),
-                "gemini": bool(eff("ai_gemini_enabled", False)),
-                "openai_compatible": bool(eff("ai_openai_compatible_enabled", False)),
-                "anthropic": bool(eff("ai_anthropic_enabled", False)),
-                "ollama": bool(eff("ai_ollama_enabled", True)),
-            }
-            if not cfg["base_url"]:
-                if cfg["provider"].startswith("ollama"):
-                    cfg["base_url"] = str(eff("ai_ollama_base_url", DEFAULT_OLLAMA_BASE) or DEFAULT_OLLAMA_BASE)
-                elif cfg["provider"].startswith("openrouter"):
-                    cfg["base_url"] = str(eff("ai_openrouter_base_url", "https://openrouter.ai/api/v1") or "")
-                elif cfg["provider"].startswith("gemini"):
-                    cfg["base_url"] = str(eff("ai_gemini_base_url", "https://generativelanguage.googleapis.com/v1beta") or "")
-                elif cfg["provider"].startswith("anthropic"):
-                    cfg["base_url"] = str(eff("ai_anthropic_base_url", "https://api.anthropic.com") or "")
-                elif cfg["provider"].startswith("openai"):
-                    cfg["base_url"] = str(eff("ai_openai_compatible_base_url", "") or "")
+            from core.db import tenant_scope
             from core.settings.service import settings_v2_service
-            for sec_name in (
-                "llm_api_key",
-                "ai_openrouter_api_key",
-                "ai_openai_compatible_api_key",
-                "ai_anthropic_api_key",
-                "ai_gemini_api_token",
-            ):
-                dec = settings_v2_service.resolve_runtime_secret(
-                    sec_name, tenant_id=tenant_id, company_id=company_id
-                )
-                if dec:
-                    cfg["provider_secrets"][sec_name] = dec
-            if not cfg["api_key"] and cfg["provider_secrets"].get("llm_api_key"):
-                cfg["api_key"] = cfg["provider_secrets"]["llm_api_key"]
+
+            with tenant_scope(tenant_id or "tnt_primary", company_id or "comp_primary"):
+                with settings_v2_service._use_conn() as shared_conn:
+                    def eff(key: str, default: Any = None) -> Any:
+                        return self._v2_eff(
+                            key,
+                            default,
+                            tenant_id=tenant_id,
+                            company_id=company_id,
+                            department_id=department_id,
+                            agent_id=agent_id,
+                            user_id=user_id,
+                            conn=shared_conn,
+                        )
+
+                    raw_llm_prov = str(eff("llm_provider", "") or "").strip()
+                    raw_primary_prov = str(eff("ai_primary_provider", cfg["provider"]) or cfg["provider"]).strip()
+                    mapped_primary = _PRIMARY_PROVIDER_ALIASES.get(raw_primary_prov.lower(), raw_primary_prov)
+                    if (not raw_llm_prov) or (raw_llm_prov == "embedded_free" and raw_primary_prov and raw_primary_prov != "Embedded Free (zero-config)"):
+                        cfg["provider"] = mapped_primary or cfg["provider"]
+                    else:
+                        cfg["provider"] = raw_llm_prov
+                    cfg["fallback_provider"] = str(eff("ai_fallback_provider", "") or "").strip()
+                    cfg["model"] = str(eff("llm_model", cfg["model"]) or cfg["model"]).strip()
+                    cfg["base_url"] = str(eff("llm_base_url", cfg["base_url"]) or cfg["base_url"]).strip()
+                    key = eff("llm_api_key", cfg["api_key"])
+                    cfg["api_key"] = key if _is_real_secret(key) else cfg["api_key"]
+                    cfg["temperature"] = float(eff("agent_creativity_level", eff("llm_temperature", cfg["temperature"])))
+                    cfg["max_tokens"] = int(eff("llm_max_tokens", cfg["max_tokens"]))
+                    cfg["max_input_tokens"] = int(eff("ai_max_input_tokens_per_request", cfg["max_input_tokens"]))
+                    cfg["timeout"] = float(eff("llm_timeout_seconds", eff("ai_request_timeout_seconds", cfg["timeout"])))
+                    cfg["retries"] = int(eff("llm_provider_retries", eff("ai_circuit_breaker_retries", cfg["retries"])))
+                    cfg["cost_mode"] = str(eff("ai_model_cost_mode", "free_only") or "free_only").strip().lower()
+                    cfg["data_class"] = str(eff("ai_tenant_data_class", "TEST") or "TEST").strip().upper()
+                    cfg["zero_retention"] = bool(eff("priv_ai_training_zero_retention", False))
+                    cfg["prompt_injection_guard"] = bool(eff("ai_prompt_injection_guard", True))
+                    cfg["cost_cap_per_turn_usd"] = float(eff("ai_cost_cap_per_turn_usd", 2.5) or 2.5)
+                    cfg["reasoning_depth"] = str(eff("ai_reasoning_depth", "standard") or "standard")
+                    cfg["enabled"] = bool(eff("ai_master_enablement", True))
+                    cfg["openrouter_http_referer"] = str(eff("ai_openrouter_http_referer", "") or "").strip()
+                    cfg["openrouter_x_title"] = str(eff("ai_openrouter_x_title", "ZONATA") or "ZONATA").strip()
+                    cfg["openrouter_rpm_limit"] = int(eff("ai_openrouter_rpm_limit", OPENROUTER_FACTS["free_rpm_limit"]) or OPENROUTER_FACTS["free_rpm_limit"])
+                    cfg["openrouter_daily_limit"] = int(eff("ai_openrouter_daily_limit", OPENROUTER_FACTS["free_daily_limit_under_10_credits"]) or OPENROUTER_FACTS["free_daily_limit_under_10_credits"])
+                    cfg["provider_enabled"] = {
+                        "openrouter": bool(eff("ai_openrouter_enabled", False)),
+                        "gemini": bool(eff("ai_gemini_enabled", False)),
+                        "openai_compatible": bool(eff("ai_openai_compatible_enabled", False)),
+                        "anthropic": bool(eff("ai_anthropic_enabled", False)),
+                        "ollama": bool(eff("ai_ollama_enabled", True)),
+                    }
+                    if not cfg["base_url"]:
+                        if cfg["provider"].startswith("ollama"):
+                            cfg["base_url"] = str(eff("ai_ollama_base_url", DEFAULT_OLLAMA_BASE) or DEFAULT_OLLAMA_BASE)
+                        elif cfg["provider"].startswith("openrouter"):
+                            cfg["base_url"] = str(eff("ai_openrouter_base_url", "https://openrouter.ai/api/v1") or "")
+                        elif cfg["provider"].startswith("gemini"):
+                            cfg["base_url"] = str(eff("ai_gemini_base_url", "https://generativelanguage.googleapis.com/v1beta") or "")
+                        elif cfg["provider"].startswith("anthropic"):
+                            cfg["base_url"] = str(eff("ai_anthropic_base_url", "https://api.anthropic.com") or "")
+                        elif cfg["provider"].startswith("openai"):
+                            cfg["base_url"] = str(eff("ai_openai_compatible_base_url", "") or "")
+                    for sec_name in (
+                        "llm_api_key",
+                        "ai_openrouter_api_key",
+                        "ai_openai_compatible_api_key",
+                        "ai_anthropic_api_key",
+                        "ai_gemini_api_token",
+                    ):
+                        dec = settings_v2_service.resolve_runtime_secret(
+                            sec_name, tenant_id=tenant_id, company_id=company_id, conn=shared_conn
+                        )
+                        if dec:
+                            cfg["provider_secrets"][sec_name] = dec
+                    if not cfg["api_key"] and cfg["provider_secrets"].get("llm_api_key"):
+                        cfg["api_key"] = cfg["provider_secrets"]["llm_api_key"]
         except Exception:
             pass
 
@@ -985,7 +992,12 @@ class LLMRuntime:
             return True
         try:
             from core.llm.catalogue_sync import list_catalogue_models
-            rows = list_catalogue_models(provider=provider if not provider.startswith("openrouter") else "openrouter", include_retired=True)
+            from core.db import get_current_tenant_id
+            rows = list_catalogue_models(
+                provider=provider if not provider.startswith("openrouter") else "openrouter",
+                include_retired=True,
+                tenant_id=get_current_tenant_id() or "tnt_primary",
+            )
             for row in rows:
                 if row.get("model_id") == model:
                     return bool((row.get("capabilities") or {}).get("reasoning", False))
@@ -1289,6 +1301,8 @@ class LLMRuntime:
                         provider,
                         rpm_limit=int(cfg.get("openrouter_rpm_limit") or OPENROUTER_FACTS["free_rpm_limit"]),
                         daily_limit=int(cfg.get("openrouter_daily_limit") or OPENROUTER_FACTS["free_daily_limit_under_10_credits"]),
+                        tenant_id=tenant_id,
+                        company_id=company_id,
                     )
                     if not slot.get("allowed", True):
                         if allow_queue:
