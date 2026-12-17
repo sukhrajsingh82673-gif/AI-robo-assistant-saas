@@ -39,10 +39,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Python 3.11 Runtime
+      - name: Set up Python 3.12 Runtime
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Install Application & Test Dependencies
         run: |
