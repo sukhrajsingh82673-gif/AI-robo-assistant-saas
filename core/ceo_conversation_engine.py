@@ -233,7 +233,25 @@ class CEOConversationEngine:
             model_version=self.provider.active_model
         )
 
-        # Step 6: Query Gemma 4 Cognitive Model
+        # Step 6: Query Gemma 4 Cognitive Model (after enforcing tenant data-class policy)
+        from core.llm_runtime import llm_runtime as _lr
+
+        _cfg = _lr.resolve_config(tenant_id=self.tenant_id, company_id=self.company_id)
+        dc_val = str(_cfg.get("data_class") or "TEST").strip().upper()
+        cfg_prov = str(_cfg.get("provider") or "").strip().lower()
+        cfg_model = str(_cfg.get("model") or "").strip()
+        if dc_val == "REAL" and str(getattr(self.provider, "_mode", "HYBRID")).upper() != "LOCAL":
+            eff_prov = cfg_prov or str(getattr(self.provider, "provider_name", "openrouter_free"))
+            eff_model = cfg_model or str(getattr(self.provider, "active_model", "openrouter/free"))
+            self.router.enforce_data_class_firewall(
+                tenant_id=self.tenant_id,
+                company_id=self.company_id,
+                provider=eff_prov,
+                model=eff_model,
+                data_class=dc_val,
+                actor_id="ceo_conversation_engine",
+            )
+
         messages = [
             CognitiveMessage(role="system", content=context_obj.system_instruction),
             CognitiveMessage(role="user", content=context_obj.composed_prompt)

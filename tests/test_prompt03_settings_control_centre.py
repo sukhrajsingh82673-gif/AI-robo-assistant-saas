@@ -650,21 +650,66 @@ class TestPrompt03SettingsControlCentreHTTP(unittest.TestCase):
         with open(phone_auth_file, "w", encoding="utf-8") as f:
             json.dump({"token": ph_tok, "user": ph_usr}, f)
 
-        env = dict(
+        env_a = dict(
             os.environ,
             URA_BASE_URL=self.base_url,
             URA_AUTH_FILE=auth_file,
             URA_PHONE_AUTH_FILE=phone_auth_file,
+            URA_PHASE="A",
         )
-        proc = subprocess.run(
+        proc_a = subprocess.run(
             ["node", os.path.join(ROOT, "tests", "settings_control_centre_ui_test.js")],
             cwd=ROOT,
-            env=env,
+            env=env_a,
             capture_output=True,
             text=True,
             timeout=90,
         )
-        self.assertEqual(proc.returncode, 0, f"UI test failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        self.assertEqual(proc_a.returncode, 0, f"UI Phase A failed:\nSTDOUT:\n{proc_a.stdout}\nSTDERR:\n{proc_a.stderr}")
+
+        # Clear only this UI test owner's tenant/user rate-limit rows between fresh JSDOM sessions (no prod limit change)
+        ui_tid = str(ui_usr.get("tenant_id") or "")
+        ui_uid = str(ui_usr.get("user_id") or "")
+        rl_keys = (
+            f"rl:tenant:{ui_tid}",
+            f"rl:user:{ui_tid}:{ui_uid}",
+            f"rl:mutating:{ui_tid}",
+            f"rl:expensive:{ui_tid}",
+        )
+        if os.environ.get("ZONATA_DB_DIALECT", "").lower() == "postgresql":
+            import psycopg
+            pg_url = os.environ.get("OWNER_DATABASE_URL") or os.environ.get("DATABASE_URL")
+            with psycopg.connect(pg_url) as pconn:
+                pconn.execute(
+                    "DELETE FROM tenant_rate_limits WHERE rate_key = ANY(%s)",
+                    (list(rl_keys),),
+                )
+                pconn.commit()
+        else:
+            import sqlite3
+            with sqlite3.connect(self.db_path) as sconn:
+                sconn.execute(
+                    "DELETE FROM tenant_rate_limits WHERE rate_key IN (?, ?, ?, ?)",
+                    rl_keys,
+                )
+                sconn.commit()
+
+        env_bc = dict(
+            os.environ,
+            URA_BASE_URL=self.base_url,
+            URA_AUTH_FILE=auth_file,
+            URA_PHONE_AUTH_FILE=phone_auth_file,
+            URA_PHASE="BC",
+        )
+        proc_bc = subprocess.run(
+            ["node", os.path.join(ROOT, "tests", "settings_control_centre_ui_test.js")],
+            cwd=ROOT,
+            env=env_bc,
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        self.assertEqual(proc_bc.returncode, 0, f"UI Phase BC failed:\nSTDOUT:\n{proc_bc.stdout}\nSTDERR:\n{proc_bc.stderr}")
 
 
 if __name__ == "__main__":

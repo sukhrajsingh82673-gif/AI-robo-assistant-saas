@@ -115,6 +115,9 @@ PROVIDER_BASE_URL_KEYS = frozenset(
     }
 )
 
+# Settings restricted strictly to a human organization OWNER.
+OWNER_ONLY_KEYS = frozenset({"ai_tenant_data_class"})
+
 
 @dataclass(frozen=True)
 class Principal:
@@ -130,12 +133,16 @@ class Principal:
     @classmethod
     def from_auth_context(cls, context: Dict[str, Any]) -> "Principal":
         role = str(context.get("role") or ROLE_OBSERVER).upper()
-        raw_actor = context.get("actor_type")
+        raw_actor = context.get("actor_type") or context.get("principal_type")
         if raw_actor:
-            try:
-                actor_type = ActorType(str(raw_actor).lower())
-            except ValueError:
-                actor_type = ActorType.AGENT if role == ROLE_SYSTEM_AGENT else ActorType.HUMAN
+            norm_actor = str(raw_actor).strip().lower()
+            if norm_actor in ("agent", "system_agent", "ai_employee", "bot") or "agent" in norm_actor:
+                actor_type = ActorType.AGENT
+            else:
+                try:
+                    actor_type = ActorType(norm_actor)
+                except ValueError:
+                    actor_type = ActorType.AGENT if role == ROLE_SYSTEM_AGENT else ActorType.HUMAN
         else:
             # A token without an explicit actor type is human unless its role
             # is the agent role.  Defaulting to "human" first would let an
@@ -301,6 +308,12 @@ def require_write(
 ) -> None:
     require_permission(principal, definition.required_permission)
     require_scope(conn, principal, scope_type, scope_id, company_id)
+    if definition.key in OWNER_ONLY_KEYS and (
+        principal.actor_type is ActorType.AGENT or principal.role != ROLE_OWNER
+    ):
+        raise PermissionDenied(
+            f"Only a human organization owner may modify '{definition.key}'."
+        )
     if definition.key in PROVIDER_BASE_URL_KEYS and principal.role not in (
         ROLE_OWNER,
         ROLE_GLOBAL_ADMIN,

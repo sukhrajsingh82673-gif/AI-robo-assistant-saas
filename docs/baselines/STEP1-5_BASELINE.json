@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "5f87bd425a8771fcf43310245fa0af1d25efb2cd1e25107fda069fb87261f212",
-      "size": 608236
+      "sha256": "1294035d6e7de0d6792751506db250e57569951b9457ea20e163a834cf452955",
+      "size": 611290
     },
     "cli.py": {
       "is_symlink": false,
@@ -582,8 +582,8 @@
     },
     "core/auth.py": {
       "is_symlink": false,
-      "sha256": "9f7e518a3a4f4456a4382f8ee56f2db648707b6aa0f82ce8629170b5cf3de574",
-      "size": 82006
+      "sha256": "7986a9c4f8c2fa274a07fe4de7be4ea5823e715ca5cf926a32be03d306ca082a",
+      "size": 82152
     },
     "core/authority/__init__.py": {
       "is_symlink": false,
@@ -847,8 +847,8 @@
     },
     "core/ceo_chat.py": {
       "is_symlink": false,
-      "sha256": "63789ffb8ca471c8c370b1473a1d0411c142512173daf1ed0051da6af41f307b",
-      "size": 14285
+      "sha256": "5d3a394e506c939148047b3a62d3f3cda8bf45fcb6034e022bbac6eabf829b88",
+      "size": 14347
     },
     "core/ceo_chief_of_staff.py": {
       "is_symlink": false,
@@ -857,8 +857,8 @@
     },
     "core/ceo_conversation_engine.py": {
       "is_symlink": false,
-      "sha256": "1bae7e9fdb70ea8d87f963abec5f2b2fe6b8511b4ef599efc4f3ee5c68a19438",
-      "size": 23377
+      "sha256": "31292e68ec6469011172a91845d2b9b091b85b38236a1c982e11c1b344198198",
+      "size": 24367
     },
     "core/ceo_engine.py": {
       "is_symlink": false,
@@ -2437,8 +2437,8 @@
     },
     "core/llm_runtime.py": {
       "is_symlink": false,
-      "sha256": "ecbcb5b8d8a2f6881b150cc30b7d90fd1205edef701e65d6c9229f0aa07eac95",
-      "size": 76644
+      "sha256": "6e0802cd51bfa649c207563b1e9b484621a088433d407fb9d5d541fbff433a41",
+      "size": 77162
     },
     "core/mcp/__init__.py": {
       "is_symlink": false,
@@ -3002,8 +3002,8 @@
     },
     "core/settings/rbac.py": {
       "is_symlink": false,
-      "sha256": "b68ea8f7737782e53bdec322f9c95aef41920053ab1dbaa53911f9000b4882c9",
-      "size": 12173
+      "sha256": "c6152b06b1cd76e5b7f62c4d1e05e26144bf93ee3aef3fc73009ffda8561f887",
+      "size": 12803
     },
     "core/settings/registry.py": {
       "is_symlink": false,
@@ -9587,8 +9587,8 @@
     },
     "web/ura_core.js": {
       "is_symlink": false,
-      "sha256": "12ea3cbf51f9951c705390e8665c1d4e95ae72f73346b6bc5b42373814554269",
-      "size": 31351
+      "sha256": "bf0c480a22ddda05eeeb646df19de0c140ce8388b3609416046b3dd203e19952",
+      "size": 32235
     },
     "web/ura_screens.js": {
       "is_symlink": false,

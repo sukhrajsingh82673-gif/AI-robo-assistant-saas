@@ -279,6 +279,8 @@ def ceo_chat(tenant_id: str, company_id: str, message: str) -> Dict[str, Any]:
         return {
             "success": False,
             "command_type": "MODEL_UNAVAILABLE",
+            "code": res.code,
+            "error": res.error,
             "ceo_response": (
                 "No language model is currently reachable, so I will not fabricate an answer. "
                 "Configure a provider in Settings → AI Models & Providers, install the embedded "

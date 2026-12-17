@@ -790,6 +790,7 @@ class UserManager:
         tid = user["tenant_id"]
         sid = session_id or user.get("sid")
         exp = now + expires_in_seconds
+        p_type = str(user.get("principal_type") or user.get("actor_type") or "HUMAN").strip()
         payload = {
             "token_id": token_id,
             "user_id": uid,
@@ -797,7 +798,8 @@ class UserManager:
             "company_id": user.get("company_id", "comp_primary"),
             "role": user.get("role", UserRole.OPERATOR),
             "permissions": user.get("permissions", []),
-            "principal_type": user.get("principal_type", "HUMAN"),
+            "principal_type": p_type,
+            "actor_type": str(user.get("actor_type") or p_type).strip().lower(),
             "purpose": purpose,
             "iat": now,
             "exp": exp,

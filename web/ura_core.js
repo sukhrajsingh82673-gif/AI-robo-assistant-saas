@@ -703,8 +703,12 @@
     return [];
   }
 
+  var _inflightGets = {};
+  var _recentGets = {};
+
   async function api(path, options) {
     var opts = options || {};
+    var method = String(opts.method || 'GET').toUpperCase();
     var headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
     try {
       var tok = (typeof window !== 'undefined' && window._zonataMemoryToken) || localStorage.getItem('zonata_auth_token');
@@ -714,21 +718,49 @@
         if (csrf && !headers['X-CSRF-Token']) headers['X-CSRF-Token'] = csrf;
       }
     } catch (e) {}
-    var res = await fetch(path, {
-      method: opts.method || 'GET',
-      credentials: 'same-origin',
-      headers: headers,
-      body: opts.body ? JSON.stringify(opts.body) : undefined
-    });
-    if (res.status === 401) throw new Error('Your session has expired. Sign in again.');
-    var text = await res.text();
-    var data = null;
-    try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
-    if (!res.ok) {
-      var message = (data && (data.detail || data.error || data.message)) || ('Request failed (HTTP ' + res.status + ')');
-      throw new Error(message);
+
+    if (method !== 'GET') {
+      _recentGets = {};
+    } else if (!opts.fresh && opts.cache !== 'no-store') {
+      var cached = _recentGets[path];
+      if (cached && (Date.now() - cached.at) < 3000) {
+        return cached.data;
+      }
+      if (_inflightGets[path]) {
+        return await _inflightGets[path];
+      }
     }
-    return data;
+
+    var exec = (async function () {
+      var res = await fetch(path, {
+        method: method,
+        credentials: 'same-origin',
+        headers: headers,
+        body: opts.body ? JSON.stringify(opts.body) : undefined
+      });
+      if (res.status === 401) throw new Error('Your session has expired. Sign in again.');
+      var text = await res.text();
+      var data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+      if (!res.ok) {
+        var message = (data && (data.detail || data.error || data.message)) || ('Request failed (HTTP ' + res.status + ')');
+        throw new Error(message);
+      }
+      if (method === 'GET' && !opts.fresh && opts.cache !== 'no-store') {
+        _recentGets[path] = { at: Date.now(), data: data };
+      }
+      return data;
+    })();
+
+    if (method === 'GET' && !opts.fresh && opts.cache !== 'no-store') {
+      _inflightGets[path] = exec;
+      try {
+        return await exec;
+      } finally {
+        delete _inflightGets[path];
+      }
+    }
+    return await exec;
   }
 
   function escapeHtml(value) {

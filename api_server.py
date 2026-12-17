@@ -991,6 +991,40 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             return definition.required_permission
         return None
 
+    def _require_legacy_key_role(self, auth_context: Dict[str, Any], setting_key: str) -> bool:
+        """Enforce owner-only key restrictions on legacy /api/settings endpoints."""
+        from core.settings.models import ActorType
+        from core.settings.rbac import OWNER_ONLY_KEYS, PROVIDER_BASE_URL_KEYS, ROLE_GLOBAL_ADMIN, ROLE_OWNER
+
+        principal = self._settings_principal(auth_context)
+        if setting_key in OWNER_ONLY_KEYS and (
+            principal.actor_type is ActorType.AGENT or principal.role != ROLE_OWNER
+        ):
+            self._send_json(
+                {
+                    "success": False,
+                    "error": f"Only a human organization owner may modify '{setting_key}'.",
+                    "code": "FORBIDDEN",
+                    "role": principal.role,
+                },
+                status=403,
+            )
+            return False
+        if setting_key in PROVIDER_BASE_URL_KEYS and (
+            principal.actor_type is ActorType.AGENT or principal.role not in (ROLE_OWNER, ROLE_GLOBAL_ADMIN)
+        ):
+            self._send_json(
+                {
+                    "success": False,
+                    "error": f"Only an owner or administrator may modify '{setting_key}'.",
+                    "code": "FORBIDDEN",
+                    "role": principal.role,
+                },
+                status=403,
+            )
+            return False
+        return True
+
     def _send_json(self, data, status=200, headers=None):
         req_id = getattr(self, "_request_id", None) or f"req_{uuid.uuid4().hex[:10]}"
         try:
@@ -6325,7 +6359,8 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             except Exception:
                 pass
 
-            self._send_json(res)
+            st_ceo = 403 if res.get("code") in ("DATA_CLASS_POLICY_BLOCKED", "FREE_ONLY_POLICY_BLOCKED", "SETTING_DISABLED") else 200
+            self._send_json(res, status=st_ceo)
             return
 
         elif path == "/api/run-workload":
@@ -6542,7 +6577,8 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             cid = company_id
             from core.ceo_chat import ceo_chat
             chat_res = ceo_chat(tenant_id, cid, instruction)
-            self._send_json(chat_res)
+            st_ceo = 403 if chat_res.get("code") in ("DATA_CLASS_POLICY_BLOCKED", "FREE_ONLY_POLICY_BLOCKED", "SETTING_DISABLED") else 200
+            self._send_json(chat_res, status=st_ceo)
             return
 
         elif path == "/api/council/review":
@@ -7722,6 +7758,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             structured_fields = req_data.get("structured_fields")
             if isinstance(structured_fields, dict) and structured_fields:
                 from pydantic import create_model
+                from core.llm.policy import DataPolicyViolationError
                 type_map = {"str": str, "string": str, "float": float, "number": float, "int": int, "integer": int, "bool": bool, "boolean": bool, "list": list, "dict": dict}
                 field_defs = {str(k): (type_map.get(str(v).lower(), str), ...) for k, v in structured_fields.items()}
                 dyn_schema = create_model("DynamicStructuredOutput", **field_defs)
@@ -7739,6 +7776,13 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                         agent_id=req_data.get("agent_id"),
                         model_override=req_data.get("model") or req_data.get("model_override"),
                     )
+                except DataPolicyViolationError as perr:
+                    self._send_json({
+                        "ok": False,
+                        "code": "DATA_CLASS_POLICY_BLOCKED",
+                        "error": str(perr),
+                    }, status=403)
+                    return
                 except LLMOutputValidationError as verr:
                     self._send_json({
                         "ok": False,
@@ -7746,6 +7790,16 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                         "error": str(verr),
                         "validation_error": verr.validation_error,
                     }, status=422)
+                    return
+                if parsed_obj is None:
+                    sc_map = 403 if res.code in ("FREE_ONLY_POLICY_BLOCKED", "DATA_CLASS_POLICY_BLOCKED", "SETTING_DISABLED") else (429 if res.code in ("TOKEN_CAP_EXCEEDED", "FREE_QUOTA_EXHAUSTED") else (413 if res.code == "INPUT_TOKEN_LIMIT_EXCEEDED" else 400))
+                    self._send_json({
+                        "ok": False,
+                        "code": res.code,
+                        "error": res.error,
+                        "provider": res.provider,
+                        "model": res.model,
+                    }, status=sc_map)
                     return
                 dumped = parsed_obj.model_dump() if hasattr(parsed_obj, "model_dump") else parsed_obj.dict()
                 self._send_json({
@@ -7774,7 +7828,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 allow_queue=bool(req_data.get("allow_queue", False)),
             )
             status_code = 200
-            if res.code in ("FREE_ONLY_POLICY_BLOCKED", "DATA_CLASS_POLICY_BLOCKED", "SETTING_DISABLED"):
+            if res.code in ("FREE_ONLY_POLICY_BLOCKED", "DATA_CLASS_POLICY_BLOCKED", "SETTING_DISABLED", "PROMPT_INJECTION_BLOCKED"):
                 status_code = 403
             elif res.code in ("TOKEN_CAP_EXCEEDED", "FREE_QUOTA_EXHAUSTED"):
                 status_code = 429
@@ -7849,6 +7903,9 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     models=models,
                     provider=prov,
                 )
+            if res.get("code") in ("DATA_CLASS_POLICY_BLOCKED", "FREE_ONLY_POLICY_BLOCKED"):
+                self._send_json({"success": False, **res}, status=403)
+                return
             self._send_json({"success": True, **res})
             return
 
@@ -7867,6 +7924,8 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 for key in flattened:
                     extra = self._legacy_secret_permission(key)
                     if extra and not self._require_settings_permission(auth_context, extra):
+                        return
+                    if not self._require_legacy_key_role(auth_context, key):
                         return
                 for k, v in req_data.items():
                     if isinstance(v, dict):

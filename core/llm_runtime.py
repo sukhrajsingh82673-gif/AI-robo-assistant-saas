@@ -1567,6 +1567,19 @@ class LLMRuntime:
             agent_id=agent_id,
             model_override=model_override,
         )
+        if not res1.ok and res1.code == "DATA_CLASS_POLICY_BLOCKED":
+            from core.llm.policy import DataPolicyViolationError
+
+            raise DataPolicyViolationError(res1.error or "DATA_CLASS_POLICY_BLOCKED")
+        if not res1.ok and res1.code in (
+            "FREE_ONLY_POLICY_BLOCKED",
+            "SETTING_DISABLED",
+            "TOKEN_CAP_EXCEEDED",
+            "FREE_QUOTA_EXHAUSTED",
+            "INPUT_TOKEN_LIMIT_EXCEEDED",
+            "NOT_CONFIGURED",
+        ):
+            return None, res1
         parsed, err = parse_and_validate(res1.content or "", schema_cls)
         if parsed is not None:
             return parsed, res1

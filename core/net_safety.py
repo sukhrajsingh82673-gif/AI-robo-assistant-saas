@@ -238,15 +238,24 @@ def pinned_http_request(
                 next_url = urllib.parse.urljoin(current_url, str(loc))
                 old_parts = urllib.parse.urlparse(current_url)
                 new_parts = urllib.parse.urlparse(next_url)
-                if (old_parts.scheme.lower(), old_parts.hostname, old_parts.port) != (
-                    new_parts.scheme.lower(),
-                    new_parts.hostname,
-                    new_parts.port,
-                ):
+                old_scheme = old_parts.scheme.lower()
+                new_scheme = new_parts.scheme.lower()
+                old_origin = (
+                    old_scheme,
+                    (old_parts.hostname or "").lower(),
+                    old_parts.port or (443 if old_scheme == "https" else 80),
+                )
+                new_origin = (
+                    new_scheme,
+                    (new_parts.hostname or "").lower(),
+                    new_parts.port or (443 if new_scheme == "https" else 80),
+                )
+                if old_origin != new_origin:
                     current_headers = {
                         k: v
                         for k, v in current_headers.items()
-                        if str(k).lower() not in ("authorization", "x-api-key", "x-goog-api-key", "cookie")
+                        if str(k).lower()
+                        not in ("authorization", "cookie", "proxy-authorization", "x-api-key", "x-goog-api-key")
                     }
                 current_url = next_url
                 redirects_followed += 1

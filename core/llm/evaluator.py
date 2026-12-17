@@ -139,6 +139,16 @@ def evaluate_models_for_task_class(
                 allow_queue=False,
             )
             latencies.append(float(res.latency_ms or 0.0))
+            if res.code in ("DATA_CLASS_POLICY_BLOCKED", "FREE_ONLY_POLICY_BLOCKED"):
+                return {
+                    "ok": False,
+                    "status": "blocked",
+                    "code": res.code,
+                    "error": res.error or res.code,
+                    "task_class": tcls,
+                    "recommended_model": None,
+                    "scores": [],
+                }
             if res.ok and not res.degraded and str(res.content or "").strip():
                 passed += 1
             else:

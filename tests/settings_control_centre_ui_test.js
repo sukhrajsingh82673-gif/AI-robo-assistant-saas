@@ -49,6 +49,7 @@ async function openApp({ width, height, localSeed, creds }) {
   const activeCreds = creds || auth;
   const errors = [];
   const fetches = [];
+  const allFetches = [];
   const vc = new VirtualConsole();
   vc.on('jsdomError', (e) => errors.push('jsdomError: ' + (e && e.message)));
   vc.on('error', (...a) => errors.push('console.error: ' + a.join(' ')));
@@ -69,6 +70,7 @@ async function openApp({ width, height, localSeed, creds }) {
       });
       window.fetch = async (input, init) => {
         const u = typeof input === 'string' ? input : (input && input.url) || String(input);
+        allFetches.push(((init && init.method) || 'GET').toUpperCase() + ' ' + u);
         const resp = await fetch(new URL(u, base).toString(), init);
         if (resp.status >= 400 || u.includes('/api/settings/v2/')) {
           fetches.push(resp.status + ' ' + u.slice(0, 60));
@@ -119,16 +121,18 @@ async function openApp({ width, height, localSeed, creds }) {
   });
   await waitFor(() => window.document.getElementById('appShell')?.style.display === 'flex', 12000);
   await sleep(500);
-  return { dom, window, errors, fetches };
+  return { dom, window, errors, fetches, allFetches };
 }
 
 (async () => {
+  const phaseMode = process.env.URA_PHASE || 'all';
   const results = [];
   const check = (name, ok, detail) => {
     results.push((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' :: ' + detail : ''));
   };
 
   // Phase A: C2 — Seed old localStorage BEFORE first authenticated load (no migration flag yet)
+  if (phaseMode === 'all' || phaseMode === 'A') {
   const first = await openApp({
     width: 1440,
     height: 900,
@@ -142,6 +146,10 @@ async function openApp({ width, height, localSeed, creds }) {
 
     // Wait for initial server sync & migration completion
     await waitFor(() => w.localStorage.getItem('ura.ui.settings.migrated.v1') === '1', 8000);
+    await sleep(600);
+    const snapBootCalls = first.allFetches.filter((u) => u.includes('/api/overview/snapshot')).length;
+    check('P2b boot deduplicates /api/overview/snapshot (<= 1 call on cold boot)',
+      snapBootCalls <= 1, `count=${snapBootCalls} calls=${JSON.stringify(first.allFetches.filter((u) => u.includes('/api/overview/snapshot')))}`);
     check('C2 migration sentinel written',
       w.localStorage.getItem('ura.ui.settings.migrated.v1') === '1',
       w.localStorage.getItem('ura.ui.settings.migrated.v1'));
@@ -269,10 +277,12 @@ async function openApp({ width, height, localSeed, creds }) {
   } finally {
     first.dom.window.close();
   }
+  }
 
   // Phase B: C2 Ignore post-migration localStorage mutations & preserve server value across fresh browser reload
   // Notice we seed the *migrated* flag AND a fake tampered localStorage accent='pink'.
   // The fresh browser MUST hydrate 'green' from the server, ignoring tampered 'pink'!
+  if (phaseMode === 'all' || phaseMode === 'BC') {
   const second = await openApp({
     width: 1440,
     height: 900,
@@ -317,6 +327,7 @@ async function openApp({ width, height, localSeed, creds }) {
     check('Phone errors == 0', phone.errors.length === 0, phone.errors.slice(0, 5).join('; '));
   } finally {
     phone.dom.window.close();
+  }
   }
 
   console.log(results.join('\n'));
