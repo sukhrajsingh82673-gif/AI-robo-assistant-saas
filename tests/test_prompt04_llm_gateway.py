@@ -827,7 +827,9 @@ class TestPrompt04LLMGatewayHTTP(unittest.TestCase):
             {},
             extra_headers={"X-Internal-Tick-Token": INTERNAL_TICK_TOKEN},
         )
-        self.assertEqual(c_tick, 200, tick_res)
+        if c_tick != 200:
+            srv_tail = Path(self.log_path).read_text(encoding="utf-8", errors="replace")[-3000:] if os.path.exists(self.log_path) else ""
+            self.assertEqual(c_tick, 200, f"{tick_res}\n--- server log tail ---\n{srv_tail}")
         self.assertGreaterEqual(tick_res.get("llm_queue_drained", 0), 5, tick_res)
 
         c_q2, q_res2 = self._http("GET", "/api/llm/queue", token=d5_tok)
@@ -967,70 +969,47 @@ class TestPrompt04LLMGatewayHTTP(unittest.TestCase):
 
     # ------------------------------------------------------------------ Repair 4: Rate limiter fake clock, 50 parallel, restart/2-process
     def test_11_rate_limiter_fake_clock_parallel_50_and_cross_process(self):
-        from core.db import configure_isolated_test_db
-        from core.llm import rate_limit
-
-        # 4a. Fake clock: 20 RPM limit + daily_limit=45 UTC day rollover
+        # 4a. Fake clock: 20 RPM limit + daily_limit=45 UTC day rollover (isolated subprocess preserves PG16/parent db singleton)
         with tempfile.TemporaryDirectory(prefix="p04_rl_clock_") as td:
             dbfile = os.path.join(td, "clock.db")
-            old_dialect = os.environ.pop("ZONATA_DB_DIALECT", None)
-            old_dburl = os.environ.pop("DATABASE_URL", None)
-            try:
-                configure_isolated_test_db(dbfile)
-                fake_now = [1765886400.0]  # 2025-12-16 12:00:00 UTC
-
-                def _fake_time():
-                    return fake_now[0]
-
-                with mock.patch("core.llm.rate_limit.time.time", side_effect=_fake_time):
-                    for idx in range(20):
-                        slot = rate_limit.consume_rate_slot("sk-fake-clock-key", tenant_id="tnt_clk", rpm_limit=20, daily_limit=45)
-                        self.assertTrue(slot.get("allowed"), f"Call {idx} should pass: {slot}")
-                    blocked = rate_limit.consume_rate_slot("sk-fake-clock-key", tenant_id="tnt_clk", rpm_limit=20, daily_limit=45)
-                    self.assertFalse(blocked.get("allowed"))
-                    self.assertEqual(blocked.get("reason"), "RPM_LIMIT_REACHED")
-
-                    fake_now[0] += 30.0  # 12:00:30 UTC - still within 60s window
-                    still_blk = rate_limit.consume_rate_slot("sk-fake-clock-key", tenant_id="tnt_clk", rpm_limit=20, daily_limit=45)
-                    self.assertFalse(still_blk.get("allowed"))
-                    self.assertEqual(still_blk.get("reason"), "RPM_LIMIT_REACHED")
-
-                    # Move >= 60s forward within SAME UTC day -> RPM resets, daily keeps incrementing to 45
-                    fake_now[0] += 65.0  # 12:01:35 UTC
-                    for idx in range(20):
-                        slot = rate_limit.consume_rate_slot("sk-fake-clock-key", tenant_id="tnt_clk", rpm_limit=20, daily_limit=45)
-                        self.assertTrue(slot.get("allowed"), f"Window 2 call {idx} failed: {slot}")
-                    fake_now[0] += 65.0  # 12:02:40 UTC
-                    for idx in range(5):
-                        slot = rate_limit.consume_rate_slot("sk-fake-clock-key", tenant_id="tnt_clk", rpm_limit=20, daily_limit=45)
-                        self.assertTrue(slot.get("allowed"), f"Window 3 call {idx} failed: {slot}")
-                    day_blk = rate_limit.consume_rate_slot("sk-fake-clock-key", tenant_id="tnt_clk", rpm_limit=20, daily_limit=45)
-                    self.assertFalse(day_blk.get("allowed"))
-                    self.assertEqual(day_blk.get("reason"), "DAILY_LIMIT_REACHED")
-
-                    # Advance past UTC midnight (2025-12-17 00:00:05 UTC) -> daily cap resets cleanly
-                    fake_now[0] = 1765929605.0
-                    after_midnight = rate_limit.consume_rate_slot("sk-fake-clock-key", tenant_id="tnt_clk", rpm_limit=20, daily_limit=45)
-                    self.assertTrue(after_midnight.get("allowed"), f"UTC rollover failed: {after_midnight}")
-
-                # Also verify 50 concurrent direct consume_rate_slot calls (SQLite BEGIN IMMEDIATE locking)
-                with ThreadPoolExecutor(max_workers=50) as pool_direct:
-                    direct_res = list(
-                        pool_direct.map(
-                            lambda _: rate_limit.consume_rate_slot(
-                                "sk-direct-par50-key", tenant_id="tnt_clk", rpm_limit=20, daily_limit=50
-                            ).get("allowed"),
-                            range(50),
-                        )
-                    )
-                self.assertEqual(sum(1 for x in direct_res if x), 20, f"Direct 50 parallel allowed={sum(1 for x in direct_res if x)}")
-            finally:
-                if old_dialect is not None:
-                    os.environ["ZONATA_DB_DIALECT"] = old_dialect
-                if old_dburl is not None:
-                    os.environ["DATABASE_URL"] = old_dburl
-                if not os.environ.get("ZONATA_DB_DIALECT"):
-                    configure_isolated_test_db(self.db_path)
+            child_env = {**os.environ, "ZONATA_DB_PATH": dbfile, "DB_PATH": dbfile}
+            child_env.pop("ZONATA_DB_DIALECT", None)
+            child_env.pop("DATABASE_URL", None)
+            clock_code = (
+                "from concurrent.futures import ThreadPoolExecutor\n"
+                "from unittest import mock\n"
+                "import sys\n"
+                "from core.db import configure_isolated_test_db\n"
+                "from core.llm import rate_limit\n"
+                "configure_isolated_test_db(sys.argv[1])\n"
+                "fake_now = [1765886400.0]\n"
+                "with mock.patch('core.llm.rate_limit.time.time', side_effect=lambda: fake_now[0]):\n"
+                "    for idx in range(20):\n"
+                "        slot = rate_limit.consume_rate_slot('sk-fake-clock-key', tenant_id='tnt_clk', rpm_limit=20, daily_limit=45)\n"
+                "        assert slot.get('allowed'), f'Call {idx} failed: {slot}'\n"
+                "    blk = rate_limit.consume_rate_slot('sk-fake-clock-key', tenant_id='tnt_clk', rpm_limit=20, daily_limit=45)\n"
+                "    assert (not blk.get('allowed')) and blk.get('reason') == 'RPM_LIMIT_REACHED', blk\n"
+                "    fake_now[0] += 30.0\n"
+                "    still_blk = rate_limit.consume_rate_slot('sk-fake-clock-key', tenant_id='tnt_clk', rpm_limit=20, daily_limit=45)\n"
+                "    assert (not still_blk.get('allowed')) and still_blk.get('reason') == 'RPM_LIMIT_REACHED', still_blk\n"
+                "    fake_now[0] += 65.0\n"
+                "    for idx in range(20):\n"
+                "        slot = rate_limit.consume_rate_slot('sk-fake-clock-key', tenant_id='tnt_clk', rpm_limit=20, daily_limit=45)\n"
+                "        assert slot.get('allowed'), f'Window 2 {idx} failed: {slot}'\n"
+                "    fake_now[0] += 65.0\n"
+                "    for idx in range(5):\n"
+                "        slot = rate_limit.consume_rate_slot('sk-fake-clock-key', tenant_id='tnt_clk', rpm_limit=20, daily_limit=45)\n"
+                "        assert slot.get('allowed'), f'Window 3 {idx} failed: {slot}'\n"
+                "    day_blk = rate_limit.consume_rate_slot('sk-fake-clock-key', tenant_id='tnt_clk', rpm_limit=20, daily_limit=45)\n"
+                "    assert (not day_blk.get('allowed')) and day_blk.get('reason') == 'DAILY_LIMIT_REACHED', day_blk\n"
+                "    fake_now[0] = 1765929605.0\n"
+                "    after_mid = rate_limit.consume_rate_slot('sk-fake-clock-key', tenant_id='tnt_clk', rpm_limit=20, daily_limit=45)\n"
+                "    assert after_mid.get('allowed'), f'UTC rollover failed: {after_mid}'\n"
+                "with ThreadPoolExecutor(max_workers=50) as pool_direct:\n"
+                "    direct_res = list(pool_direct.map(lambda _: rate_limit.consume_rate_slot('sk-direct-par50-key', tenant_id='tnt_clk', rpm_limit=20, daily_limit=50).get('allowed'), range(50)))\n"
+                "assert sum(1 for x in direct_res if x) == 20, f'Direct 50 parallel allowed={sum(1 for x in direct_res if x)}'\n"
+            )
+            subprocess.run([sys.executable, "-c", clock_code, dbfile], cwd=ROOT, env=child_env, check=True)
 
         # 4b. 50 parallel HTTP requests on one fresh tenant & key -> <= 20 pass, remainder queued
         c_reg, r_reg = self._http(

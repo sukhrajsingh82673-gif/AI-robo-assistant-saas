@@ -454,6 +454,7 @@ remediated_step5_paths:
 - core/daemon/dlq_processor.py
 - core/daemon/leader_elector.py
 - core/daemon/self_healing.py
+- core/evolution/release_manager.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

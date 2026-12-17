@@ -431,3 +431,4 @@ remediated_step10_paths:
 - core/daemon/dlq_processor.py
 - core/daemon/leader_elector.py
 - core/daemon/self_healing.py
+- core/evolution/release_manager.py

@@ -142,9 +142,10 @@ class ReleaseManager:
     def __init__(self, safety_engine: Optional[EvolutionSafetyEngine] = None):
         self.safety = safety_engine or EvolutionSafetyEngine()
         with db.get_connection() as conn:
-            for statement in _RELEASE_SCHEMA:
-                conn.execute(statement)
-            conn.commit()
+            if not (hasattr(db, "pg_tables_ready") and db.pg_tables_ready(conn, "evolution_releases")):
+                for statement in _RELEASE_SCHEMA:
+                    conn.execute(statement)
+                conn.commit()
 
     # -------------------------------------------------------------- guards
     def _ensure_enabled(self, company_id: Optional[str] = None) -> None:

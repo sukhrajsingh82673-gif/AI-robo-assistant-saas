@@ -401,6 +401,7 @@ jobs:
           print("Prompt 02, 03 & 04 PostgreSQL schema ready")
           PY
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0018_always_on_baseline.sql
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0043_step11_p6_evolution_releases.sql
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0044_step12_p1_hotfix.sql
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0045_step12_p2_records_company.sql
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0046_step12_p3_settings_control_centre.sql

@@ -17,8 +17,8 @@
     },
     ".github/workflows/ci.yml": {
       "is_symlink": false,
-      "sha256": "b1824fa661ffc57a4513ba4655bc29078e0433198515a5c2f2be53844877c4eb",
-      "size": 24055
+      "sha256": "77df94cb0052956c8d3a211d39365e5888b34f956daaa07001a0e913e21af02b",
+      "size": 24166
     },
     ".github/workflows/ci_cd.yml": {
       "is_symlink": false,
