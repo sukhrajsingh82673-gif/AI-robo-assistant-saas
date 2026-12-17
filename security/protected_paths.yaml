@@ -450,6 +450,10 @@ remediated_step5_paths:
 - migrations/pg/0047_step12_p4_llm_gateway.sql
 - tests/test_prompt04_llm_gateway.py
 - docs/reviews/04-llm-gateway-review.md
+- core/daemon/autonomous_daemon.py
+- core/daemon/dlq_processor.py
+- core/daemon/leader_elector.py
+- core/daemon/self_healing.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

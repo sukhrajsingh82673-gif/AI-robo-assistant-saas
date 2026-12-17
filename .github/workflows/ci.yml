@@ -400,6 +400,8 @@ jobs:
           SecretVault("tnt_bootstrap")
           print("Prompt 02, 03 & 04 PostgreSQL schema ready")
           PY
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0018_always_on_baseline.sql
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0044_step12_p1_hotfix.sql
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0045_step12_p2_records_company.sql
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0046_step12_p3_settings_control_centre.sql
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0047_step12_p4_llm_gateway.sql
@@ -410,11 +412,11 @@ jobs:
           GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO zonata_p02_app;
           SQL
           python3 -m pytest -q tests/test_prompt02_records_company.py
-          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "TRUNCATE TABLE auth_rate_limits;"
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "TRUNCATE TABLE auth_rate_limits, tenant_rate_limits;"
           python3 -m pytest -q tests/test_prompt03_settings_control_centre.py
-          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "TRUNCATE TABLE auth_rate_limits;"
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "TRUNCATE TABLE auth_rate_limits, tenant_rate_limits;"
           python3 -m pytest -q tests/test_prompt03b_settings_repairs_and_control.py
-          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "TRUNCATE TABLE auth_rate_limits;"
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "TRUNCATE TABLE auth_rate_limits, tenant_rate_limits;"
           python3 -m pytest -q tests/test_prompt04_llm_gateway.py
 
       - name: Run Capability Reality Probe against Live Service Containers

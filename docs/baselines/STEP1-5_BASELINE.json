@@ -17,8 +17,8 @@
     },
     ".github/workflows/ci.yml": {
       "is_symlink": false,
-      "sha256": "c677a6d88e838ce322f698bcd4e89be67a8116ce98e369a5840757172d82a9d1",
-      "size": 23795
+      "sha256": "b1824fa661ffc57a4513ba4655bc29078e0433198515a5c2f2be53844877c4eb",
+      "size": 24055
     },
     ".github/workflows/ci_cd.yml": {
       "is_symlink": false,
@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "1294035d6e7de0d6792751506db250e57569951b9457ea20e163a834cf452955",
-      "size": 611290
+      "sha256": "56dc63ac025ec346f02e209ae1011c9e91ecbd4e2de4e71b055c979dd04ad704",
+      "size": 611389
     },
     "cli.py": {
       "is_symlink": false,
@@ -1632,8 +1632,8 @@
     },
     "core/daemon/autonomous_daemon.py": {
       "is_symlink": false,
-      "sha256": "843b148f5febd33db2551b038c27691d3f698551f5a19a359dfba15df8fc345d",
-      "size": 8631
+      "sha256": "fb8a0d232c55ade81408c07d002b1ce14b2d1f7501aa19ce5327f4adbc19cba9",
+      "size": 8865
     },
     "core/daemon/canary_probe.py": {
       "is_symlink": false,
@@ -1642,18 +1642,18 @@
     },
     "core/daemon/dlq_processor.py": {
       "is_symlink": false,
-      "sha256": "05acfb8c794b332a76f0698857d29fe6efe2405294fcf0775613b390f600d052",
-      "size": 7045
+      "sha256": "b0a142c017d277765f5d37b81f3fede52587ab4e73e2be3388ce9a53657ec2ca",
+      "size": 7282
     },
     "core/daemon/leader_elector.py": {
       "is_symlink": false,
-      "sha256": "edded2b52267bfab4bfb8e883bf43b06cb2a7fbbc80f032673b47145aa627e82",
-      "size": 4710
+      "sha256": "b07f70acf36e75aa7d2586bc05792e6a80dd5533c63655434f239c06b26f8eeb",
+      "size": 4913
     },
     "core/daemon/self_healing.py": {
       "is_symlink": false,
-      "sha256": "b73fe4948226cd600cb32c3f1c7e78857e4d7f1f8296133bc6aa0ce5526f1f82",
-      "size": 6926
+      "sha256": "4b51e020db24dd175cc2383b2ed65e5ec79ac9bd7717d3168b1e4d5e812cf6c0",
+      "size": 7273
     },
     "core/data_classification_engine.py": {
       "is_symlink": false,

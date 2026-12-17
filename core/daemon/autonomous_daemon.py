@@ -137,25 +137,26 @@ class AutonomousDaemon:
         with db.get_connection() as conn:
             cur = conn.cursor()
 
-            # Ensure table exists
-            cur.execute("""
-                CREATE TABLE IF NOT EXISTS scheduled_jobs (
-                    job_id TEXT PRIMARY KEY,
-                    tenant_id TEXT NOT NULL,
-                    company_id TEXT NOT NULL,
-                    name TEXT NOT NULL,
-                    cron_or_interval_seconds INTEGER NOT NULL,
-                    next_run_at REAL NOT NULL,
-                    last_run_at REAL,
-                    max_run_seconds INTEGER NOT NULL DEFAULT 300,
-                    catchup_policy TEXT NOT NULL DEFAULT 'RUN_ONCE',
-                    lease_owner TEXT,
-                    lease_heartbeat_at REAL,
-                    lease_expires_at REAL,
-                    status TEXT NOT NULL DEFAULT 'IDLE',
-                    created_at REAL NOT NULL
-                )
-            """)
+            # Ensure table exists (skip runtime DDL on PG16 least-privilege role when migrated)
+            if not (hasattr(db, "pg_tables_ready") and db.pg_tables_ready(conn, "scheduled_jobs")):
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS scheduled_jobs (
+                        job_id TEXT PRIMARY KEY,
+                        tenant_id TEXT NOT NULL,
+                        company_id TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        cron_or_interval_seconds INTEGER NOT NULL,
+                        next_run_at REAL NOT NULL,
+                        last_run_at REAL,
+                        max_run_seconds INTEGER NOT NULL DEFAULT 300,
+                        catchup_policy TEXT NOT NULL DEFAULT 'RUN_ONCE',
+                        lease_owner TEXT,
+                        lease_heartbeat_at REAL,
+                        lease_expires_at REAL,
+                        status TEXT NOT NULL DEFAULT 'IDLE',
+                        created_at REAL NOT NULL
+                    )
+                """)
 
             cur.execute(
                 """

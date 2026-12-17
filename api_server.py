@@ -1276,12 +1276,13 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
 
                 cls._internal_daemon = AutonomousDaemon()
             report = cls._internal_daemon.tick()
-            daily_result = DailySelfImprovement().run(
-                [],
-                company_id=tick_req.get("company_id"),
-                tenant_id=tick_tenant,
-                check_model_config=True,
-            )
+            with db_tenant_scope(tick_tenant, tick_req.get("company_id")):
+                daily_result = DailySelfImprovement().run(
+                    [],
+                    company_id=tick_req.get("company_id"),
+                    tenant_id=tick_tenant,
+                    check_model_config=True,
+                )
             from core.llm.catalogue_sync import sync_due_catalogues
             from core.llm.rate_limit import drain_deferred_queue
 
