@@ -12,27 +12,27 @@
     },
     ".github/dependabot.yml": {
       "is_symlink": false,
-      "sha256": "1f7db4dcc6d18797decf3ccbdd5fd854f4b07a29ff8caf237359d1362008d666",
-      "size": 1192
+      "sha256": "9c8188b606990934a20b0b52a65bcdbe5ac1387dc78d3d11ebc74defb9faf63a",
+      "size": 1996
     },
     ".github/workflows/ci.yml": {
       "is_symlink": false,
-      "sha256": "e0cfd6c90e1070ade236ed2d80c7b9d2a32e0cb20f0040f9cf19f68d9ccf70cb",
+      "sha256": "8e8de6430e66047a0b5494d78e3620684055ca787e2ef3bf348de9f1c1fb2e71",
       "size": 23308
     },
     ".github/workflows/ci_cd.yml": {
       "is_symlink": false,
-      "sha256": "d00df7d3ccda2a995cca40d469d2b34a4c5e6a5f271d9d24ee95853889655367",
+      "sha256": "f249375d91453b91f9279d706b368066c827ea72e1b0c9bd2e4ecdcb7c734d58",
       "size": 19079
     },
     ".github/workflows/cloud_staging_deploy.yml": {
       "is_symlink": false,
-      "sha256": "45da100d410654c38ef61ffd292e2f3dd456f2f4770dc199ccf5b6c76589e2a0",
+      "sha256": "a141a17e2ef68f484b1285be43bb0c7298cc4e88d6ebead587ff98f2ce78c6cf",
       "size": 5318
     },
     ".github/workflows/docker_staging_qualification.yml": {
       "is_symlink": false,
-      "sha256": "1ef7b15b097c2e4aa883849a85e1d196108f490ae2ac392f4a54c0dfa0f6dd51",
+      "sha256": "0188ee56ec3b1ff7293b72422e76fd881ed77f3cf0a4874287fe1163b6fe0e89",
       "size": 18584
     },
     ".github/workflows/e2e-browser.yml": {
@@ -42,7 +42,7 @@
     },
     ".github/workflows/postgres_16_qualification.yml": {
       "is_symlink": false,
-      "sha256": "b470e8bec5d182e52af70f832c135ccfb831d66d30a7572f71eab4c508baac7d",
+      "sha256": "1a70d0bc9bfebb35fcf01763414ad4c04b78011875827dad5b53eb7562ffb9d6",
       "size": 6707
     },
     ".gitignore": {
@@ -67,7 +67,7 @@
     },
     "Dockerfile": {
       "is_symlink": false,
-      "sha256": "f7415446850d003aff297d5460b65024b7ab8f4b4371a2fbd269f73616b508dd",
+      "sha256": "d0665f24ad8f79a44884151cb761f0c1a56e7b06618bad76829d9d0c5aba3d91",
       "size": 1344
     },
     "GEMINI.md": {

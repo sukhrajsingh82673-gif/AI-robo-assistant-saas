@@ -431,6 +431,10 @@ remediated_step5_paths:
 - requirements/core-pydantic2.txt
 - requirements/core.txt
 - requirements/durable.txt
+- .github/workflows/ci-departments.yml
+- .github/workflows/ci-evolution.yml
+- .github/workflows/ci-step10.yml
+- .github/workflows/cloud_staging_deploy.yml
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

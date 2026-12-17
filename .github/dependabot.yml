@@ -4,19 +4,29 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 2
     reviewers:
       - "sukhrajsingh82673-gif"
     labels:
       - "dependencies"
       - "python"
+    ignore:
+      - dependency-name: "numpy"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "pydantic"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "langgraph"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "google-adk"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "opentelemetry-api"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "pandas"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
-      python-minor-and-patch:
+      python-weekly:
         patterns:
           - "*"
-        update-types:
-          - "minor"
-          - "patch"
 
   - package-ecosystem: "npm"
     directory: "/"
@@ -57,3 +67,6 @@ updates:
     labels:
       - "dependencies"
       - "containers"
+    ignore:
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

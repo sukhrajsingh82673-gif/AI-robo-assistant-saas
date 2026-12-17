@@ -405,3 +405,10 @@ remediated_step10_paths:
 - requirements/core-pydantic2.txt
 - requirements/core.txt
 - requirements/durable.txt
+- .github/dependabot.yml
+- .github/workflows/ci-departments.yml
+- .github/workflows/ci-evolution.yml
+- .github/workflows/ci-step10.yml
+- .github/workflows/ci_cd.yml
+- .github/workflows/cloud_staging_deploy.yml
+- .github/workflows/postgres_16_qualification.yml
