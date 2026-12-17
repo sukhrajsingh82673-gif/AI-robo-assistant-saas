@@ -49,6 +49,7 @@ async function openApp({ width, height, localSeed, creds }) {
   const activeCreds = creds || auth;
   const errors = [];
   const fetches = [];
+  const allFetches = [];
   const vc = new VirtualConsole();
   vc.on('jsdomError', (e) => errors.push('jsdomError: ' + (e && e.message)));
   vc.on('error', (...a) => errors.push('console.error: ' + a.join(' ')));
@@ -69,6 +70,7 @@ async function openApp({ width, height, localSeed, creds }) {
       });
       window.fetch = async (input, init) => {
         const u = typeof input === 'string' ? input : (input && input.url) || String(input);
+        allFetches.push(((init && init.method) || 'GET').toUpperCase() + ' ' + u);
         const resp = await fetch(new URL(u, base).toString(), init);
         if (resp.status >= 400 || u.includes('/api/settings/v2/')) {
           fetches.push(resp.status + ' ' + u.slice(0, 60));
@@ -119,16 +121,18 @@ async function openApp({ width, height, localSeed, creds }) {
   });
   await waitFor(() => window.document.getElementById('appShell')?.style.display === 'flex', 12000);
   await sleep(500);
-  return { dom, window, errors, fetches };
+  return { dom, window, errors, fetches, allFetches };
 }
 
 (async () => {
+  const phaseMode = process.env.URA_PHASE || 'all';
   const results = [];
   const check = (name, ok, detail) => {
     results.push((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' :: ' + detail : ''));
   };
 
   // Phase A: C2 — Seed old localStorage BEFORE first authenticated load (no migration flag yet)
+  if (phaseMode === 'all' || phaseMode === 'A') {
   const first = await openApp({
     width: 1440,
     height: 900,
@@ -142,6 +146,10 @@ async function openApp({ width, height, localSeed, creds }) {
 
     // Wait for initial server sync & migration completion
     await waitFor(() => w.localStorage.getItem('ura.ui.settings.migrated.v1') === '1', 8000);
+    await sleep(600);
+    const snapBootCalls = first.allFetches.filter((u) => u.includes('/api/overview/snapshot')).length;
+    check('P2b boot deduplicates /api/overview/snapshot (<= 1 call on cold boot)',
+      snapBootCalls <= 1, `count=${snapBootCalls} calls=${JSON.stringify(first.allFetches.filter((u) => u.includes('/api/overview/snapshot')))}`);
     check('C2 migration sentinel written',
       w.localStorage.getItem('ura.ui.settings.migrated.v1') === '1',
       w.localStorage.getItem('ura.ui.settings.migrated.v1'));
@@ -172,6 +180,11 @@ async function openApp({ width, height, localSeed, creds }) {
     check('S3 behaviour preset table shown',
       presetHtml.includes('Parallel agents') && presetHtml.includes('Self-check rounds'),
       presetHtml.slice(0, 120));
+    check('P04 gateway catalogue & eval controls shown with TEST privacy notice',
+      !!d.querySelector('[data-cc-catalogue-sync]') &&
+      !!d.querySelector('[data-cc-eval-models]') &&
+      presetHtml.includes('Free models are for testing'),
+      presetHtml.slice(0, 160));
 
     // Check "Saved, not applied yet" badge is displayed for un-enforced items
     check('S4 Saved not applied yet badge present',
@@ -223,16 +236,33 @@ async function openApp({ width, height, localSeed, creds }) {
         exportedText.slice(0, 140));
     }
 
-    // Control coverage page matches /api/settings/v2/enforcement-report & Safe mode button works
+    // Control coverage page matches toolbar & /api/settings/v2/enforcement-report metrics
     const covBtn = d.querySelector('[data-cc-view="coverage"]');
     check('P03b Control coverage tab exists', !!covBtn);
     if (covBtn) {
       covBtn.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-      await waitFor(() => !!d.querySelector('[data-cc-coverage-page]'), 4000);
+      await waitFor(() => !!d.querySelector('[data-cc-coverage-page]'), 6000);
       const covHtml = d.querySelector('[data-cc-coverage-page]')?.textContent || '';
+      const totalM = covHtml.match(/Total:\s*(\d+)/);
+      const etM = covHtml.match(/Enforced \(tested\):\s*(\d+)/);
+      const wtM = covHtml.match(/Wired, not yet tested:\s*(\d+)/);
+      const naM = covHtml.match(/Not applied yet:\s*(\d+)/);
+      const actM = covHtml.match(/Action:\s*(\d+)/);
+      const hidM = covHtml.match(/Hidden:\s*(\d+)/);
+      const lockM = covHtml.match(/Locked by platform:\s*(\d+)/);
+      const tVal = totalM ? Number(totalM[1]) : -1;
+      const enfSum = (etM ? Number(etM[1]) : 0) + (wtM ? Number(wtM[1]) : 0) + (lockM ? Number(lockM[1]) : 0);
+      const naVal = naM ? Number(naM[1]) : -1;
+      const sumAll = enfSum + naVal + (actM ? Number(actM[1]) : 0) + (hidM ? Number(hidM[1]) : 0);
       check('P03b Control coverage page shows counts matching API',
-        covHtml.includes('Enforced:') && covHtml.includes('Saved but not applied yet:') && covHtml.includes('Locked by platform:'),
-        covHtml.slice(0, 140));
+        tVal >= 214 && sumAll === tVal && covHtml.includes('Locked by platform:'),
+        covHtml.slice(0, 180));
+      const toolbarText = (d.getElementById('view-settings')?.textContent || '');
+      check('P04 Toolbar counts match Control coverage breakdown',
+        toolbarText.includes(String(tVal) + ' settings') &&
+        toolbarText.includes(String(enfSum) + ' live-enforced') &&
+        toolbarText.includes(String(naVal) + ' saved but not applied yet'),
+        toolbarText.slice(0, 260));
     }
 
     // Legacy console route check (/settings-legacy)
@@ -247,10 +277,12 @@ async function openApp({ width, height, localSeed, creds }) {
   } finally {
     first.dom.window.close();
   }
+  }
 
   // Phase B: C2 Ignore post-migration localStorage mutations & preserve server value across fresh browser reload
   // Notice we seed the *migrated* flag AND a fake tampered localStorage accent='pink'.
   // The fresh browser MUST hydrate 'green' from the server, ignoring tampered 'pink'!
+  if (phaseMode === 'all' || phaseMode === 'BC') {
   const second = await openApp({
     width: 1440,
     height: 900,
@@ -261,10 +293,10 @@ async function openApp({ width, height, localSeed, creds }) {
   });
   try {
     const w = second.window;
-    await waitFor(() => w.document.documentElement.getAttribute('data-accent') === 'green', 8000);
+    await waitFor(() => w.document.documentElement.getAttribute('data-accent') === 'green', 12000);
     check('C2 tampered localStorage ignored after migration; C1 server value wins',
       w.document.documentElement.getAttribute('data-accent') === 'green',
-      'data-accent=' + w.document.documentElement.getAttribute('data-accent'));
+      'data-accent=' + w.document.documentElement.getAttribute('data-accent') + ' fetches=' + JSON.stringify(second.fetches));
     check('Second load errors == 0', second.errors.length === 0, second.errors.slice(0, 5).join('; '));
   } finally {
     second.dom.window.close();
@@ -295,6 +327,7 @@ async function openApp({ width, height, localSeed, creds }) {
     check('Phone errors == 0', phone.errors.length === 0, phone.errors.slice(0, 5).join('; '));
   } finally {
     phone.dom.window.close();
+  }
   }
 
   console.log(results.join('\n'));

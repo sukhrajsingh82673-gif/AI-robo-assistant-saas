@@ -1545,6 +1545,48 @@ SETTINGS_DEFINITIONS = [
         "suggestion": "https://openrouter.ai/api/v1",
     },
     {
+        "id": "ai_openrouter_http_referer", "category": "ai_providers", "name": "OpenRouter HTTP-Referer Header", "type": "text",
+        "default": "", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Optional HTTP-Referer attribution header sent on OpenRouter requests.",
+        "suggestion": "",
+    },
+    {
+        "id": "ai_openrouter_x_title", "category": "ai_providers", "name": "OpenRouter X-Title Header", "type": "text",
+        "default": "ZONATA", "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Optional X-Title application header sent on OpenRouter requests.",
+        "suggestion": "ZONATA",
+    },
+    {
+        "id": "ai_openrouter_rpm_limit", "category": "ai_providers", "name": "OpenRouter Free RPM Limit (Per Key)", "type": "number",
+        "default": 20, "scope": "Host", "editable_by": "OWNER", "risk": "LOW", "min": 1, "max": 1000, "unit": "req/min",
+        "desc": "Per-API-key requests-per-minute bucket for :free models (source: https://openrouter.ai/docs/api/reference/limits, checked 2026-12-16).",
+        "suggestion": 20,
+    },
+    {
+        "id": "ai_openrouter_daily_limit", "category": "ai_providers", "name": "OpenRouter Free Daily Limit (Per Key)", "type": "number",
+        "default": 50, "scope": "Host", "editable_by": "OWNER", "risk": "LOW", "min": 1, "max": 50000, "unit": "req/day",
+        "desc": "Per-API-key UTC daily allowance for :free models: 50 (<10 credits) or 1000 (>=10 credits) (source: https://openrouter.ai/docs/api/reference/limits, checked 2026-12-16).",
+        "suggestion": 50,
+    },
+    {
+        "id": "ai_gemini_base_url", "category": "ai_providers", "name": "Google Gemini Base URL", "type": "text",
+        "default": "https://generativelanguage.googleapis.com/v1beta", "scope": "Host", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Base endpoint URL for Google Gemini REST API calls.",
+        "suggestion": "https://generativelanguage.googleapis.com/v1beta",
+    },
+    {
+        "id": "ai_openai_compatible_base_url", "category": "ai_providers", "name": "OpenAI-Compatible Base URL", "type": "text",
+        "default": "", "scope": "Host", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Custom OpenAI-compatible API base URL (e.g. vLLM, Together, DeepSeek, Groq) added without redeploying.",
+        "suggestion": "",
+    },
+    {
+        "id": "ai_anthropic_base_url", "category": "ai_providers", "name": "Anthropic Base URL", "type": "text",
+        "default": "https://api.anthropic.com", "scope": "Host", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Base endpoint URL for Anthropic Messages API requests.",
+        "suggestion": "https://api.anthropic.com",
+    },
+    {
         "id": "ai_gemini_enabled", "category": "ai_providers", "name": "Enable Google Gemini Provider", "type": "toggle",
         "default": False, "scope": "Host", "editable_by": "OWNER", "risk": "LOW",
         "desc": "Allow routing tasks through Google Gemini API models.",
@@ -1602,8 +1644,8 @@ SETTINGS_DEFINITIONS = [
         "id": "ai_tenant_data_class", "category": "ai_providers", "name": "Tenant Data Classification", "type": "select",
         "default": "TEST", "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
         "options": ["TEST", "REAL"],
-        "desc": "Declares whether requests carry synthetic test data or real company data.",
-        "hint": "REAL data blocks public training free tiers and requires a local or zero-retention provider.",
+        "desc": "Free models may log or train on prompts — use TEST data only on free tiers. REAL company data is restricted to a local model (Ollama) or a paid plan with a contractual no-training policy.",
+        "hint": "Keep TEST on free models; switch to REAL only when using a local Ollama model or paid zero-retention provider.",
         "suggestion": "TEST",
     },
 
@@ -1653,6 +1695,18 @@ SETTINGS_DEFINITIONS = [
             "min": 1, "max": 32768, "unit": "tokens",
             "desc": f"Maximum output tokens sent in {cls_name} LLM calls and recorded on the usage ledger.",
             "suggestion": 1200,
+        }
+        for cls_name in ("planning", "reasoning", "coding", "summarising", "extraction", "vision", "embeddings", "chat")
+    ],
+    *[
+        {
+            "id": f"ai_thinking_budget_{cls_name}", "category": "ai_providers",
+            "name": f"Thinking Budget ({cls_name.title()})", "type": "number",
+            "default": 1024 if cls_name in ("planning", "reasoning") else (512 if cls_name == "coding" else 0),
+            "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+            "min": 0, "max": 16384, "unit": "tokens",
+            "desc": f"Thinking token budget for {cls_name} (plan -> act -> self-critique -> verify on reasoning models; skipped honestly if unsupported).",
+            "suggestion": 1024 if cls_name in ("planning", "reasoning") else (512 if cls_name == "coding" else 0),
         }
         for cls_name in ("planning", "reasoning", "coding", "summarising", "extraction", "vision", "embeddings", "chat")
     ],

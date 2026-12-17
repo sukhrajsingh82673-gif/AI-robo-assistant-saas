@@ -119,6 +119,37 @@ def registry_snapshot() -> Dict[str, Any]:
                 "verification_status": "UNVERIFIED",
             }
     canary = os.environ.get("ZONATA_CANARY_MODEL_NAME") or CANARY_MODEL_NAME or "NOT_CONFIGURED"
+
+    # Overlay live synced catalogue entries from DB so /api/models reflects current catalogue & retired status
+    try:
+        from core.llm.catalogue_sync import list_catalogue_models
+        from core.db import get_current_tenant_id
+        live_rows = list_catalogue_models(include_retired=True, tenant_id=get_current_tenant_id() or "tnt_primary")
+        for lr in live_rows:
+            mid = lr["model_id"]
+            src = lr.get("source_url") or None
+            chk = lr.get("checked_on") or None
+            models[mid] = {
+                "approved": lr.get("status") == "ACTIVE",
+                "provider": lr.get("provider"),
+                "is_free": bool(lr.get("is_free")),
+                "status": lr.get("status", "ACTIVE"),
+                "context_length": int(lr.get("context_length") or 0),
+                "max_classification": "TEST_ONLY" if lr.get("is_free") else "CONFIDENTIAL_BUSINESS",
+                "allows_pii": False,
+                "pricing": {
+                    "input": float(lr.get("prompt_price_per_m") or 0.0),
+                    "output": float(lr.get("completion_price_per_m") or 0.0),
+                },
+                "supported_parameters": lr.get("supported_parameters") or [],
+                "capabilities": lr.get("capabilities") or {},
+                "source_url": src,
+                "checked_on": chk,
+                "verification_status": "VERIFIED" if (src and chk) else "UNVERIFIED",
+            }
+    except Exception:
+        pass
+
     return {
         "default": default_model_policy(),
         "canary": canary,

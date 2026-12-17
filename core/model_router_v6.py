@@ -19,7 +19,7 @@ import logging
 from typing import Dict, Any, Optional, List, Tuple
 from dataclasses import dataclass
 from core.model_data_firewall import model_data_firewall
-from core.model_gateway_v4 import model_gateway_v4, ModelSecurityException
+from core.ports.llm import ModelSecurityException, llm_gateway
 
 logger = logging.getLogger("zonata.model.router.v6")
 
@@ -37,9 +37,11 @@ class ModelRouteDecision:
 
 class MultiModelRouterV6:
     """
-    Policy-driven routing gate connecting AI Employees to optimal model backends.
-    Delegates authority and tier resolution through core/ports/llm.py (llm_gateway).
+    DEPRECATED / RETIRED SHIM (Prompt 04 D9).
+    Delegates authority and tier resolution through core.ports.llm.llm_gateway.
     """
+    retired: bool = True
+    replaced_by: str = "core.ports.llm.llm_gateway"
     uses_unified_gateway: bool = True
 
     PROVIDER_CATALOG = {

@@ -47,26 +47,27 @@ class OutboxDLQProcessor:
         with db.get_connection() as conn:
             cur = conn.cursor()
 
-            # Ensure outbox table exists
-            cur.execute("""
-                CREATE TABLE IF NOT EXISTS outbox_events (
-                    id TEXT PRIMARY KEY,
-                    tenant_id TEXT NOT NULL,
-                    company_id TEXT NOT NULL,
-                    topic TEXT NOT NULL,
-                    idempotency_key TEXT NOT NULL,
-                    payload TEXT NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'PENDING',
-                    attempts INTEGER NOT NULL DEFAULT 0,
-                    max_attempts INTEGER NOT NULL DEFAULT 5,
-                    last_error TEXT,
-                    next_retry_at REAL NOT NULL,
-                    locked_by TEXT,
-                    locked_until REAL,
-                    dispatched_at REAL,
-                    created_at REAL NOT NULL
-                )
-            """)
+            # Ensure outbox table exists (skip runtime DDL on PG16 least-privilege role when migrated)
+            if not (hasattr(db, "pg_tables_ready") and db.pg_tables_ready(conn, "outbox_events")):
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS outbox_events (
+                        id TEXT PRIMARY KEY,
+                        tenant_id TEXT NOT NULL,
+                        company_id TEXT NOT NULL,
+                        topic TEXT NOT NULL,
+                        idempotency_key TEXT NOT NULL,
+                        payload TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'PENDING',
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        max_attempts INTEGER NOT NULL DEFAULT 5,
+                        last_error TEXT,
+                        next_retry_at REAL NOT NULL,
+                        locked_by TEXT,
+                        locked_until REAL,
+                        dispatched_at REAL,
+                        created_at REAL NOT NULL
+                    )
+                """)
 
             # Fetch ready events
             cur.execute(

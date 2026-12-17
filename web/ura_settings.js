@@ -216,6 +216,10 @@
     savedPresets: [],
     lastError: '',
     llmTestResult: null,
+    catalogue: [],
+    evals: null,
+    catalogueMsg: '',
+    evalsMsg: '',
     storageUsage: null
   };
   var _lastContainer = null;
@@ -393,10 +397,14 @@
           C.api('/api/settings/v2/saved-presets').catch(function () { return { saved_presets: [] }; }),
           (!cc.storageUsage && isSettingsRouteActive())
             ? C.api('/api/records/folders').catch(function () { return null; })
-            : Promise.resolve(null)
+            : Promise.resolve(null),
+          C.api('/api/llm/catalogue?include_retired=1').catch(function () { return { models: [] }; }),
+          C.api('/api/llm/evaluations').catch(function () { return null; })
         ]);
-        var secRes = extraArr[0], preRes = extraArr[1], appRes = extraArr[2], enRes = extraArr[3], avRes = extraArr[4], savRes = extraArr[5], st = extraArr[6];
+        var secRes = extraArr[0], preRes = extraArr[1], appRes = extraArr[2], enRes = extraArr[3], avRes = extraArr[4], savRes = extraArr[5], st = extraArr[6], catRes = extraArr[7], evalRes = extraArr[8];
         cc.extrasLoaded = true;
+        if (catRes && Array.isArray(catRes.models)) cc.catalogue = catRes.models;
+        if (evalRes) cc.evals = evalRes;
         if (enRes && enRes.summary) cc.enforcementReport = enRes;
         if (avRes && avRes.mode) cc.antivirusStatus = avRes;
         if (savRes && Array.isArray(savRes.saved_presets)) cc.savedPresets = savRes.saved_presets;
@@ -524,6 +532,37 @@
       '</div>';
     }
     var txtVal = Array.isArray(st.value) ? st.value.join(', ') : (st.value !== undefined && st.value !== null ? String(st.value) : '');
+    if ((st.key === 'llm_model' || /^ai_model_/.test(st.key)) && cc.catalogue && cc.catalogue.length) {
+      var costModeObj = cc.byKey.ai_model_cost_mode;
+      var freeOnlyVal = !costModeObj || String(costModeObj.value || 'free_only').toLowerCase() === 'free_only';
+      var catChoices = cc.catalogue.filter(function (m) {
+        if (String(m.status || '').toUpperCase() === 'RETIRED') return false;
+        if (freeOnlyVal && !m.is_free && m.model_id !== 'openrouter/free') return false;
+        return true;
+      }).slice(0, 60);
+      var inList = catChoices.some(function (m) { return m.model_id === txtVal; });
+      var retiredMatch = cc.catalogue.find(function (m) {
+        return m.model_id === txtVal && String(m.status || '').toUpperCase() === 'RETIRED';
+      });
+      var modelOpts = catChoices.map(function (m) {
+        var tag = m.is_free ? ' [free]' : '';
+        var ctxTag = m.context_length ? ' (' + Math.round(m.context_length / 1000) + 'k)' : '';
+        return '<option value="' + esc(m.model_id) + '"' + (txtVal === m.model_id ? ' selected' : '') + '>' + esc(m.model_id + tag + ctxTag) + '</option>';
+      }).join('');
+      if (txtVal && !inList) {
+        modelOpts = '<option value="' + esc(txtVal) + '" selected>' + esc(txtVal) + (retiredMatch ? ' [RETIRED]' : ' [custom]') + '</option>' + modelOpts;
+      }
+      return '<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end;">' +
+        '<select class="ura-select" aria-label="' + esc(st.label) + ' picker" data-cc-select="' + esc(st.key) + '" style="max-width:260px;">' +
+          modelOpts +
+        '</select>' +
+        (retiredMatch ? '<span class="ura-badge" style="color:var(--ura-red);">RETIRED from provider catalogue</span>' : '') +
+        '<div style="display:flex;gap:6px;align-items:center;">' +
+          '<input class="ura-input" type="text" value="' + esc(txtVal) + '" aria-label="' + esc(st.label) + '" data-cc-input="' + esc(st.key) + '" data-is-list="0" style="max-width:190px;">' +
+          '<button type="button" class="ura-btn small" data-cc-save="' + esc(st.key) + '">Save</button>' +
+        '</div>' +
+      '</div>';
+    }
     return '<div style="display:flex;gap:6px;align-items:center;">' +
       '<input class="ura-input" type="text" value="' + esc(txtVal) + '" aria-label="' + esc(st.label) + '" data-cc-input="' + esc(st.key) + '" data-is-list="' + (st.type === 'multiselect' ? '1' : '0') + '" style="max-width:210px;">' +
       '<button type="button" class="ura-btn small" data-cc-save="' + esc(st.key) + '">Save</button>' +
@@ -684,6 +723,28 @@
           ' · Remaining quota: ' + esc(cc.llmTestResult.remaining_quota ? JSON.stringify(cc.llmTestResult.remaining_quota) : 'Not reported by provider') +
           '</span></div>'
       : '';
+    var catActiveCount = (cc.catalogue || []).filter(function (m) { return String(m.status || '').toUpperCase() !== 'RETIRED'; }).length;
+    var catFreeCount = (cc.catalogue || []).filter(function (m) { return String(m.status || '').toUpperCase() !== 'RETIRED' && m.is_free; }).length;
+    var evalScores = (cc.evals && Array.isArray(cc.evals.scores)) ? cc.evals.scores : [];
+    var dataClassVal = (cc.byKey.ai_tenant_data_class && cc.byKey.ai_tenant_data_class.value) || 'TEST';
+    var gatewayPanelHtml = '<div style="margin-top:10px;padding:10px;border:1px solid var(--ura-line-2);border-radius:10px;background:var(--ura-bg-2);">' +
+      '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">' +
+        '<div style="font-size:12.5px;"><b>LLM Gateway &amp; Live Catalogue:</b> ' +
+          esc(String(catActiveCount)) + ' active models (' + esc(String(catFreeCount)) + ' free) · ' +
+          'Data class: <b>' + esc(String(dataClassVal)) + '</b> · ' +
+          'Eval: ' + (evalScores.length ? ('Recommended: <b>' + esc(cc.evals.recommended_model || evalScores[0].model_id) + '</b> (' + esc(String(evalScores.length)) + ' scored)') : '<span>Not evaluated yet</span>') +
+        '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+          '<button type="button" class="ura-btn small" data-cc-catalogue-sync="1">' + icon('refresh-cw') + 'Refresh model catalogue</button>' +
+          '<button type="button" class="ura-btn small" data-cc-eval-models="1">' + icon('badge') + 'Evaluate free models</button>' +
+        '</div>' +
+      '</div>' +
+      '<div style="margin-top:6px;font-size:12px;color:var(--ura-fg-2);">' +
+        'Free models are for testing (data class <b>TEST</b>). For real company data (<b>REAL</b>), select a local model (Ollama) or a paid provider with a no-training policy.' +
+      '</div>' +
+      (cc.catalogueMsg ? '<div style="margin-top:4px;font-size:12px;color:var(--ura-blue);">' + esc(cc.catalogueMsg) + '</div>' : '') +
+      (cc.evalsMsg ? '<div style="margin-top:4px;font-size:12px;color:var(--ura-blue);">' + esc(cc.evalsMsg) + '</div>' : '') +
+    '</div>';
     var savedHtml = '<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--ura-line-2);">' +
       '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px;">' +
         '<b style="font-size:12.5px;">Saved Presets:</b>' +
@@ -713,6 +774,7 @@
         '</div>' +
       '</div>' +
       llmHtml +
+      gatewayPanelHtml +
       '<div class="ura-cc-preset-wrap"><table class="ura-cc-preset-table"><thead><tr><th>Control</th><th>Low</th><th>Medium</th><th>High</th></tr></thead><tbody>' +
         tableRows.map(function (r) {
           return '<tr><td><b>' + esc(r.control) + '</b></td><td>' + esc(String(r.low)) + '</td><td>' + esc(String(r.medium)) + '</td><td>' + esc(String(r.high)) + '</td></tr>';
@@ -884,9 +946,14 @@
     }
     cc.activeSection = sectionId;
 
-    var appliedCount = cc.values.filter(function (v) { return !!v.enforced; }).length;
-    var notAppliedCount = cc.values.filter(function (v) { return !v.enforced && v.status !== 'action' && v.status !== 'hidden' && !v.locked_by_platform; }).length;
-    var totalVisible = cc.values.length || SET.length;
+    var erSum = (cc.enforcementReport && cc.enforcementReport.summary) || null;
+    var appliedCount = erSum
+      ? Number(erSum.enforced_count || 0)
+      : cc.values.filter(function (v) { return !!v.enforced || !!v.locked_by_platform; }).length;
+    var notAppliedCount = erSum
+      ? Number(erSum.not_applied_count || 0)
+      : cc.values.filter(function (v) { return !v.enforced && v.status !== 'action' && v.status !== 'hidden' && !v.locked_by_platform; }).length;
+    var totalVisible = erSum ? Number(erSum.total_count || 0) : (cc.values.length || SET.length);
 
     var navHtml = sections.length
       ? sections.map(function (sec) {
@@ -1200,6 +1267,40 @@
         C.api('/api/llm/test', { method: 'POST', body: { one_token: true } })
           .then(function (res) { cc.llmTestResult = res; render(container, cc.activeSection); })
           .catch(function (err) { cc.llmTestResult = { ok: false, error: err.message }; render(container, cc.activeSection); });
+        return;
+      }
+      if (e.target.closest('[data-cc-catalogue-sync]')) {
+        cc.catalogueMsg = 'Syncing provider model catalogue…';
+        render(container, cc.activeSection);
+        C.api('/api/llm/catalogue/sync', { method: 'POST', body: {} })
+          .then(function (res) {
+            var retCount = Array.isArray(res.retired_models) ? res.retired_models.length : (res.retired_count || 0);
+            cc.catalogueMsg = 'Synced ' + String(res.synced_count || 0) + ' models (' + String(retCount) + ' retired).';
+            C.toast(cc.catalogueMsg, 'success');
+            loadServerState(true);
+          })
+          .catch(function (err) {
+            cc.catalogueMsg = 'Sync failed: ' + (err.message || 'Provider unavailable');
+            C.toast(cc.catalogueMsg, 'error');
+            render(container, cc.activeSection);
+          });
+        return;
+      }
+      if (e.target.closest('[data-cc-eval-models]')) {
+        cc.evalsMsg = 'Running golden-set evaluation on free models…';
+        render(container, cc.activeSection);
+        C.api('/api/llm/evaluate', { method: 'POST', body: { task_class: 'chat' } })
+          .then(function (res) {
+            cc.evals = res;
+            cc.evalsMsg = res.recommended_model ? ('Evaluated. Recommended: ' + res.recommended_model) : 'Evaluation complete.';
+            C.toast(cc.evalsMsg, 'success');
+            loadServerState(true);
+          })
+          .catch(function (err) {
+            cc.evalsMsg = 'Evaluation failed: ' + (err.message || 'Model unavailable');
+            C.toast(cc.evalsMsg, 'error');
+            render(container, cc.activeSection);
+          });
         return;
       }
       var expBtn = e.target.closest('[data-cc-export]');

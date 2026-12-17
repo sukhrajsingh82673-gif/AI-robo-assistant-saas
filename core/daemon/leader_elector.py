@@ -32,15 +32,16 @@ class LeaderElector:
         with db.get_connection() as conn:
             cur = conn.cursor()
 
-            # Ensure table exists
-            cur.execute("""
-                CREATE TABLE IF NOT EXISTS scheduler_leader_leases (
-                    lease_key TEXT PRIMARY KEY,
-                    leader_node_id TEXT NOT NULL,
-                    heartbeat_at REAL NOT NULL,
-                    expires_at REAL NOT NULL
-                )
-            """)
+            # Ensure table exists (skip runtime DDL on PG16 least-privilege role when migrated)
+            if not (hasattr(db, "pg_tables_ready") and db.pg_tables_ready(conn, "scheduler_leader_leases")):
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS scheduler_leader_leases (
+                        lease_key TEXT PRIMARY KEY,
+                        leader_node_id TEXT NOT NULL,
+                        heartbeat_at REAL NOT NULL,
+                        expires_at REAL NOT NULL
+                    )
+                """)
 
             # Fetch existing lease
             cur.execute("SELECT leader_node_id, expires_at FROM scheduler_leader_leases WHERE lease_key = ?", (self.lease_key,))

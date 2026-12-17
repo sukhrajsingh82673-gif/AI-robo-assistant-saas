@@ -45,11 +45,13 @@ def _provider_key(provider: str, env: Dict[str, str]) -> Optional[str]:
 
 def _local_base(provider: str, env: Dict[str, str]) -> Optional[str]:
     return {
+        "openrouter": env.get("OPENROUTER_BASE_URL") or "https://openrouter.ai/api/v1",
         "ollama": env.get("OLLAMA_BASE_URL") or env.get("OLLAMA_HOST"),
         "vllm": env.get("VLLM_BASE_URL"),
         "llamacpp": env.get("LLAMACPP_BASE_URL"),
         "local": env.get("LOCAL_LLM_BASE_URL"),
         "openai_compatible": env.get("ZONATA_OPENAI_COMPAT_BASE_URL")
+        or env.get("OPENAI_COMPATIBLE_API_URL")
         or env.get("OPENAI_COMPATIBLE_BASE_URL"),
     }.get(provider)
 

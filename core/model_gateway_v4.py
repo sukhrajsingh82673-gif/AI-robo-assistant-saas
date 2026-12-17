@@ -18,12 +18,9 @@ from typing import Dict, Any, Optional, List, Tuple
 from dataclasses import dataclass
 from core.database_engine import engine, WorkloadType
 from core.model_data_firewall import model_data_firewall, FirewallInspectionResult
+from core.ports.llm import ModelSecurityException, llm_gateway
 
 logger = logging.getLogger("zonata.model.gateway.v4")
-
-class ModelSecurityException(PermissionError):
-    """Raised when an AI prompt violates tenant model policy or DLP boundaries."""
-    pass
 
 @dataclass
 class ModelSpec:
@@ -49,9 +46,11 @@ class ModelResponse:
 
 class ModelGatewayV4:
     """
-    Enterprise Central AI Model Gateway.
-    Thin policy-preserving adapter delegating authority checks and routing to core/ports/llm.py.
+    DEPRECATED / RETIRED SHIM (Prompt 04 D9).
+    Delegates authority checks and routing to core.ports.llm.llm_gateway.
     """
+    retired: bool = True
+    replaced_by: str = "core.ports.llm.llm_gateway"
     uses_unified_gateway: bool = True
 
     MODELS: Dict[str, ModelSpec] = {

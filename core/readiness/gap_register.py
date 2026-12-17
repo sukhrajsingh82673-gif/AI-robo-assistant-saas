@@ -816,6 +816,24 @@ def _parse_prompt03_truth_gaps(root: str) -> List[GapRow]:
             blocking_reason="Rule 85 independent-review intent is not met when author and reviewer are the same tool.",
             target_date="2026-12-31",
         ),
+        GapRow(
+            item="docker_staging:test_11_production_refuses_unintended_sqlite_fallback",
+            category="ci_hygiene",
+            source=".github/workflows/docker_staging_qualification.yml",
+            status="PARTIAL",
+            clearing_action=(
+                "Clear ZONATA_DB_DIALECT alongside DATABASE_URL in "
+                "tests/test_clean_production_mode.py step 5 so staging fallback verification matches "
+                "isolated local execution (1 passed). Pre-existing before PR #59 (run 49759721426 on 1a09b9b)."
+            ),
+            owner="owner",
+            blocking=False,
+            blocking_reason=(
+                "Docker Staging workflow exports ZONATA_DB_DIALECT=postgresql while test step 5 only pops "
+                "DATABASE_URL; production fail-closed guard passes in isolation (1 passed)."
+            ),
+            target_date="2026-12-31",
+        ),
     ])
     return rows
 

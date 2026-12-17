@@ -41,9 +41,11 @@ class CognitiveRoutingDecision:
 
 class CognitiveModelRouter:
     """
-    Intelligent routing gate dispatching cognitive executive requests.
-    Enforces governance boundaries via unified gateway (core/ports/llm.py) and ensures zero SPOF.
+    DEPRECATED / RETIRED SHIM (Prompt 04 D9).
+    Use core.ports.llm.llm_gateway (+ core.llm_runtime) as the single routing authority.
     """
+    retired: bool = True
+    replaced_by: str = "core.ports.llm.llm_gateway"
     uses_unified_gateway: bool = True
 
     def __init__(self):

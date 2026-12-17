@@ -32,6 +32,29 @@ from core.llm.budget import llm_budget_manager, BudgetExhaustionError
 from core.llm.policy import tenant_model_policy, DataPolicyViolationError
 from core.llm.prompts import prompt_registry, wrap_untrusted_content
 from core.llm.typed_output import parse_and_validate, LLMOutputValidationError
+from core.llm.openrouter_facts import OPENROUTER_FACTS, PROVIDER_CONFIDENTIALITY_DEFAULTS
+from core.llm.rate_limit import redact_secret_values
+
+RETIRED_ROUTERS: Tuple[str, ...] = (
+    "core.model_gateway",
+    "core.model_gateway_v4",
+    "core.model_router_v6",
+    "core.cognitive_model_router",
+)
+
+
+class ModelSecurityException(PermissionError):
+    """Raised when prompt or model dispatch violates DLP/firewall policy."""
+
+
+class QuotaExhaustedError(RuntimeError):
+    """Raised when upstream returns 429 or free-tier quota is exhausted."""
+
+    def __init__(self, message: str, *, retry_after: Optional[float] = None, reset_at: Optional[float] = None):
+        super().__init__(message)
+        self.code = "FREE_QUOTA_EXHAUSTED"
+        self.retry_after = retry_after
+        self.reset_at = reset_at  # Never invented; None unless upstream explicitly provides one.
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -238,7 +261,13 @@ class LLMGatewayPort(Port):
             if not resolved_base:
                 return []
             self.validate_endpoint_policy(resolved_base)
-            key = api_key or os.environ.get("ZONATA_OPENAI_COMPAT_API_KEY") or os.environ.get("OPENAI_API_KEY") or ""
+            key = (
+                api_key
+                or os.environ.get("OPENROUTER_API_KEY")
+                or os.environ.get("ZONATA_OPENAI_COMPAT_API_KEY")
+                or os.environ.get("OPENAI_API_KEY")
+                or ""
+            )
             if key:
                 self.validate_credential_material(p, key)
                 req_headers["Authorization"] = f"Bearer {key}"
@@ -381,6 +410,271 @@ class LLMGatewayPort(Port):
         in_cost = (input_tokens * rates[0]) // 1000
         out_cost = (output_tokens * rates[1]) // 1000
         return max(0, in_cost + out_cost)
+
+    @staticmethod
+    def seal_firewall_refusal(
+        *,
+        tenant_id: str,
+        company_id: str,
+        provider: str,
+        model: str,
+        data_class: str,
+        reason: str,
+        actor_id: str = "system:data_class_firewall",
+    ) -> Optional[str]:
+        """Persist an immutable refusal event to the tenant EvidenceLedger when REAL data hits a free/non-confidential model."""
+        try:
+            from core.tenancy import get_ledger
+
+            ledger = get_ledger(tenant_id or "tnt_primary")
+            pkg = ledger.seal_evidence(
+                action_id="LLM_DATA_CLASS_FIREWALL_BLOCK",
+                mission_id=f"fw_block_{uuid.uuid4().hex[:10]}",
+                agent_id=actor_id,
+                verifications=[],
+                metadata={
+                    "tenant_id": tenant_id or "tnt_primary",
+                    "company_id": company_id or "comp_primary",
+                    "action_type": "LLM_DATA_CLASS_FIREWALL_BLOCK",
+                    "data_class": data_class,
+                    "provider": provider,
+                    "model": model,
+                    "reason": reason,
+                    "blocked_setting": "ai_tenant_data_class",
+                },
+            )
+            return getattr(pkg, "evidence_id", None) or getattr(pkg, "merkle_hash", None)
+        except Exception:
+            return None
+
+    @classmethod
+    def enforce_data_class_firewall(
+        cls,
+        *,
+        tenant_id: str,
+        company_id: str,
+        provider: str,
+        model: str,
+        data_class: str = "TEST",
+        zero_retention: bool = False,
+        actor_id: str = "system:data_class_firewall",
+    ) -> None:
+        """Refuse REAL tenant data on free or non-confidential models and log to EvidenceLedger."""
+        dc = str(data_class or "TEST").strip().upper()
+        p_norm = str(provider or "").strip().lower()
+        m_low = str(model or "").strip().lower()
+        if dc != "REAL":
+            return
+
+        from core.settings.presets import is_paid_model
+
+        conf = PROVIDER_CONFIDENTIALITY_DEFAULTS.get(
+            p_norm,
+            {"confidentiality_tier": "NON_CONFIDENTIAL", "allows_real_data": False},
+        )
+        is_free_variant = (not is_paid_model(p_norm, m_low) and p_norm not in ("ollama", "local", "vllm", "llamacpp")) or ":free" in m_low or m_low == "openrouter/free"
+        is_non_confidential = conf.get("confidentiality_tier") == "NON_CONFIDENTIAL"
+        is_local = p_norm in ("ollama", "local", "vllm", "llamacpp")
+
+        if not is_local and (is_free_variant or is_non_confidential or (zero_retention and p_norm in ("embedded_free", "openrouter_free", "openrouter", "gemini_free", "groq_free"))):
+            reason = (
+                "DATA_CLASS_POLICY_BLOCKED: Free or non-confidential models cannot process REAL company data. "
+                "Update 'ai_tenant_data_class' to 'TEST' for synthetic testing, or configure a local Ollama model "
+                "or paid zero-retention provider."
+            )
+            cls.seal_firewall_refusal(
+                tenant_id=tenant_id,
+                company_id=company_id,
+                provider=provider,
+                model=model,
+                data_class=dc,
+                reason=reason,
+                actor_id=actor_id,
+            )
+            raise DataPolicyViolationError(reason)
+
+    def dispatch_http_completion(
+        self,
+        *,
+        provider: str,
+        model: str,
+        messages: List[Dict[str, str]],
+        api_key: str = "",
+        base_url: str = "",
+        max_tokens: int = 1000,
+        temperature: float = 0.0,
+        timeout: float = 30.0,
+        max_429_retries: int = 2,
+        extra_headers: Optional[Dict[str, str]] = None,
+        reasoning_effort: Optional[str] = None,
+    ) -> Tuple[str, Dict[str, Any]]:
+        """Single HTTP completion dispatcher for all LLM providers with 429 Retry-After + jitter backoff."""
+        p_clean = str(provider or "").strip().lower()
+        if api_key:
+            self.validate_credential_material(p_clean, api_key)
+        if base_url:
+            self.validate_endpoint_policy(base_url)
+
+        def _post_with_429_backoff(url: str, payload: Dict[str, Any], headers: Dict[str, str]) -> Tuple[Dict[str, Any], Dict[str, str]]:
+            attempts = max(1, int(max_429_retries or 0) + 1)
+            for idx in range(attempts):
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers=headers,
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=timeout) as resp:
+                        raw = resp.read().decode("utf-8", "replace")
+                        hdrs = {k.lower(): v for k, v in (resp.headers.items() if resp.headers else [])}
+                        return json.loads(raw), hdrs
+                except urllib.error.HTTPError as exc:
+                    err_body = ""
+                    try:
+                        err_body = exc.read().decode("utf-8", "replace")
+                    except Exception:
+                        err_body = str(exc)
+                    err_clean = redact_secret_values(err_body, api_key)
+                    if exc.code == 429:
+                        ra_raw = exc.headers.get("Retry-After") if exc.headers else None
+                        ra_val: Optional[float] = None
+                        if ra_raw is not None:
+                            try:
+                                ra_val = max(0.0, float(str(ra_raw).strip()))
+                            except ValueError:
+                                ra_val = None
+                        if idx + 1 < attempts:
+                            wait_s = min(ra_val, 2.0) if ra_val is not None else min(0.15 * (idx + 1) + random.uniform(0.02, 0.12), 1.0)
+                            if wait_s > 0:
+                                time.sleep(wait_s)
+                            continue
+                        raise QuotaExhaustedError(
+                            f"FREE_QUOTA_EXHAUSTED: Upstream HTTP 429 ({err_clean[:160]})",
+                            retry_after=ra_val,
+                            reset_at=None,
+                        )
+                    raise RuntimeError(f"HTTP_{exc.code}: {err_clean[:200]}")
+
+        if p_clean == "ollama":
+            url = (base_url or "http://127.0.0.1:11434").rstrip("/") + "/api/chat"
+            payload = {
+                "model": model,
+                "messages": messages,
+                "stream": False,
+                "options": {"temperature": temperature, "num_predict": max_tokens},
+            }
+            data, _ = _post_with_429_backoff(url, payload, {"Content-Type": "application/json"})
+            text = str((data.get("message") or {}).get("content") or data.get("response") or "")
+            return text, {
+                "prompt_tokens": int(data.get("prompt_eval_count", 0) or 0),
+                "completion_tokens": int(data.get("eval_count", 0) or 0),
+                "thinking_tokens": 0,
+            }
+
+        if p_clean in ("gemini_free", "gemini", "google"):
+            if not str(api_key or "").strip():
+                raise RuntimeError("GEMINI_KEY_MISSING")
+            b_url = (base_url or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
+            sys_parts = [m["content"] for m in messages if m.get("role") == "system"]
+            user_text = "\n\n".join(m["content"] for m in messages if m.get("role") != "system")
+            url = f"{b_url}/models/{model}:generateContent?key={api_key.strip()}"
+            payload = {
+                "contents": [{"parts": [{"text": user_text}]}],
+                "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens},
+            }
+            if sys_parts:
+                payload["systemInstruction"] = {"parts": [{"text": "\n".join(sys_parts)}]}
+            data, _ = _post_with_429_backoff(url, payload, {"Content-Type": "application/json"})
+            cands = data.get("candidates") or []
+            parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+            text = "".join(str(p.get("text") or "") for p in parts)
+            um = data.get("usageMetadata") or {}
+            return text, {
+                "prompt_tokens": int(um.get("promptTokenCount", 0) or 0),
+                "completion_tokens": int(um.get("candidatesTokenCount", 0) or 0),
+                "thinking_tokens": int(um.get("thoughtsTokenCount", 0) or 0),
+            }
+
+        if p_clean == "anthropic":
+            if not str(api_key or "").strip():
+                raise RuntimeError("ANTHROPIC_KEY_MISSING")
+            b_url = (base_url or "https://api.anthropic.com").rstrip("/")
+            url = f"{b_url}/v1/messages" if not b_url.endswith("/v1/messages") else b_url
+            sys_msgs = [m["content"] for m in messages if m.get("role") == "system"]
+            non_sys = [m for m in messages if m.get("role") != "system"] or [{"role": "user", "content": ""}]
+            payload: Dict[str, Any] = {
+                "model": model,
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+                "messages": non_sys,
+            }
+            if sys_msgs:
+                payload["system"] = "\n".join(sys_msgs)
+            headers = {
+                "x-api-key": api_key.strip(),
+                "anthropic-version": "2023-06-01",
+                "Content-Type": "application/json",
+            }
+            data, _ = _post_with_429_backoff(url, payload, headers)
+            blocks = data.get("content") or []
+            text = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+            um = data.get("usage") or {}
+            return text, {
+                "prompt_tokens": int(um.get("input_tokens", 0) or 0),
+                "completion_tokens": int(um.get("output_tokens", 0) or 0),
+                "thinking_tokens": 0,
+            }
+
+        if p_clean in ("openrouter", "openrouter_free", "openai", "xai", "groq_free", "openai_compatible", "embedded_free", "vllm", "llamacpp", "local"):
+            b_url = str(base_url or "").strip().rstrip("/")
+            if p_clean in ("openrouter", "openrouter_free") and not b_url:
+                b_url = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+            elif p_clean == "groq_free" and not b_url:
+                b_url = "https://api.groq.com/openai/v1"
+            elif p_clean == "embedded_free" and not b_url:
+                b_url = "https://text.pollinations.ai/openai"
+            if not b_url:
+                raise RuntimeError(f"Base URL not configured for provider '{p_clean}'")
+            if p_clean in ("openrouter", "openrouter_free", "openai", "xai", "groq_free") and not str(api_key or "").strip():
+                raise RuntimeError(f"API key not configured for provider '{p_clean}'")
+            self.validate_endpoint_policy(b_url)
+            url = b_url if b_url.endswith("/chat/completions") else f"{b_url}/chat/completions"
+            payload = {
+                "model": model,
+                "messages": messages,
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+            }
+            if reasoning_effort and p_clean in ("openrouter", "openrouter_free"):
+                payload["reasoning"] = {"effort": reasoning_effort}
+            headers = {"Content-Type": "application/json"}
+            if str(api_key or "").strip():
+                headers["Authorization"] = f"Bearer {api_key.strip()}"
+            if p_clean in ("openrouter", "openrouter_free") and extra_headers:
+                for hk, hv in extra_headers.items():
+                    if hv:
+                        headers[hk] = str(hv)
+            data, resp_hdrs = _post_with_429_backoff(url, payload, headers)
+            choices = data.get("choices") or []
+            msg = (choices[0].get("message") or {}) if choices else {}
+            text = str(msg.get("content") or "")
+            usage = dict(data.get("usage") or {})
+            details = usage.get("completion_tokens_details") if isinstance(usage.get("completion_tokens_details"), dict) else {}
+            thinking_tok = int(details.get("reasoning_tokens") or usage.get("reasoning_tokens") or 0)
+            quota: Dict[str, Any] = {}
+            for qk in ("x-ratelimit-remaining-tokens", "x-ratelimit-remaining-requests", "x-ratelimit-limit-requests"):
+                if qk in resp_hdrs:
+                    quota[qk] = resp_hdrs[qk]
+            return text, {
+                "prompt_tokens": int(usage.get("prompt_tokens", 0) or 0),
+                "completion_tokens": int(usage.get("completion_tokens", 0) or 0),
+                "thinking_tokens": thinking_tok,
+                "remaining_quota": quota or None,
+                "finish_reason": choices[0].get("finish_reason") if choices else None,
+            }
+
+        raise RuntimeError(f"Unsupported LLM provider '{provider}'")
 
     def _dispatch_raw(
         self,
@@ -649,6 +943,14 @@ class LLMGatewayPort(Port):
                 continue
 
             try:
+                dc = os.environ.get("ZONATA_TENANT_DATA_CLASS", "TEST")
+                self.enforce_data_class_firewall(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    provider=provider,
+                    model=model,
+                    data_class=dc,
+                )
                 tenant_model_policy.validate_dispatch(
                     tenant_id=tenant_id,
                     company_id=company_id,
@@ -1068,6 +1370,16 @@ class LLMGatewayPort(Port):
                 "circuit_status": self._get_circuit(primary_p).state
             }
         )
+
+    @classmethod
+    def routing_authority_report(cls) -> Dict[str, Any]:
+        return {
+            "authority": "core.ports.llm.llm_gateway",
+            "facade": "core.llm_runtime.llm_runtime",
+            "retired_routers": list(RETIRED_ROUTERS),
+            "supported_providers": list(cls.SUPPORTED_PROVIDERS),
+            "checked_on": OPENROUTER_FACTS["checked_on"],
+        }
 
 
 # Global instance & registration

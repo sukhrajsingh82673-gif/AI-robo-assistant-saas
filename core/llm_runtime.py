@@ -42,7 +42,15 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Type
+
+from core.llm.openrouter_facts import OPENROUTER_FACTS
+from core.llm.rate_limit import (
+    consume_rate_slot,
+    enqueue_deferred_chat,
+    redact_secret_values,
+)
+from core.llm.typed_output import LLMOutputValidationError, parse_and_validate
 
 DEFAULT_OLLAMA_BASE = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL = "qwen2.5:1.5b"
@@ -52,9 +60,47 @@ DEFAULT_GEMINI_MODEL = "gemini-2.0-flash"
 DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
 DEFAULT_OPENROUTER_MODEL = "meta-llama/llama-3.3-70b-instruct:free"
 
+_PRIMARY_PROVIDER_ALIASES = {
+    "embedded free (zero-config)": "embedded_free",
+    "local self-hosted (ollama / vllm)": "ollama",
+    "google ai studio (free tier)": "gemini_free",
+    "groq (free tier)": "groq_free",
+    "openrouter (free models)": "openrouter_free",
+    "custom openai-compatible endpoint": "openai_compatible",
+}
+
 _NON_CHAT_MARKERS = (
     "••", "REPLACE_WITH", "your-api-key", "changeme", "example",
 )
+
+
+def is_openrouter_free_model_id(model_id: str) -> bool:
+    """True only for `:free` variants or the `openrouter/free` router."""
+    m = str(model_id or "").strip().lower()
+    if not m:
+        return False
+    return m == OPENROUTER_FACTS["free_models_router_id"] or m.endswith(OPENROUTER_FACTS["free_variant_suffix"])
+
+
+def filter_free_only_models(models: List[str], provider: str = "openrouter_free") -> List[str]:
+    """Strictly filter fallback/model candidates to free-only models (D3 guard)."""
+    from core.settings.presets import is_paid_model
+
+    p_low = str(provider or "").strip().lower()
+    out: List[str] = []
+    seen = set()
+    for raw in models or []:
+        m = str(raw or "").strip()
+        if not m or m in seen:
+            continue
+        if p_low.startswith("openrouter"):
+            if not is_openrouter_free_model_id(m):
+                continue
+        elif is_paid_model(p_low, m):
+            continue
+        seen.add(m)
+        out.append(m)
+    return out
 
 
 @dataclass
@@ -75,10 +121,18 @@ class LLMResult:
     downgrade_reason: str = ""
     remaining_quota: Optional[Dict[str, Any]] = None
     code: Optional[str] = None
+    thinking_tokens: int = 0
+    thinking_budget: int = 0
+    thinking_stages: List[str] = field(default_factory=list)
+    thinking_skipped_reason: str = ""
+    queued: bool = False
+    queue_id: Optional[str] = None
+    status: str = ""
+    reset_at: Optional[float] = None
 
     @property
     def ok(self) -> bool:
-        return (not self.degraded) and (not self.error) and bool(self.content)
+        return (not self.degraded) and (not self.error) and (bool(self.content) or self.queued)
 
     def as_dict(self) -> Dict[str, Any]:
         return {
@@ -98,6 +152,14 @@ class LLMResult:
             "remaining_quota": self.remaining_quota,
             "finish_reason": self.finish_reason,
             "attempts": self.attempts,
+            "thinking_tokens": self.thinking_tokens,
+            "thinking_budget": self.thinking_budget,
+            "thinking_stages": self.thinking_stages,
+            "thinking_skipped_reason": self.thinking_skipped_reason,
+            "queued": self.queued,
+            "queue_id": self.queue_id,
+            "status": self.status,
+            "reset_at": self.reset_at,
         }
 
 
@@ -245,6 +307,7 @@ class LLMRuntime:
         department_id: Optional[str] = None,
         agent_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        conn: Optional[Any] = None,
     ) -> Any:
         from core.settings.errors import SettingsLookupError
 
@@ -271,6 +334,7 @@ class LLMRuntime:
                 agent_id=agent_id,
                 user_id=user_id,
                 default=None,
+                conn=conn,
             )
             if val is not None:
                 return val
@@ -318,62 +382,83 @@ class LLMRuntime:
             "provider_secrets": {},
         }
         try:
-            def eff(key: str, default: Any = None) -> Any:
-                return self._v2_eff(
-                    key,
-                    default,
-                    tenant_id=tenant_id,
-                    company_id=company_id,
-                    department_id=department_id,
-                    agent_id=agent_id,
-                    user_id=user_id,
-                )
-
-            cfg["provider"] = str(eff("llm_provider", eff("ai_primary_provider", cfg["provider"])) or cfg["provider"]).strip()
-            cfg["fallback_provider"] = str(eff("ai_fallback_provider", "") or "").strip()
-            cfg["model"] = str(eff("llm_model", cfg["model"]) or cfg["model"]).strip()
-            cfg["base_url"] = str(eff("llm_base_url", cfg["base_url"]) or cfg["base_url"]).strip()
-            key = eff("llm_api_key", cfg["api_key"])
-            cfg["api_key"] = key if _is_real_secret(key) else cfg["api_key"]
-            cfg["temperature"] = float(eff("agent_creativity_level", eff("llm_temperature", cfg["temperature"])))
-            cfg["max_tokens"] = int(eff("llm_max_tokens", cfg["max_tokens"]))
-            cfg["max_input_tokens"] = int(eff("ai_max_input_tokens_per_request", cfg["max_input_tokens"]))
-            cfg["timeout"] = float(eff("llm_timeout_seconds", eff("ai_request_timeout_seconds", cfg["timeout"])))
-            cfg["retries"] = int(eff("llm_provider_retries", eff("ai_circuit_breaker_retries", cfg["retries"])))
-            cfg["cost_mode"] = str(eff("ai_model_cost_mode", "free_only") or "free_only").strip().lower()
-            cfg["data_class"] = str(eff("ai_tenant_data_class", "TEST") or "TEST").strip().upper()
-            cfg["zero_retention"] = bool(eff("priv_ai_training_zero_retention", False))
-            cfg["prompt_injection_guard"] = bool(eff("ai_prompt_injection_guard", True))
-            cfg["cost_cap_per_turn_usd"] = float(eff("ai_cost_cap_per_turn_usd", 2.5) or 2.5)
-            cfg["reasoning_depth"] = str(eff("ai_reasoning_depth", "standard") or "standard")
-            cfg["enabled"] = bool(eff("ai_master_enablement", True))
-            cfg["provider_enabled"] = {
-                "openrouter": bool(eff("ai_openrouter_enabled", False)),
-                "gemini": bool(eff("ai_gemini_enabled", False)),
-                "openai_compatible": bool(eff("ai_openai_compatible_enabled", False)),
-                "anthropic": bool(eff("ai_anthropic_enabled", False)),
-                "ollama": bool(eff("ai_ollama_enabled", True)),
-            }
-            if not cfg["base_url"]:
-                if cfg["provider"].startswith("ollama"):
-                    cfg["base_url"] = str(eff("ai_ollama_base_url", DEFAULT_OLLAMA_BASE) or DEFAULT_OLLAMA_BASE)
-                elif cfg["provider"].startswith("openrouter"):
-                    cfg["base_url"] = str(eff("ai_openrouter_base_url", "https://openrouter.ai/api/v1") or "")
+            from core.db import tenant_scope
             from core.settings.service import settings_v2_service
-            for sec_name in (
-                "llm_api_key",
-                "ai_openrouter_api_key",
-                "ai_openai_compatible_api_key",
-                "ai_anthropic_api_key",
-                "ai_gemini_api_token",
-            ):
-                dec = settings_v2_service.resolve_runtime_secret(
-                    sec_name, tenant_id=tenant_id, company_id=company_id
-                )
-                if dec:
-                    cfg["provider_secrets"][sec_name] = dec
-            if not cfg["api_key"] and cfg["provider_secrets"].get("llm_api_key"):
-                cfg["api_key"] = cfg["provider_secrets"]["llm_api_key"]
+
+            with tenant_scope(tenant_id or "tnt_primary", company_id or "comp_primary"):
+                with settings_v2_service._use_conn() as shared_conn:
+                    def eff(key: str, default: Any = None) -> Any:
+                        return self._v2_eff(
+                            key,
+                            default,
+                            tenant_id=tenant_id,
+                            company_id=company_id,
+                            department_id=department_id,
+                            agent_id=agent_id,
+                            user_id=user_id,
+                            conn=shared_conn,
+                        )
+
+                    raw_llm_prov = str(eff("llm_provider", "") or "").strip()
+                    raw_primary_prov = str(eff("ai_primary_provider", cfg["provider"]) or cfg["provider"]).strip()
+                    mapped_primary = _PRIMARY_PROVIDER_ALIASES.get(raw_primary_prov.lower(), raw_primary_prov)
+                    if (not raw_llm_prov) or (raw_llm_prov == "embedded_free" and raw_primary_prov and raw_primary_prov != "Embedded Free (zero-config)"):
+                        cfg["provider"] = mapped_primary or cfg["provider"]
+                    else:
+                        cfg["provider"] = raw_llm_prov
+                    cfg["fallback_provider"] = str(eff("ai_fallback_provider", "") or "").strip()
+                    cfg["model"] = str(eff("llm_model", cfg["model"]) or cfg["model"]).strip()
+                    cfg["base_url"] = str(eff("llm_base_url", cfg["base_url"]) or cfg["base_url"]).strip()
+                    key = eff("llm_api_key", cfg["api_key"])
+                    cfg["api_key"] = key if _is_real_secret(key) else cfg["api_key"]
+                    cfg["temperature"] = float(eff("agent_creativity_level", eff("llm_temperature", cfg["temperature"])))
+                    cfg["max_tokens"] = int(eff("llm_max_tokens", cfg["max_tokens"]))
+                    cfg["max_input_tokens"] = int(eff("ai_max_input_tokens_per_request", cfg["max_input_tokens"]))
+                    cfg["timeout"] = float(eff("llm_timeout_seconds", eff("ai_request_timeout_seconds", cfg["timeout"])))
+                    cfg["retries"] = int(eff("llm_provider_retries", eff("ai_circuit_breaker_retries", cfg["retries"])))
+                    cfg["cost_mode"] = str(eff("ai_model_cost_mode", "free_only") or "free_only").strip().lower()
+                    cfg["data_class"] = str(eff("ai_tenant_data_class", "TEST") or "TEST").strip().upper()
+                    cfg["zero_retention"] = bool(eff("priv_ai_training_zero_retention", False))
+                    cfg["prompt_injection_guard"] = bool(eff("ai_prompt_injection_guard", True))
+                    cfg["cost_cap_per_turn_usd"] = float(eff("ai_cost_cap_per_turn_usd", 2.5) or 2.5)
+                    cfg["reasoning_depth"] = str(eff("ai_reasoning_depth", "standard") or "standard")
+                    cfg["enabled"] = bool(eff("ai_master_enablement", True))
+                    cfg["openrouter_http_referer"] = str(eff("ai_openrouter_http_referer", "") or "").strip()
+                    cfg["openrouter_x_title"] = str(eff("ai_openrouter_x_title", "ZONATA") or "ZONATA").strip()
+                    cfg["openrouter_rpm_limit"] = int(eff("ai_openrouter_rpm_limit", OPENROUTER_FACTS["free_rpm_limit"]) or OPENROUTER_FACTS["free_rpm_limit"])
+                    cfg["openrouter_daily_limit"] = int(eff("ai_openrouter_daily_limit", OPENROUTER_FACTS["free_daily_limit_under_10_credits"]) or OPENROUTER_FACTS["free_daily_limit_under_10_credits"])
+                    cfg["provider_enabled"] = {
+                        "openrouter": bool(eff("ai_openrouter_enabled", False)),
+                        "gemini": bool(eff("ai_gemini_enabled", False)),
+                        "openai_compatible": bool(eff("ai_openai_compatible_enabled", False)),
+                        "anthropic": bool(eff("ai_anthropic_enabled", False)),
+                        "ollama": bool(eff("ai_ollama_enabled", True)),
+                    }
+                    if not cfg["base_url"]:
+                        if cfg["provider"].startswith("ollama"):
+                            cfg["base_url"] = str(eff("ai_ollama_base_url", DEFAULT_OLLAMA_BASE) or DEFAULT_OLLAMA_BASE)
+                        elif cfg["provider"].startswith("openrouter"):
+                            cfg["base_url"] = str(eff("ai_openrouter_base_url", "https://openrouter.ai/api/v1") or "")
+                        elif cfg["provider"].startswith("gemini"):
+                            cfg["base_url"] = str(eff("ai_gemini_base_url", "https://generativelanguage.googleapis.com/v1beta") or "")
+                        elif cfg["provider"].startswith("anthropic"):
+                            cfg["base_url"] = str(eff("ai_anthropic_base_url", "https://api.anthropic.com") or "")
+                        elif cfg["provider"].startswith("openai"):
+                            cfg["base_url"] = str(eff("ai_openai_compatible_base_url", "") or "")
+                    for sec_name in (
+                        "llm_api_key",
+                        "ai_openrouter_api_key",
+                        "ai_openai_compatible_api_key",
+                        "ai_anthropic_api_key",
+                        "ai_gemini_api_token",
+                    ):
+                        dec = settings_v2_service.resolve_runtime_secret(
+                            sec_name, tenant_id=tenant_id, company_id=company_id, conn=shared_conn
+                        )
+                        if dec:
+                            cfg["provider_secrets"][sec_name] = dec
+                    if not cfg["api_key"] and cfg["provider_secrets"].get("llm_api_key"):
+                        cfg["api_key"] = cfg["provider_secrets"]["llm_api_key"]
         except Exception:
             pass
 
@@ -456,12 +541,24 @@ class LLMRuntime:
                 agent_id=agent_id,
             ) or 8192
         )
+        default_think = 1024 if cls_norm in ("planning", "reasoning") else (512 if cls_norm == "coding" else 0)
+        thinking_budget = int(
+            self._v2_eff(
+                f"ai_thinking_budget_{cls_norm}",
+                default_think,
+                tenant_id=tenant_id,
+                company_id=company_id,
+                department_id=department_id,
+                agent_id=agent_id,
+            ) or 0
+        )
         return {
             "task_class": cls_norm,
             "model": model_val,
             "fallback_chain": [x.strip() for x in raw_fb.split(",") if x.strip()],
             "max_output_tokens": max_out,
             "max_input_tokens": max_in,
+            "thinking_budget": thinking_budget,
         }
 
     def check_token_caps(
@@ -578,6 +675,10 @@ class LLMRuntime:
         downgraded: bool = False,
         downgrade_reason: str = "",
         alert_level_pct: int = 0,
+        thinking_tokens: int = 0,
+        thinking_budget: int = 0,
+        reasoning_effort: str = "",
+        queue_id: str = "",
     ) -> Optional[str]:
         import uuid as _uuid
         total_tokens = int(input_tokens or 0) + int(output_tokens or 0)
@@ -595,14 +696,17 @@ class LLMRuntime:
                             id, tenant_id, company_id, department_id, agent_id, user_id,
                             task_class, provider, model, requested_max_tokens,
                             input_tokens, output_tokens, total_tokens, cost_usd,
-                            downgraded, downgrade_reason, alert_level_pct, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            downgraded, downgrade_reason, alert_level_pct,
+                            thinking_tokens, thinking_budget, reasoning_effort, queue_id, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             entry_id, tenant_id, company_id, department_id, agent_id, user_id,
                             task_class, provider, model, int(requested_max_tokens),
                             int(input_tokens), int(output_tokens), total_tokens, 0.0,
-                            1 if downgraded else 0, str(downgrade_reason or ""), int(alert_level_pct or 0), now,
+                            1 if downgraded else 0, str(downgrade_reason or ""), int(alert_level_pct or 0),
+                            int(thinking_tokens or 0), int(thinking_budget or 0),
+                            str(reasoning_effort or ""), str(queue_id or ""), now,
                         ),
                     )
                     conn.commit()
@@ -670,8 +774,10 @@ class LLMRuntime:
         groq_ok = _is_real_secret(os.environ.get("GROQ_API_KEY", "")) or (
             cfg["provider"].startswith("groq") and _is_real_secret(cfg["api_key"])
         )
-        openrouter_ok = _is_real_secret(os.environ.get("OPENROUTER_API_KEY", "")) or (
-            cfg["provider"].startswith("openrouter") and _is_real_secret(cfg["api_key"])
+        openrouter_ok = (
+            _is_real_secret(os.environ.get("OPENROUTER_API_KEY", ""))
+            or _is_real_secret((cfg.get("provider_secrets") or {}).get("ai_openrouter_api_key", ""))
+            or (cfg["provider"].startswith("openrouter") and _is_real_secret(cfg["api_key"]))
         )
         anthropic_ok = _is_real_secret(os.environ.get("ANTHROPIC_API_KEY", "")) or (
             cfg["provider"].startswith("anthropic") and _is_real_secret(cfg["api_key"])
@@ -862,15 +968,42 @@ class LLMRuntime:
         # Universal graceful fallbacks in dev + TEST mode only.
         if p != "deterministic" and allow_public_free:
             attempts.append(("embedded_free", DEFAULT_FREE_MODEL))
-        # De-duplicate while preserving order.
+        # De-duplicate while preserving order and enforcing free-only filter when enabled.
         seen = set()
         deduped = []
-        for a in attempts:
-            if a in seen:
+        free_only = str(cfg.get("cost_mode") or "free_only").lower() == "free_only"
+        from core.settings.presets import is_paid_model
+        for p_item, m_item in attempts:
+            if free_only:
+                if p_item.startswith("openrouter") and not is_openrouter_free_model_id(m_item):
+                    continue
+                if is_paid_model(p_item, m_item):
+                    continue
+            if (p_item, m_item) in seen:
                 continue
-            seen.add(a)
-            deduped.append(a)
+            seen.add((p_item, m_item))
+            deduped.append((p_item, m_item))
         return deduped
+
+    @staticmethod
+    def _model_supports_reasoning(model: str, provider: str) -> bool:
+        mid = str(model or "").lower()
+        if any(tok in mid for tok in ("r1", "reasoning", "o1", "o3", ":thinking", "claude-3-7")):
+            return True
+        try:
+            from core.llm.catalogue_sync import list_catalogue_models
+            from core.db import get_current_tenant_id
+            rows = list_catalogue_models(
+                provider=provider if not provider.startswith("openrouter") else "openrouter",
+                include_retired=True,
+                tenant_id=get_current_tenant_id() or "tnt_primary",
+            )
+            for row in rows:
+                if row.get("model_id") == model:
+                    return bool((row.get("capabilities") or {}).get("reasoning", False))
+        except Exception:
+            pass
+        return False
 
     def _call_anthropic(self, api_key: str, model: str, msgs: List[Dict[str, str]],
                         max_tokens: int, temperature: float, timeout: float) -> Tuple[str, Dict[str, Any]]:
@@ -915,6 +1048,8 @@ class LLMRuntime:
         agent_id: Optional[str] = None,
         user_id: Optional[str] = None,
         model_override: Optional[str] = None,
+        allow_queue: bool = False,
+        queue_id: Optional[str] = None,
     ) -> LLMResult:
         started = time.perf_counter()
         resolved_task = str(task_class or (intent if intent in ("planning", "reasoning", "coding", "summarising", "extraction", "vision", "embeddings", "chat") else "chat")).lower()
@@ -980,15 +1115,26 @@ class LLMRuntime:
                     latency_ms=(time.perf_counter() - started) * 1000,
                 )
 
-        # Enforce data classification policy & zero-retention policy (REAL data / priv_ai_training_zero_retention)
-        if (cfg.get("data_class") == "REAL" or cfg.get("zero_retention")) and cfg["provider"] in ("embedded_free", "auto", "default", "embedded"):
+        # Enforce data classification policy & zero-retention policy via authoritative firewall (logs to EvidenceLedger)
+        try:
+            from core.ports.llm import llm_gateway
+            if cfg["provider"] != "NOT_CONFIGURED":
+                llm_gateway.enforce_data_class_firewall(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    provider=cfg["provider"],
+                    model=cfg["model"],
+                    data_class=cfg.get("data_class", "TEST"),
+                    zero_retention=bool(cfg.get("zero_retention", False)),
+                )
+        except Exception as fw_exc:
             return LLMResult(
                 content="",
                 provider=cfg["provider"],
                 model=cfg["model"],
                 degraded=True,
                 code="DATA_CLASS_POLICY_BLOCKED",
-                error="Tenant data_class=REAL / priv_ai_training_zero_retention blocks public training free tier. Configure local Ollama or a zero-retention provider.",
+                error=str(fw_exc),
                 task_class=resolved_task,
                 requested_max_tokens=max_tokens,
                 latency_ms=(time.perf_counter() - started) * 1000,
@@ -1009,20 +1155,22 @@ class LLMRuntime:
                 latency_ms=(time.perf_counter() - started) * 1000,
             )
 
-        # Enforce free-only vs paid-allowed policy
+        # Enforce free-only vs paid-allowed policy (both general models and OpenRouter non-:free slugs)
         from core.settings.presets import CHEAP_FALLBACK_MODEL_BY_PROVIDER, is_paid_model
-        if cfg.get("cost_mode") == "free_only" and is_paid_model(cfg["provider"], cfg["model"]):
-            return LLMResult(
-                content="",
-                provider=cfg["provider"],
-                model=cfg["model"],
-                degraded=True,
-                code="FREE_ONLY_POLICY_BLOCKED",
-                error=f"Model '{cfg['model']}' is blocked under ai_model_cost_mode=free_only.",
-                task_class=resolved_task,
-                requested_max_tokens=max_tokens,
-                latency_ms=(time.perf_counter() - started) * 1000,
-            )
+        if cfg.get("cost_mode") == "free_only":
+            paid_openrouter = cfg["provider"].startswith("openrouter") and bool(cfg["model"]) and (cfg["model"] != "none") and not is_openrouter_free_model_id(cfg["model"])
+            if is_paid_model(cfg["provider"], cfg["model"]) or paid_openrouter:
+                return LLMResult(
+                    content="",
+                    provider=cfg["provider"],
+                    model=cfg["model"],
+                    degraded=True,
+                    code="FREE_ONLY_POLICY_BLOCKED",
+                    error=f"Model '{cfg['model']}' is blocked under ai_model_cost_mode=free_only.",
+                    task_class=resolved_task,
+                    requested_max_tokens=max_tokens,
+                    latency_ms=(time.perf_counter() - started) * 1000,
+                )
 
         # Enforce daily/monthly token caps BEFORE execution
         cap_state = self.check_token_caps(
@@ -1079,7 +1227,7 @@ class LLMRuntime:
                     attempts=attempts_meta,
                 )
 
-        if intent not in ("health",) and not downgraded and not model_override:
+        if intent not in ("health", "eval_probe", "deferred_tick") and not downgraded and not model_override:
             cache_key = self._cache_key(cfg["provider"], f"{cfg['model']}:{resolved_task}:{max_tokens}", msgs, system)
             cached = self._cache_get(cache_key)
             if cached is not None:
@@ -1114,71 +1262,156 @@ class LLMRuntime:
                     attempts=attempts_meta,
                 )
 
+        from core.ports.llm import QuotaExhaustedError, llm_gateway
+
+        secret_bag = [cfg.get("api_key")] + list((cfg.get("provider_secrets") or {}).values())
+        last_quota_err: Optional[QuotaExhaustedError] = None
+        thinking_budget = int(route.get("thinking_budget") or 0)
+        extra_or_hdrs = {
+            "HTTP-Referer": cfg.get("openrouter_http_referer", ""),
+            "X-Title": cfg.get("openrouter_x_title", "ZONATA"),
+        }
+
         for provider, model in self._ordered_attempts(cfg):
             t0 = time.perf_counter()
             try:
-                if provider == "ollama":
-                    base = cfg["base_url"] if cfg["provider"] == "ollama" else DEFAULT_OLLAMA_BASE
-                    local_cfg = dict(cfg, base_url=base, model=model)
-                    content, usage = self._call_ollama(local_cfg, msgs, max_tokens, temperature)
-                elif provider == "embedded_free":
+                llm_gateway.enforce_data_class_firewall(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    provider=provider,
+                    model=model,
+                    data_class=cfg.get("data_class", "TEST"),
+                    zero_retention=bool(cfg.get("zero_retention", False)),
+                )
+                prov_key = cfg["api_key"]
+                prov_base = cfg.get("base_url") or ""
+                if provider == "gemini_free" and not _is_real_secret(prov_key):
+                    prov_key = (cfg.get("provider_secrets") or {}).get("ai_gemini_api_token") or os.environ.get("GEMINI_API_KEY", "") or os.environ.get("GOOGLE_API_KEY", "")
+                elif provider == "anthropic" and not _is_real_secret(prov_key):
+                    prov_key = (cfg.get("provider_secrets") or {}).get("ai_anthropic_api_key") or os.environ.get("ANTHROPIC_API_KEY", "")
+                elif provider == "openrouter_free" and not _is_real_secret(prov_key):
+                    prov_key = (cfg.get("provider_secrets") or {}).get("ai_openrouter_api_key") or os.environ.get("OPENROUTER_API_KEY", "")
+                elif provider == "openai_compatible" and not _is_real_secret(prov_key):
+                    prov_key = (cfg.get("provider_secrets") or {}).get("ai_openai_compatible_api_key") or os.environ.get("OPENAI_API_KEY", "")
+
+                # Per-API-key rate limiter for keyed OpenRouter / free tiers (D5)
+                if provider == "openrouter_free" and _is_real_secret(prov_key) and intent not in ("health",):
+                    slot = consume_rate_slot(
+                        prov_key,
+                        provider,
+                        rpm_limit=int(cfg.get("openrouter_rpm_limit") or OPENROUTER_FACTS["free_rpm_limit"]),
+                        daily_limit=int(cfg.get("openrouter_daily_limit") or OPENROUTER_FACTS["free_daily_limit_under_10_credits"]),
+                        tenant_id=tenant_id,
+                        company_id=company_id,
+                    )
+                    if not slot.get("allowed", True):
+                        if allow_queue:
+                            qinfo = enqueue_deferred_chat(
+                                tenant_id=tenant_id,
+                                company_id=company_id,
+                                department_id=department_id,
+                                agent_id=agent_id,
+                                user_id=user_id,
+                                task_class=resolved_task,
+                                provider=provider,
+                                model=model,
+                                payload={
+                                    "messages": messages,
+                                    "system": system,
+                                    "max_tokens": max_tokens,
+                                    "temperature": temperature,
+                                    "intent": intent,
+                                    "model_override": model_override,
+                                },
+                                delay_seconds=float(slot.get("retry_after_seconds") or 60.0),
+                                reason=str(slot.get("reason") or "RPM_LIMIT_REACHED"),
+                            )
+                            return LLMResult(
+                                content="",
+                                provider=provider,
+                                model=model,
+                                degraded=False,
+                                queued=True,
+                                queue_id=qinfo["queue_id"],
+                                status="QUEUED",
+                                code="RATE_LIMITED_QUEUED",
+                                task_class=resolved_task,
+                                requested_max_tokens=max_tokens,
+                                latency_ms=(time.perf_counter() - started) * 1000,
+                                attempts=attempts_meta,
+                            )
+                        raise QuotaExhaustedError(
+                            f"FREE_QUOTA_EXHAUSTED: Local key limit ({slot.get('reason')})",
+                            retry_after=float(slot.get("retry_after_seconds") or 60.0),
+                            reset_at=None,
+                        )
+
+                # L6 Thinking loop for planning / CEO decisions
+                run_thinking = (
+                    (resolved_task in ("planning", "reasoning") or intent in ("ceo_chat", "planning", "executive_cycle"))
+                    and thinking_budget > 0
+                    and intent not in ("health", "eval_probe")
+                )
+                supports_reasoning = self._model_supports_reasoning(model, provider) if run_thinking else False
+                thinking_stages: List[str] = []
+                thinking_skipped = ""
+                thinking_tokens = 0
+                r_effort = "medium" if (run_thinking and supports_reasoning) else ""
+
+                if provider == "embedded_free":
                     with self._free_lock:
                         wait = self._free_cooldown - (time.time() - self._last_free_call)
                         if wait > 0:
-                            # Respect the free-tier cadence instead of silently degrading.
                             time.sleep(min(wait, 35.0))
                         self._last_free_call = time.time()
-                    last_exc = None
-                    content, usage = "", {}
-                    for attempt in range(3):
-                        try:
-                            content, usage = self._call_openai_compatible(
-                                DEFAULT_FREE_BASE, "", DEFAULT_FREE_MODEL, msgs,
-                                max_tokens, temperature, min(cfg["timeout"], 60.0),
-                            )
-                            if content:
-                                break
-                            last_exc = RuntimeError("EMPTY_RESPONSE")
-                        except Exception as exc:  # transient free-tier failures
-                            last_exc = exc
-                        if attempt < 2:
-                            time.sleep(4.0 * (attempt + 1))
-                            with self._free_lock:
-                                self._last_free_call = time.time()
-                    if not content:
-                        raise last_exc or RuntimeError("EMPTY_RESPONSE")
-                elif provider == "gemini_free":
-                    if not _is_real_secret(cfg["api_key"]):
-                        raise RuntimeError("GEMINI_KEY_MISSING")
-                    content, usage = self._call_gemini(
-                        cfg["api_key"], model, msgs, max_tokens, temperature, cfg["timeout"]
-                    )
-                elif provider == "anthropic":
-                    if not _is_real_secret(cfg["api_key"]):
-                        raise RuntimeError("ANTHROPIC_KEY_MISSING")
-                    content, usage = self._call_anthropic(
-                        cfg["api_key"], model, msgs, max_tokens, temperature, cfg["timeout"]
-                    )
-                elif provider in ("groq_free", "openrouter_free", "openai_compatible"):
-                    if provider == "groq_free" and not _is_real_secret(cfg["api_key"]):
-                        raise RuntimeError("GROQ_KEY_MISSING")
-                    if provider == "openrouter_free" and not _is_real_secret(cfg["api_key"]):
-                        raise RuntimeError("OPENROUTER_KEY_MISSING")
-                    if provider == "groq_free":
-                        base = "https://api.groq.com/openai/v1"
-                    elif provider == "openrouter_free":
-                        base = (cfg.get("base_url") or "https://openrouter.ai/api/v1").rstrip("/")
+
+                content, usage = llm_gateway.dispatch_http_completion(
+                    provider=provider,
+                    model=model,
+                    messages=msgs,
+                    api_key=prov_key,
+                    base_url=prov_base,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    timeout=min(cfg["timeout"], 60.0),
+                    max_429_retries=int(cfg.get("retries") if cfg.get("retries") is not None else 2),
+                    extra_headers=extra_or_hdrs if provider == "openrouter_free" else None,
+                    reasoning_effort=r_effort or None,
+                )
+                prompt_tok = int(usage.get("prompt_tokens", 0) or 0)
+                comp_tok = int(usage.get("completion_tokens", 0) or 0)
+                thinking_tokens = int(usage.get("thinking_tokens", 0) or 0)
+
+                if run_thinking:
+                    if supports_reasoning:
+                        # Self-critique + verification step when model supports reasoning
+                        critique_msgs = list(msgs) + [
+                            {"role": "assistant", "content": content},
+                            {"role": "user", "content": "Verify your plan for missing constraints or unsupported claims and output final verified response."},
+                        ]
+                        c2, u2 = llm_gateway.dispatch_http_completion(
+                            provider=provider,
+                            model=model,
+                            messages=critique_msgs,
+                            api_key=prov_key,
+                            base_url=prov_base,
+                            max_tokens=max_tokens,
+                            temperature=temperature,
+                            timeout=min(cfg["timeout"], 60.0),
+                            max_429_retries=1,
+                            extra_headers=extra_or_hdrs if provider == "openrouter_free" else None,
+                            reasoning_effort=r_effort or None,
+                        )
+                        if c2:
+                            content = c2
+                        prompt_tok += int(u2.get("prompt_tokens", 0) or 0)
+                        comp_tok += int(u2.get("completion_tokens", 0) or 0)
+                        thinking_tokens += int(u2.get("thinking_tokens", 0) or 0)
+                        if thinking_tokens <= 0:
+                            thinking_tokens = min(thinking_budget, max(1, int(u2.get("completion_tokens", 0) or comp_tok)))
+                        thinking_stages = ["plan", "act", "self_critique", "verify"]
                     else:
-                        base = (cfg["base_url"] or "").rstrip("/")
-                        if not base:
-                            raise RuntimeError("BASE_URL_MISSING")
-                    if not base.endswith("/chat/completions"):
-                        base = base + "/chat/completions"
-                    content, usage = self._call_openai_compatible(
-                        base, cfg["api_key"], model, msgs, max_tokens, temperature, cfg["timeout"]
-                    )
-                else:
-                    continue
+                        thinking_skipped = "MODEL_DOES_NOT_SUPPORT_REASONING"
 
                 if not content:
                     raise RuntimeError("EMPTY_RESPONSE")
@@ -1186,8 +1419,6 @@ class LLMRuntime:
                     "provider": provider, "model": model, "ok": True,
                     "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
                 })
-                prompt_tok = int(usage.get("prompt_tokens", 0) or 0)
-                comp_tok = int(usage.get("completion_tokens", 0) or 0)
                 self.record_usage_ledger(
                     tenant_id=tenant_id,
                     company_id=company_id,
@@ -1203,6 +1434,10 @@ class LLMRuntime:
                     downgraded=downgraded,
                     downgrade_reason=downgrade_reason,
                     alert_level_pct=alert_level_pct,
+                    thinking_tokens=thinking_tokens,
+                    thinking_budget=thinking_budget if run_thinking else 0,
+                    reasoning_effort=r_effort,
+                    queue_id=str(queue_id or ""),
                 )
                 result = LLMResult(
                     content=content,
@@ -1219,25 +1454,55 @@ class LLMRuntime:
                     remaining_quota=usage.get("remaining_quota"),
                     finish_reason=usage.get("finish_reason"),
                     attempts=attempts_meta,
+                    thinking_tokens=thinking_tokens,
+                    thinking_budget=thinking_budget if run_thinking else 0,
+                    thinking_stages=thinking_stages,
+                    thinking_skipped_reason=thinking_skipped,
+                    status="OK",
                 )
-                if intent not in ("health",) and not downgraded:
+                if intent not in ("health", "eval_probe", "deferred_tick") and not downgraded and not model_override:
                     self._cache_put(cache_key, result)
                 return result
-            except Exception as exc:
+            except QuotaExhaustedError as qexc:
+                last_quota_err = qexc
                 attempts_meta.append({
                     "provider": provider, "model": model, "ok": False,
-                    "error": f"{type(exc).__name__}: {str(exc)[:160]}",
+                    "error": redact_secret_values(str(qexc), *secret_bag)[:160],
+                    "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                })
+                continue
+            except Exception as exc:
+                safe_err = redact_secret_values(f"{type(exc).__name__}: {exc}", *secret_bag)[:160]
+                attempts_meta.append({
+                    "provider": provider, "model": model, "ok": False,
+                    "error": safe_err,
                     "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
                 })
                 continue
 
+        if last_quota_err is not None:
+            return LLMResult(
+                content="",
+                provider=cfg["provider"],
+                model=cfg["model"],
+                degraded=True,
+                code="FREE_QUOTA_EXHAUSTED",
+                error=redact_secret_values(str(last_quota_err), *secret_bag),
+                reset_at=last_quota_err.reset_at,
+                task_class=resolved_task,
+                requested_max_tokens=max_tokens,
+                latency_ms=(time.perf_counter() - started) * 1000,
+                attempts=attempts_meta,
+            )
+
         # Deterministic last resort — explicitly degraded.
+        last_err_str = attempts_meta[-1]["error"] if attempts_meta else "ALL_PROVIDERS_UNAVAILABLE"
         return LLMResult(
             content="",
             provider="deterministic",
             model="none",
             degraded=True,
-            error="ALL_PROVIDERS_UNAVAILABLE",
+            error=redact_secret_values(last_err_str, *secret_bag),
             latency_ms=(time.perf_counter() - started) * 1000,
             attempts=attempts_meta,
         )
@@ -1260,6 +1525,93 @@ class LLMRuntime:
         res = self.chat(tenant_id, company_id, messages, system=sys_prompt,
                         max_tokens=max_tokens, temperature=temperature, intent="json")
         return extract_json_object(res.content), res
+
+
+    def chat_structured(
+        self,
+        tenant_id: str,
+        company_id: str,
+        messages: List[Dict[str, str]],
+        schema_cls: Any,
+        system: Optional[str] = None,
+        max_tokens: Optional[int] = None,
+        temperature: float = 0.0,
+        task_class: str = "extraction",
+        department_id: Optional[str] = None,
+        agent_id: Optional[str] = None,
+        model_override: Optional[str] = None,
+    ) -> Tuple[Any, LLMResult]:
+        """Execute LLM chat and validate structured JSON output via core.llm.typed_output, with one repair retry."""
+        try:
+            if hasattr(schema_cls, "model_json_schema"):
+                schema_json = json.dumps(schema_cls.model_json_schema())
+            elif hasattr(schema_cls, "schema"):
+                schema_json = json.dumps(schema_cls.schema())
+            else:
+                schema_json = "{}"
+        except Exception:
+            schema_json = "{}"
+        sys_prompt = (system + "\n\n" if system else "") + (
+            f"Return ONLY valid JSON conforming strictly to this schema:\n{schema_json}"
+        )
+        res1 = self.chat(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            messages=messages,
+            system=sys_prompt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            intent="eval_probe",
+            task_class=task_class,
+            department_id=department_id,
+            agent_id=agent_id,
+            model_override=model_override,
+        )
+        if not res1.ok and res1.code == "DATA_CLASS_POLICY_BLOCKED":
+            from core.llm.policy import DataPolicyViolationError
+
+            raise DataPolicyViolationError(res1.error or "DATA_CLASS_POLICY_BLOCKED")
+        if not res1.ok and res1.code in (
+            "FREE_ONLY_POLICY_BLOCKED",
+            "SETTING_DISABLED",
+            "TOKEN_CAP_EXCEEDED",
+            "FREE_QUOTA_EXHAUSTED",
+            "INPUT_TOKEN_LIMIT_EXCEEDED",
+            "NOT_CONFIGURED",
+        ):
+            return None, res1
+        parsed, err = parse_and_validate(res1.content or "", schema_cls)
+        if parsed is not None:
+            return parsed, res1
+
+        repair_msgs = list(messages) + [
+            {"role": "assistant", "content": res1.content or ""},
+            {
+                "role": "user",
+                "content": f"Your JSON failed validation: {err}. Return ONLY corrected valid JSON matching {schema_json}.",
+            },
+        ]
+        res2 = self.chat(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            messages=repair_msgs,
+            system=sys_prompt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            intent="eval_probe",
+            task_class=task_class,
+            department_id=department_id,
+            agent_id=agent_id,
+            model_override=model_override,
+        )
+        parsed2, err2 = parse_and_validate(res2.content or "", schema_cls)
+        if parsed2 is not None:
+            return parsed2, res2
+        raise LLMOutputValidationError(
+            schema_name=getattr(schema_cls, "__name__", str(schema_cls)),
+            raw_output=res2.content or "",
+            validation_error=err2 or "VALIDATION_FAILED",
+        )
 
 
 llm_runtime = LLMRuntime()
