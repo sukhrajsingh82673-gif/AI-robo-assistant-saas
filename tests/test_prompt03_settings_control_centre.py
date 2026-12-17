@@ -677,14 +677,22 @@ class TestPrompt03SettingsControlCentreHTTP(unittest.TestCase):
             f"rl:expensive:{ui_tid}",
         )
         if os.environ.get("ZONATA_DB_DIALECT", "").lower() == "postgresql":
-            import psycopg
             pg_url = os.environ.get("OWNER_DATABASE_URL") or os.environ.get("DATABASE_URL")
-            with psycopg.connect(pg_url) as pconn:
-                pconn.execute(
+            try:
+                import psycopg2
+                pconn = psycopg2.connect(pg_url)
+            except ImportError:
+                import psycopg
+                pconn = psycopg.connect(pg_url)
+            try:
+                cur = pconn.cursor()
+                cur.execute(
                     "DELETE FROM tenant_rate_limits WHERE rate_key = ANY(%s)",
                     (list(rl_keys),),
                 )
                 pconn.commit()
+            finally:
+                pconn.close()
         else:
             import sqlite3
             with sqlite3.connect(self.db_path) as sconn:

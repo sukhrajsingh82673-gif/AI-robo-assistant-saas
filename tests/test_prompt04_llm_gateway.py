@@ -47,6 +47,41 @@ if ROOT not in sys.path:
 INTERNAL_TICK_TOKEN = "p04-internal-tick-token-0123456789abcdef"
 
 
+class _PgExecConn:
+    """Thin PG test connection helper supporting both psycopg2 (CI) and psycopg3."""
+
+    def __init__(self, dsn: str):
+        try:
+            import psycopg2
+            self._conn = psycopg2.connect(dsn)
+        except ImportError:
+            import psycopg
+            self._conn = psycopg.connect(dsn)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            if exc_type is None:
+                self._conn.commit()
+            else:
+                self._conn.rollback()
+        finally:
+            self._conn.close()
+
+    def execute(self, sql: str, params=None):
+        cur = self._conn.cursor()
+        if params is not None:
+            cur.execute(sql, params)
+        else:
+            cur.execute(sql)
+        return cur
+
+    def commit(self):
+        self._conn.commit()
+
+
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -771,10 +806,9 @@ class TestPrompt04LLMGatewayHTTP(unittest.TestCase):
 
         # Advance stored window_start by 65s to avoid sleeping 60s in tests, then call /internal/tick!
         if os.environ.get("ZONATA_DB_DIALECT", "").lower() == "postgresql":
-            import psycopg
             pg_url = os.environ.get("OWNER_DATABASE_URL") or os.environ.get("DATABASE_URL")
             d5_tid = (r_reg.get("user") or {}).get("tenant_id") or ""
-            with psycopg.connect(pg_url) as pconn:
+            with _PgExecConn(pg_url) as pconn:
                 if d5_tid and not os.environ.get("OWNER_DATABASE_URL"):
                     pconn.execute("SELECT set_config('zonata.tenant_id', %s, true)", (d5_tid,))
                 pconn.execute("UPDATE llm_rate_limit_windows SET rpm_window_start = rpm_window_start - 65.0")
@@ -1065,7 +1099,6 @@ class TestPrompt04LLMGatewayHTTP(unittest.TestCase):
     def test_12_pg16_forced_rls_isolates_all_0047_and_usage_tables(self):
         if os.environ.get("ZONATA_DB_DIALECT", "").lower() != "postgresql":
             self.skipTest("Requires ZONATA_DB_DIALECT=postgresql")
-        import psycopg
         owner_url = os.environ.get("OWNER_DATABASE_URL")
         app_url = os.environ.get("DATABASE_URL")
         self.assertTrue(owner_url and app_url, "Both OWNER_DATABASE_URL and DATABASE_URL must be set")
@@ -1077,7 +1110,7 @@ class TestPrompt04LLMGatewayHTTP(unittest.TestCase):
             "llm_model_eval_scores",
             "llm_usage_ledger",
         )
-        with psycopg.connect(owner_url) as oconn:
+        with _PgExecConn(owner_url) as oconn:
             for tbl in tables:
                 row = oconn.execute(
                     "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = %s",
@@ -1087,7 +1120,7 @@ class TestPrompt04LLMGatewayHTTP(unittest.TestCase):
                 self.assertTrue(row[0] and row[1], f"{tbl} must have ENABLE + FORCE ROW LEVEL SECURITY: {row}")
 
         now = time.time()
-        with psycopg.connect(app_url) as aconn:
+        with _PgExecConn(app_url) as aconn:
             for tid, suffix in (("tnt_p04_rls_a", "a"), ("tnt_p04_rls_b", "b")):
                 aconn.execute("SELECT set_config('zonata.tenant_id', %s, true)", (tid,))
                 aconn.execute(
@@ -1467,9 +1500,8 @@ class TestPrompt04LLMGatewayHTTP(unittest.TestCase):
 
         # 6. Queued job payload in DB contains NO API key (works on PG16 & SQLite)
         if os.environ.get("ZONATA_DB_DIALECT", "").lower() == "postgresql":
-            import psycopg
             pg_url = os.environ.get("OWNER_DATABASE_URL") or os.environ.get("DATABASE_URL")
-            with psycopg.connect(pg_url) as pconn:
+            with _PgExecConn(pg_url) as pconn:
                 if not os.environ.get("OWNER_DATABASE_URL"):
                     pconn.execute("SELECT set_config('zonata.tenant_id', %s, true)", (tid,))
                 q_rows = pconn.execute("SELECT payload_json FROM llm_deferred_queue WHERE tenant_id = %s", (tid,)).fetchall()
@@ -1596,9 +1628,8 @@ class TestPrompt04LLMGatewayHTTP(unittest.TestCase):
 
         # Queue drain re-checks data class & refuses queued item when tenant moved to REAL
         if os.environ.get("ZONATA_DB_DIALECT", "").lower() == "postgresql":
-            import psycopg
             pg_url = os.environ.get("OWNER_DATABASE_URL") or os.environ.get("DATABASE_URL")
-            with psycopg.connect(pg_url) as pconn:
+            with _PgExecConn(pg_url) as pconn:
                 if not os.environ.get("OWNER_DATABASE_URL"):
                     pconn.execute("SELECT set_config('zonata.tenant_id', %s, true)", (tid,))
                 pconn.execute("UPDATE llm_rate_limit_windows SET rpm_window_start = rpm_window_start - 120.0")
