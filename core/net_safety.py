@@ -218,13 +218,14 @@ def pinned_http_request(
 ) -> Tuple[int, Dict[str, str], bytes]:
     """Execute a bounded, IP-pinned HTTP(S) GET request, validating all redirect hops."""
     current_url = str(url_str or "").strip()
+    current_headers = dict(headers or {})
     redirects_followed = 0
     while True:
         err_code, target = resolve_and_validate_target(current_url, allow_loopback=allow_loopback)
         if err_code or not target:
             raise SSRFError(f"SSRF_BLOCKED: Refused unsafe URL ({err_code or 'BLOCKED_PRIVATE_HOST'})")
 
-        conn, resp = open_pinned_request(target, method=method, headers=headers, timeout=timeout)
+        conn, resp = open_pinned_request(target, method=method, headers=current_headers, timeout=timeout)
         try:
             status = int(resp.status)
             resp_headers = {str(k).lower(): str(v) for k, v in resp.getheaders()}
@@ -234,7 +235,20 @@ def pinned_http_request(
                     raise SSRFError("SSRF_BLOCKED: Redirect response missing Location header")
                 if redirects_followed >= max_redirects:
                     raise SSRFError(f"SSRF_BLOCKED: Redirect limit exceeded ({max_redirects})")
-                current_url = urllib.parse.urljoin(current_url, str(loc))
+                next_url = urllib.parse.urljoin(current_url, str(loc))
+                old_parts = urllib.parse.urlparse(current_url)
+                new_parts = urllib.parse.urlparse(next_url)
+                if (old_parts.scheme.lower(), old_parts.hostname, old_parts.port) != (
+                    new_parts.scheme.lower(),
+                    new_parts.hostname,
+                    new_parts.port,
+                ):
+                    current_headers = {
+                        k: v
+                        for k, v in current_headers.items()
+                        if str(k).lower() not in ("authorization", "x-api-key", "x-goog-api-key", "cookie")
+                    }
+                current_url = next_url
                 redirects_followed += 1
                 continue
 

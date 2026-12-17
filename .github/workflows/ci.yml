@@ -410,7 +410,11 @@ jobs:
           GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO zonata_p02_app;
           SQL
           python3 -m pytest -q tests/test_prompt02_records_company.py
-          python3 -m pytest -q tests/test_prompt03_settings_control_centre.py tests/test_prompt03b_settings_repairs_and_control.py
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "TRUNCATE TABLE auth_rate_limits;"
+          python3 -m pytest -q tests/test_prompt03_settings_control_centre.py
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "TRUNCATE TABLE auth_rate_limits;"
+          python3 -m pytest -q tests/test_prompt03b_settings_repairs_and_control.py
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "TRUNCATE TABLE auth_rate_limits;"
           python3 -m pytest -q tests/test_prompt04_llm_gateway.py
 
       - name: Run Capability Reality Probe against Live Service Containers

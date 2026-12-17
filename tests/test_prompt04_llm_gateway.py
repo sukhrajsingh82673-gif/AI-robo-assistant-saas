@@ -1090,25 +1090,25 @@ class TestPrompt04LLMGatewayHTTP(unittest.TestCase):
             for tid, suffix in (("tnt_p04_rls_a", "a"), ("tnt_p04_rls_b", "b")):
                 aconn.execute("SELECT set_config('zonata.tenant_id', %s, true)", (tid,))
                 aconn.execute(
-                    "INSERT INTO llm_model_catalogue (id, tenant_id, provider, model_id, name, updated_at) VALUES (%s, %s, 'openrouter', %s, 'm', %s)",
+                    "INSERT INTO llm_model_catalogue (id, tenant_id, provider, model_id, name, updated_at) VALUES (%s, %s, 'openrouter', %s, 'm', %s) ON CONFLICT (id) DO NOTHING",
                     (f"cat_{suffix}", tid, f"m/{suffix}:free", now),
                 )
                 aconn.execute(
                     "INSERT INTO llm_rate_limit_windows (tenant_id, api_key_hash, provider, rpm_window_start, rpm_count, rpm_limit, day_key, daily_count, daily_limit, updated_at) "
-                    "VALUES (%s, %s, 'openrouter_free', %s, 1, 20, '2026-12-17', 1, 50, %s)",
+                    "VALUES (%s, %s, 'openrouter_free', %s, 1, 20, '2026-12-17', 1, 50, %s) ON CONFLICT (tenant_id, api_key_hash) DO NOTHING",
                     (tid, f"hash_{suffix}", now, now),
                 )
                 aconn.execute(
                     "INSERT INTO llm_deferred_queue (id, tenant_id, company_id, task_class, provider, model, payload_json, status, not_before, created_at, updated_at) "
-                    "VALUES (%s, %s, 'comp_x', 'chat', 'openrouter_free', 'openrouter/free', '{}', 'QUEUED', %s, %s, %s)",
+                    "VALUES (%s, %s, 'comp_x', 'chat', 'openrouter_free', 'openrouter/free', '{}', 'QUEUED', %s, %s, %s) ON CONFLICT (id) DO NOTHING",
                     (f"dq_{suffix}", tid, now, now, now),
                 )
                 aconn.execute(
-                    "INSERT INTO llm_model_eval_scores (id, tenant_id, provider, model_id, task_class, evaluated_at) VALUES (%s, %s, 'openrouter_free', %s, 'chat', %s)",
+                    "INSERT INTO llm_model_eval_scores (id, tenant_id, provider, model_id, task_class, evaluated_at) VALUES (%s, %s, 'openrouter_free', %s, 'chat', %s) ON CONFLICT (id) DO NOTHING",
                     (f"ev_{suffix}", tid, f"m/{suffix}:free", now),
                 )
                 aconn.execute(
-                    "INSERT INTO llm_usage_ledger (id, tenant_id, model_name, input_tokens, output_tokens, cost_usd, created_at) VALUES (%s, %s, 'openrouter/free', 1, 1, 0.0, %s)",
+                    "INSERT INTO llm_usage_ledger (id, tenant_id, company_id, task_class, provider, model, input_tokens, output_tokens, total_tokens, cost_usd, created_at) VALUES (%s, %s, 'comp_x', 'chat', 'openrouter_free', 'openrouter/free', 1, 1, 2, 0.0, %s) ON CONFLICT (id) DO NOTHING",
                     (f"ul_{suffix}", tid, now),
                 )
             aconn.commit()

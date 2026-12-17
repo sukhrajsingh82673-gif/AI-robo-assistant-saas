@@ -235,9 +235,10 @@ def sync_provider_catalogue(
                         "synced_count": 0,
                         "retired_models": [],
                     }
-                url = f"{resolved_base}/models?key={key}"
-                source_url = f"{resolved_base}/models"
-                raw_payload = _fetch_json(url, timeout=timeout)
+                headers["x-goog-api-key"] = key
+                url = f"{resolved_base}/models"
+                source_url = url
+                raw_payload = _fetch_json(url, headers=headers, timeout=timeout)
                 raw_items = [
                     {
                         "id": str(m.get("name") or "").replace("models/", ""),

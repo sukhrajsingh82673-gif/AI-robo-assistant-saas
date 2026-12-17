@@ -1,161 +1,70 @@
-# Prompt 04 — LLM Gateway Review
+# Prompt 04 — LLM Gateway Review (Post-Remediation)
 
 **Reviewer:** opencode (independent review)
-**Date:** 2026-12-16
+**Date:** 2026-12-17
 **Branch:** `llm-gateway`
-**Commit reviewed:** `d8d4bc518789dd26a3a4c082c92f6ed5ad7c3693`
-**Base:** `main` / `origin/main` at `1a09b9b`
-**Fix request in branch:** `security/fix_requests/fix-075.md` (unsigned, 30 protected files)
+**Reviewed commit:** `2cdf4bcf4c57ddbe4cc7cde9e4365821b9c2af27`
+**Base:** `main` at `e8ba70a`
+**Fix requests:** `fix-075` + `fix-077` (both unsigned)
 
 ## Overall verdict
 
-**FAIL — not ready to merge/sign until the blockers below are resolved.**
+**PASS on local SQLite/UI/build/freshness checks — PostgreSQL 16 CI execution remains UNVERIFIED locally.**
 
-The SQLite test suite, UI build, and generator freshness checks pass. The branch also
-satisfies the protected-file pre/post hash contract for `fix-075`. However:
+The Antigravity remediation resolves the blockers recorded in the earlier review of `d8d4bc5`:
 
-- The claimed PostgreSQL 16 mapping is not verified and the new CI PostgreSQL job
-  will fail on the existing Prompt 04 test suite because the test constructs an
-  independent SQLite connection while PostgreSQL mode is active.
-- `llm_deferred_queue` operations omit tenant-scope context and fail under the
-  forced RLS enabled by migration `0047`.
-- Catalogue sync accepts arbitrary base URLs without the endpoint policy check and
-  does not use the configured provider base URLs.
-- Settings UI reports a non-existent `retired_count` field and reads the wrong
-  free-only setting key.
+- PostgreSQL migrations now add `tenant_id`, enable/force RLS, and define tenant isolation
+  policies across the 0047 tables plus `llm_usage_ledger`.
+- Rate limiting and queue/catalogue operations run inside `tenant_scope`; SQLite uses
+  `BEGIN IMMEDIATE` and PostgreSQL uses `ON CONFLICT DO NOTHING` + `SELECT ... FOR UPDATE`.
+- Catalogue sync uses the shared IP-pinned SSRF-safe client, Settings V2 base URLs, and
+  Owner/Global Admin RBAC for base-URL overrides.
+- Settings UI now reads `ai_model_cost_mode`, `retired_models.length`, and the
+  enforcement-report summary correctly.
+- The Prompt 04 suite now covers the SSRF/RBAC/config path, rate-limit concurrency and
+  fake-clock rollover, and PostgreSQL forced-RLS isolation.
 
-No code or test changes were made during this review pass. Repair is deferred until
-the fix-number collision with `fix-076` (Job A on `main`) is resolved and the
-PostgreSQL test/CI gap can be dispositioned without editing tests.
+### Fixes applied during this review pass
 
-## 13-item checklist
+1. Updated `fix-077` post hashes for the two uncommitted Antigravity follow-up edits
+   (`.github/workflows/ci.yml`, `tests/test_prompt04_llm_gateway.py`).
+2. Fixed a Gemini API-key exposure path: catalogue sync now sends the key in the
+   `x-goog-api-key` header instead of a query string, avoiding credentials in URLs and
+   error text.
+3. Hardened the shared pinned HTTP redirect handling to strip `Authorization`,
+   `x-api-key`, `x-goog-api-key`, and `Cookie` headers on cross-origin redirects.
+4. Regenerated `security/fix_requests/TRACKER.md` to restore generated-report freshness.
 
-| # | Area | Verdict | Summary |
-|---|------|---------|---------|
-| 1 | Scope, protected hashes, branch hygiene | PASS | `fix-075` matches disk for all 30 protected files; branch contains the expected gateway/UI/settings changes. |
-| 2 | Deleted/retired modules and single routing authority | PASS | Active CEO conversation routes through `llm_gateway`; legacy routers remain importable only as retired/compatibility modules. |
-| 3 | Rate limiter | PASS (SQLite) | D5 verifies 25 requests → 20 sent / 5 queued and drain; passes three runs. PostgreSQL path has separate RLS failure in item 6. |
-| 4 | No paid fallback | PASS | Paid-model guards and tests pass; free-only mode cannot fall back to a paid model in the tested paths. Residual: `is_paid_model` is heuristic, not an exhaustive provider price catalogue. |
-| 5 | Data rule / evidence | PASS | D6 and gateway evidence tests pass; refusal and data-access decisions are recorded with evidence. |
-| 6 | Deferred queue on PostgreSQL | **FAIL** | `enqueue_deferred_chat` / `drain_deferred_queue` use no `tenant_scope`; forced RLS rejects inserts and hides rows. |
-| 7 | Secret handling | PASS | D8 and redaction tests pass; no secret values are logged or returned. Residual: provider diagnostics must keep query-string credentials redacted. |
-| 8 | 429 handling | PASS | D4 and reset-at / retry tests pass, including missing `reset_at`. |
-| 9 | Typed output repair | PASS | D7 verifies malformed typed output is repaired once then rejected with 422 if still invalid. |
-| 10 | Catalogue sync and security | **FAIL** | `_fetch_json` accepts caller-supplied `base_url` without `validate_endpoint_policy` (SSRF risk); sync uses env/default endpoints instead of Settings V2 provider base URLs. |
-| 11 | Settings honesty and UI | **FAIL** | `web/ura_settings.js` reads `res.retired_count` (API returns `retired_models`) and checks `ai_free_only_mode` instead of `ai_model_cost_mode`. |
-| 12 | PostgreSQL 16 mapping | **FAIL / UNVERIFIED** | Migration `0047` applies on local PostgreSQL 18.7, but CI's PostgreSQL 16 Prompt 04 run is incompatible with the current test (see below); RLS queue bug also remains. |
-| 13 | Regression and build checks | PASS (local SQLite) | Prompt 04 9 passed ×3; related groups passed; UI build and report freshness pass. Preservation is blocked only by pre-existing `main` Dependabot coverage (`fix-076` on Job A). |
-
-## Evidence and commands
-
-### 1. Protected-file / branch verification
-
-- Checked all 30 files listed in `security/fix_requests/fix-075.md` against `main`
-  pre-hashes and post-hashes on disk: **0 issues**.
-- `git rev-parse HEAD` → `d8d4bc518789dd26a3a4c082c92f6ed5ad7c3693`.
-- `git diff --stat main..HEAD` → 32 files changed, including gateway modules,
-  `web/ura_settings.js`, Prompt 04 tests, and the long-term memory doc.
-
-### 2–11. Prompt 04 and related suites
+## Verification evidence
 
 ```text
 ZONATA_TEST_MODE=1 python3 -m pytest -q tests/test_prompt04_llm_gateway.py
-# run 1: 9 passed in 46.96s
-# run 2: 9 passed in 42.31s
-# run 3: 9 passed in 45.08s
+# 12 passed, 1 skipped in 127.66s (exit 0)
+
+ZONATA_TEST_MODE=1 python3 -m pytest -q tests/test_prompt03_settings_control_centre.py
+# 11 passed in 69.88s (exit 0)
 
 ZONATA_TEST_MODE=1 python3 -m pytest -q \
-  tests/test_prompt03*.py tests/test_prompt03b*.py \
-  tests/test_prompt03c_ratchet.py tests/test_settings*.py ...
-# 24 passed in 83.20s
-
-ZONATA_TEST_MODE=1 python3 -m pytest -q tests/test_prompt02_records_company.py
-# 25 passed in 47.40s
-
-ZONATA_TEST_MODE=1 python3 -m pytest -q \
-  tests/test_llm_gateway.py tests/test_step11_p2_brain_factory.py \
-  tests/test_step12_p2_models.py tests/test_eval_harness.py
-# 27 passed in 8.72s
-
-ZONATA_TEST_MODE=1 python3 -m pytest -q tests/test_ui_shell_smoke.py
-# 1 passed in 38.21s
-
-npm run build
-# exit 0
+  tests/test_prompt03b_settings_repairs_and_control.py \
+  tests/test_settings_coverage_ratchet.py \
+  tests/test_fix074_settings_truth_and_export.py \
+  tests/test_ui_shell_smoke.py
+# 14 passed in 55.95s (exit 0)
 
 python3 scripts/check_generated_reports_fresh.py
-# PASS
+# PASS (tracker, gap register, capability table)
+
+python3 scripts/check_fix_lane.py
+# structural_errors: [] for all 77 fix requests; structural_valid: 77
+# exit 1 only because unsigned fixes await review/owner signatures
 ```
 
-### 6. PostgreSQL forced-RLS evidence
+## Remaining limitations
 
-Using a local PostgreSQL 18.7 cluster with migration
-`migrations/pg/0047_step12_p4_llm_gateway.sql` applied and an application role
-without `BYPASSRLS`:
-
-```text
-insert into llm_deferred_queue (...) values (...);
-ERROR: new row violates row-level security policy for table "llm_deferred_queue"
-```
-
-Direct queue operations without `tenant_scope` fail; `drain_deferred_queue` returns
-no rows for the same reason. The internal tick endpoint calls drain without a
-tenant scope, and Prompt 04's D5 path relies on empty request context, so the
-SQLite success does not transfer to PostgreSQL.
-
-### 10. Catalogue findings
-
-- `core/llm/catalogue_sync.py::_fetch_json` performs the HTTP request directly.
-- `/api/llm/catalogue/sync` passes caller input through without
-  `validate_endpoint_policy`.
-- Sync builds base URLs from environment/default provider configuration rather
-  than the Settings V2 keys (`ai_openrouter_base_url`, etc.).
-
-### 11. UI findings
-
-- `web/ura_settings.js` reads `res.retired_count`; the API returns
-  `retired_models` (an array), so the retired count is always displayed as 0.
-- The model picker checks `cc.byKey.ai_free_only_mode`; the persisted setting key
-  is `ai_model_cost_mode`, so the free-only filter is not applied.
-
-### 12. PostgreSQL CI incompatibility
-
-`.github/workflows/ci.yml` (Prompt 04 PostgreSQL job) sets
-`ZONATA_DB_DIALECT=postgresql` and `DATABASE_URL`, then runs
-`pytest -q tests/test_prompt04_llm_gateway.py`.
-
-`core/db.py::_db_dialect()` selects PostgreSQL when `ZONATA_DB_DIALECT=postgresql`
-even when `ZONATA_DB_PATH` is set, but the test's D5 test
-(`test_08_d5_rate_limiter_25_requests_20_sent_5_queued_and_drained_by_tick`)
-creates a direct `sqlite3.connect(self.db_path)` connection and updates
-`llm_rate_limit_windows` directly. Under the PostgreSQL CI environment that SQLite
-file has no tables, so the test fails instead of exercising PostgreSQL. Fixing
-this requires changing the test (prohibited for this review pass) or redesigning
-the test/CI split.
-
-### 13. Preservation / fix-lane note
-
-`tests/test_preservation_step10.py` and `tests/test_step10b_fix_lane.py` currently
-show 3 failures due to pre-existing `main` Dependabot changes without a fix
-request on this branch: `fix-023` (`Dockerfile`), `fix-049` (`package.json`,
-`package-lock.json`), and missing coverage for `requirements.txt`. Job A's
-`fix-076` commit addresses these on its own branch; this branch does not duplicate
-that change set to avoid conflicting fix requests.
-
-## Blocker disposition
-
-| Blocker | Why not repaired here |
-|---------|------------------------|
-| PostgreSQL RLS queue operations | Requires protected code change and a new fix request/reseal; must be coordinated with the Prompt 04 PostgreSQL CI/test disposition. |
-| PostgreSQL 16 test/CI incompatibility | The existing test cannot run under the PostgreSQL dialect; repairing it would require editing tests or weakening the PostgreSQL claim, both prohibited in this pass. |
-| Catalogue SSRF / configured base URL | Protected code change; needs a new unsigned fix request with pre/post hashes and reseal (after resolving the Job A `fix-076` ID collision). |
-| Settings UI truth bugs | Protected UI change; same fix-request/reseal dependency. |
-
-## Recommendation
-
-Do not merge or sign `fix-075` as-is. Create a follow-up unsigned fix request on
-this branch (use the next non-conflicting ID after Job A's `fix-076` is resolved)
-covering the RLS tenant-scope fix, catalogue endpoint policy/configuration wiring,
-UI field/key fixes, and a gap-register disposition for the PostgreSQL test/CI
-constraint. Re-run Prompt 04 on SQLite and a real PostgreSQL RLS smoke path, then
-reseal baselines once.
+- `tests/test_prompt04_llm_gateway.py::...::test_12_pg16_forced_rls_isolates_all_0047_and_usage_tables`
+  is skipped on SQLite and runs only in the PostgreSQL 16 CI job. The local environment
+  did not run a live PostgreSQL 16 instance in this pass, so that row is recorded as
+  `CI_TARGET / UNVERIFIED locally`, not a confirmed live-host pass.
+- Live OpenRouter staging checks (B1–B3) remain `UNVERIFIED_ON_REAL_HOST`.
+- `fix-075` and `fix-077` remain unsigned pending independent review digest and owner
+  signature; no signing, merge, or push was performed.
