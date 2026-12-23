@@ -4996,7 +4996,8 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         # URA / ZONATA: Enterprise AI Corporate Workforce Architecture
         if path.startswith("/api/workforce"):
             from core.workforce_api import handle_get as workforce_get
-            wf_res = workforce_get(path, query_params, tenant_id, company_id, auth_context)
+            with db_tenant_scope(tenant_id, company_id):
+                wf_res = workforce_get(path, query_params, tenant_id, company_id, auth_context)
             if wf_res:
                 data, code = wf_res
                 self._send_json(data, status=code)
@@ -12030,7 +12031,8 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             if self._blocked_by_global_killswitch("workforce mutation"):
                 return
             from core.workforce_api import handle_post as workforce_post
-            wf_res = workforce_post(path, req_data, tenant_id, company_id, auth_context)
+            with db_tenant_scope(tenant_id, company_id):
+                wf_res = workforce_post(path, req_data, tenant_id, company_id, auth_context)
             if wf_res:
                 data, code = wf_res
                 self._send_json(data, status=code)

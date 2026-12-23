@@ -1925,39 +1925,45 @@ class WorkforceArchitecture:
             if not bool(val("agent_enabled", False)):
                 raise WorkforceDisabledError("Agent dispatch is disabled by setting 'agent_enabled'.")
             if employee_id:
-                try:
-                    with self._conn() as conn:
-                        pos_row = conn.execute(
-                            "SELECT p.human_required, p.title FROM corporate_employees e "
-                            "JOIN corporate_positions p ON e.position_id = p.position_id "
-                            "WHERE e.employee_id = ? AND e.tenant_id = ? AND e.company_id = ?",
-                            (employee_id, self.tenant_id, self.company_id),
-                        ).fetchone()
-                        if pos_row and int(dict(pos_row).get("human_required") or 0) == 1:
-                            raise WorkforceDisabledError(
-                                f"HUMAN_REQUIRED_POSITION: Cannot dispatch AI agent for human-required role '{pos_row['title']}'."
-                            )
-                except WorkforceDisabledError:
-                    raise
-                except Exception:
-                    pass
-                try:
-                    with self._conn() as conn:
-                        now_ts = _now()
-                        blk = conn.execute(
-                            "SELECT status, score, expires_at FROM training_enrollments "
-                            "WHERE tenant_id = ? AND company_id = ? AND subject_id = ? "
-                            "AND (is_blocked = 1 OR (expires_at IS NOT NULL AND expires_at < ?)) LIMIT 1",
-                            (self.tenant_id, self.company_id, employee_id, now_ts),
-                        ).fetchone()
-                        if blk:
-                            raise WorkforceDisabledError(
-                                f"TRAINING_FAILED_BLOCKED: Employee '{employee_id}' is blocked from work due to training status '{blk['status']}' (must pass training evaluation first)."
-                            )
-                except WorkforceDisabledError:
-                    raise
-                except Exception:
-                    pass
+                from core.db import tenant_scope as _db_tenant_scope
+                with _db_tenant_scope(self.tenant_id, self.company_id):
+                    try:
+                        with self._conn() as conn:
+                            pos_row = conn.execute(
+                                "SELECT p.human_required, p.title FROM corporate_employees e "
+                                "JOIN corporate_positions p ON e.position_id = p.position_id "
+                                "WHERE e.employee_id = ? AND e.tenant_id = ? AND e.company_id = ?",
+                                (employee_id, self.tenant_id, self.company_id),
+                            ).fetchone()
+                            if pos_row and int(dict(pos_row).get("human_required") or 0) == 1:
+                                raise WorkforceDisabledError(
+                                    f"HUMAN_REQUIRED_POSITION: Cannot dispatch AI agent for human-required role '{pos_row['title']}'."
+                                )
+                    except WorkforceDisabledError:
+                        raise
+                    except Exception as _hr_exc:
+                        _msg = str(_hr_exc).lower()
+                        if "no such column" not in _msg and "no such table" not in _msg and "does not exist" not in _msg:
+                            raise
+                    try:
+                        with self._conn() as conn:
+                            now_ts = _now()
+                            blk = conn.execute(
+                                "SELECT status, score, expires_at FROM training_enrollments "
+                                "WHERE tenant_id = ? AND company_id = ? AND subject_id = ? "
+                                "AND (is_blocked = 1 OR (expires_at IS NOT NULL AND expires_at < ?)) LIMIT 1",
+                                (self.tenant_id, self.company_id, employee_id, now_ts),
+                            ).fetchone()
+                            if blk:
+                                raise WorkforceDisabledError(
+                                    f"TRAINING_FAILED_BLOCKED: Employee '{employee_id}' is blocked from work due to training status '{blk['status']}' (must pass training evaluation first)."
+                                )
+                    except WorkforceDisabledError:
+                        raise
+                    except Exception as _tr_exc:
+                        _msg = str(_tr_exc).lower()
+                        if "no such table" not in _msg and "does not exist" not in _msg:
+                            raise
             cap = (capability_code or "").strip().lower()
             disabled_types = [str(x).strip().lower() for x in (val("agent_disabled_types", []) or []) if str(x).strip()]
             if cap and cap in disabled_types:

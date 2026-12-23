@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "11fbae79dfdeb30311289c4ccbf8a16d7f22166dbc81c541387cc68b3fe2c9a1",
-      "size": 613938
+      "sha256": "7589bac1dd342fda5c2a7c970604b27932cacda01009467782496fdf8c8cb658",
+      "size": 614060
     },
     "cli.py": {
       "is_symlink": false,
@@ -3547,8 +3547,8 @@
     },
     "core/workforce_architecture.py": {
       "is_symlink": false,
-      "sha256": "962abb66c03615e78f1f3e14b712aebc330f72194003058ae05aa282e0cf9143",
-      "size": 120412
+      "sha256": "a386fd0dafbdd861524863ec655a79460814f07f014965a4416b5c14748a5ea6",
+      "size": 121032
     },
     "core/workforce_collaboration_hub.py": {
       "is_symlink": false,

@@ -446,12 +446,12 @@ remediated_step10_paths:
 - migrations/common/0048_step12_p5_ai_ceo_organisation.sql
 - migrations/pg/0048_step12_p5_ai_ceo_organisation.down.sql
 - migrations/pg/0048_step12_p5_ai_ceo_organisation.sql
-- packs/industries/reference_t2/ind_marketing_agency_m73.json
-- packs/industries/reference_t2/ind_nonprofit_s94.json
-- packs/industries/reference_t2/ind_restaurant_cafe_i56.json
 - tests/test_prompt05_ai_ceo_organisation.py
 - web/org_builder_panel.js
 - docs/reviews/05-ai-ceo-organisation-handoff.md
 - core/org_builder/regulatory_verify.py
 - tests/org_builder_panel_ui_test.js
 - tests/test_prompt05_adversarial.py
+- packs/industries/archetypes_p5/ind_marketing_agency_m73.json
+- packs/industries/archetypes_p5/ind_nonprofit_s94.json
+- packs/industries/archetypes_p5/ind_restaurant_cafe_i56.json

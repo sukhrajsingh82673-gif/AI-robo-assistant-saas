@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 CHECKED_ON_DATE = "2026-12-17"
 _T2_DIR = pathlib.Path(__file__).resolve().parents[2] / "packs" / "industries" / "reference_t2"
+_P5_DIR = pathlib.Path(__file__).resolve().parents[2] / "packs" / "industries" / "archetypes_p5"
 
 # Common cross-sector statutory checklists (every entry verified with official source URL)
 COMMON_REGULATORY: Dict[str, List[Dict[str, str]]] = {
@@ -686,7 +687,10 @@ def list_archetypes() -> List[Dict[str, Any]]:
     """Return summary list of all supported corporate archetypes."""
     out = []
     for aid, data in ARCHETYPE_CATALOG.items():
-        overlay_path = _T2_DIR / str(data.get("overlay_file") or "")
+        fname = str(data.get("overlay_file") or "")
+        overlay_path = _T2_DIR / fname
+        if not overlay_path.exists():
+            overlay_path = _P5_DIR / fname
         out.append({
             "archetype_id": aid,
             "label": data["label"],
@@ -778,6 +782,8 @@ def load_t2_overlay(archetype_id: str) -> Dict[str, Any]:
     if not fname:
         return {}
     path = _T2_DIR / fname
+    if not path.exists():
+        path = _P5_DIR / fname
     if not path.exists():
         return {}
     try:
