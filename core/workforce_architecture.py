@@ -912,7 +912,9 @@ class WorkforceArchitecture:
                       manager_employee_id: Optional[str] = None,
                       employee_code: Optional[str] = None,
                       created_by: str = "system",
-                      knowledge_clearance: Optional[str] = None) -> Dict[str, Any]:
+                      knowledge_clearance: Optional[str] = None,
+                      identity_type: str = "AI_EMPLOYEE") -> Dict[str, Any]:
+        eff_identity = str(identity_type or "AI_EMPLOYEE").strip().upper()
         with self._conn() as conn:
             position = conn.execute(
                 "SELECT * FROM corporate_positions WHERE position_id = ? "
@@ -921,6 +923,19 @@ class WorkforceArchitecture:
             ).fetchone()
             if not position:
                 raise WorkforceError("Position not found in this company.")
+            pos_dict = dict(position)
+            if int(pos_dict.get("human_required") or 0) == 1 and eff_identity in ("AI_EMPLOYEE", "AGENT", "AI"):
+                self._seal(
+                    action="HUMAN_REQUIRED_BLOCK",
+                    subject=f"position://{position_id}",
+                    expected="HUMAN_OCCUPANT_ONLY",
+                    actual=f"REFUSED_{eff_identity}",
+                    verified=True,
+                    details=f"Blocked AI assignment into human-required role '{pos_dict['title']}'.",
+                )
+                raise WorkforceDisabledError(
+                    f"HUMAN_REQUIRED_POSITION: Position '{pos_dict['title']}' must be filled by a real human (never an AI agent)."
+                )
             if position["current_filled_count"] >= position["headcount_limit"]:
                 raise WorkforceError(
                     f"Position '{position['title']}' is at its headcount limit "
@@ -963,7 +978,7 @@ class WorkforceArchitecture:
                     spent_monthly_budget_usd, emergency_killswitch, created_at, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (employee_id, self.tenant_id, self.company_id, position_id,
-                 position["department_id"], "AI_EMPLOYEE", first_name, last_name, email,
+                 position["department_id"], eff_identity, first_name, last_name, email,
                  "ACTIVE", authority["profile_id"], knowledge["profile_id"], 100.0,
                  0, 0.0, float(authority["max_spend_monthly_usd"]), 0.0, 0, now, now),
             )
@@ -1482,9 +1497,17 @@ class WorkforceArchitecture:
                    data_source_feed: str = "corporate_records",
                    verification_method: str = "TRANSACTION_RECONCILIATION",
                    measurement_frequency: str = "MONTHLY",
-                   paired_counter_metric_code: Optional[str] = None) -> Dict[str, Any]:
+                   paired_counter_metric_code: Optional[str] = None,
+                   formula: str = "",
+                   owner_employee_id: str = "",
+                   is_tailored: int = 1) -> Dict[str, Any]:
         if polarity not in ("HIGHER_IS_BETTER", "LOWER_IS_BETTER"):
             raise WorkforceError("polarity must be HIGHER_IS_BETTER or LOWER_IS_BETTER.")
+        try:
+            from core.org_builder.schema import ensure_org_builder_schema
+            ensure_org_builder_schema()
+        except Exception:
+            pass
         with self._conn() as conn:
             kra = conn.execute(
                 "SELECT * FROM employee_kras WHERE kra_id = ? AND tenant_id = ? "
@@ -1514,18 +1537,21 @@ class WorkforceArchitecture:
                    (kpi_id, tenant_id, company_id, kra_id, code, name, definition,
                     unit, polarity, target_value, threshold_warning, threshold_critical,
                     paired_counter_metric_id, counter_metric_weight, data_source_feed,
-                    verification_method, measurement_frequency, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    verification_method, measurement_frequency, formula, owner_employee_id,
+                    is_tailored, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (kpi_id, self.tenant_id, self.company_id, kra_id, code, name,
                  definition or name, unit, polarity, float(target_value),
                  0.8 * float(target_value) if polarity == "HIGHER_IS_BETTER" else 1.2 * float(target_value),
                  0.5 * float(target_value) if polarity == "HIGHER_IS_BETTER" else 1.5 * float(target_value),
                  paired_id, 0.5, data_source_feed, verification_method,
-                 measurement_frequency, now),
+                 measurement_frequency, formula or "", owner_employee_id or "",
+                 int(is_tailored), now),
             )
             conn.commit()
         return {"success": True, "kpi_id": kpi_id, "kra_id": kra_id, "code": code,
-                "target_value": target_value, "unit": unit}
+                "target_value": target_value, "unit": unit, "formula": formula or "",
+                "data_source_feed": data_source_feed, "is_tailored": bool(is_tailored)}
 
     def record_measurement(self, *, kpi_id: str, measured_value: float,
                            evidence_ref: str, counter_metric_value: Optional[float] = None,
@@ -1585,6 +1611,14 @@ class WorkforceArchitecture:
                  1 if anti_gaming_passed else 0, round(variance, 4), round(score, 4),
                  payload, hashlib.sha256(payload.encode()).hexdigest(), now),
             )
+            try:
+                conn.execute(
+                    "UPDATE kpi_definitions SET last_measured_value = ?, last_measured_at = ? "
+                    "WHERE kpi_id = ? AND tenant_id = ? AND company_id = ?",
+                    (float(measured_value), now, kpi_id, self.tenant_id, self.company_id),
+                )
+            except Exception:
+                pass
             conn.commit()
         evidence = self._seal(
             action="RECORD_KPI_MEASUREMENT", subject=f"kpi://{kpi_id}",
@@ -1687,15 +1721,26 @@ class WorkforceArchitecture:
         anti_gaming_score = 100.0 * (
             sum(1 for i in included if i["anti_gaming_passed"]) / len(included)
         )
-        sop_score = float(sop_row["s"]) if sop_row else 100.0
+        sop_executions = int(sop_row["n"]) if sop_row else 0
+        sop_measured = sop_executions > 0
+        sop_score = float(sop_row["s"]) if sop_measured else 0.0
 
-        weights = {"kpi": 0.55, "sop": 0.20, "anti_gaming": 0.10, "collaboration": 0.15}
-        composite = (
-            weights["kpi"] * kpi_score
-            + weights["sop"] * sop_score
-            + weights["anti_gaming"] * anti_gaming_score
-            + weights["collaboration"] * collaboration_sla_score
-        )
+        if sop_measured:
+            weights = {"kpi": 0.55, "sop": 0.20, "anti_gaming": 0.10, "collaboration": 0.15}
+            composite = (
+                weights["kpi"] * kpi_score
+                + weights["sop"] * sop_score
+                + weights["anti_gaming"] * anti_gaming_score
+                + weights["collaboration"] * collaboration_sla_score
+            )
+        else:
+            # Never fabricate 100.0 SOP compliance when zero SOPs were executed
+            weights = {"kpi": 0.6875, "sop": 0.0, "anti_gaming": 0.125, "collaboration": 0.1875}
+            composite = (
+                weights["kpi"] * kpi_score
+                + weights["anti_gaming"] * anti_gaming_score
+                + weights["collaboration"] * collaboration_sla_score
+            )
         if composite >= 90:
             recommendation = "EXCEEDING"
         elif composite >= 75:
@@ -1879,6 +1924,46 @@ class WorkforceArchitecture:
         try:
             if not bool(val("agent_enabled", False)):
                 raise WorkforceDisabledError("Agent dispatch is disabled by setting 'agent_enabled'.")
+            if employee_id:
+                from core.db import tenant_scope as _db_tenant_scope
+                with _db_tenant_scope(self.tenant_id, self.company_id):
+                    try:
+                        with self._conn() as conn:
+                            pos_row = conn.execute(
+                                "SELECT p.human_required, p.title FROM corporate_employees e "
+                                "JOIN corporate_positions p ON e.position_id = p.position_id "
+                                "WHERE e.employee_id = ? AND e.tenant_id = ? AND e.company_id = ?",
+                                (employee_id, self.tenant_id, self.company_id),
+                            ).fetchone()
+                            if pos_row and int(dict(pos_row).get("human_required") or 0) == 1:
+                                raise WorkforceDisabledError(
+                                    f"HUMAN_REQUIRED_POSITION: Cannot dispatch AI agent for human-required role '{pos_row['title']}'."
+                                )
+                    except WorkforceDisabledError:
+                        raise
+                    except Exception as _hr_exc:
+                        _msg = str(_hr_exc).lower()
+                        if "no such column" not in _msg and "no such table" not in _msg and "does not exist" not in _msg:
+                            raise
+                    try:
+                        with self._conn() as conn:
+                            now_ts = _now()
+                            blk = conn.execute(
+                                "SELECT status, score, expires_at FROM training_enrollments "
+                                "WHERE tenant_id = ? AND company_id = ? AND subject_id = ? "
+                                "AND (is_blocked = 1 OR (expires_at IS NOT NULL AND expires_at < ?)) LIMIT 1",
+                                (self.tenant_id, self.company_id, employee_id, now_ts),
+                            ).fetchone()
+                            if blk:
+                                raise WorkforceDisabledError(
+                                    f"TRAINING_FAILED_BLOCKED: Employee '{employee_id}' is blocked from work due to training status '{blk['status']}' (must pass training evaluation first)."
+                                )
+                    except WorkforceDisabledError:
+                        raise
+                    except Exception as _tr_exc:
+                        _msg = str(_tr_exc).lower()
+                        if "no such table" not in _msg and "does not exist" not in _msg:
+                            raise
             cap = (capability_code or "").strip().lower()
             disabled_types = [str(x).strip().lower() for x in (val("agent_disabled_types", []) or []) if str(x).strip()]
             if cap and cap in disabled_types:

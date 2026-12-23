@@ -78,6 +78,38 @@ BEHAVIOUR_TESTED_BY: Dict[str, str] = {
         "tests/test_prompt04_llm_gateway.py::"
         "test_08_d5_rate_limiter_25_requests_20_sent_5_queued_and_drained_by_tick"
     ),
+    "training_programmes_enabled": (
+        "tests/test_prompt05_adversarial.py::"
+        "test_b7_five_settings_enforced_and_sandbox_never_faked"
+    ),
+    "training_cadence": (
+        "tests/test_prompt05_adversarial.py::"
+        "test_b7_five_settings_enforced_and_sandbox_never_faked"
+    ),
+    "tools_authority_ceiling": (
+        "tests/test_prompt05_adversarial.py::"
+        "test_b7_five_settings_enforced_and_sandbox_never_faked"
+    ),
+    "tool_allow_network_egress": (
+        "tests/test_prompt05_adversarial.py::"
+        "test_b7_five_settings_enforced_and_sandbox_never_faked"
+    ),
+    "tools_sandboxed_exec": (
+        "tests/test_prompt05_adversarial.py::"
+        "test_b7_five_settings_enforced_and_sandbox_never_faked"
+    ),
+    "org_evolve_rpm_limit": (
+        "tests/test_prompt05_adversarial.py::"
+        "test_b2_evolve_propose_only_owner_approval_and_workflow_reserved_guard"
+    ),
+    "org_max_extra_departments": (
+        "tests/test_prompt05_adversarial.py::"
+        "test_b3_prompt_injection_and_100_dept_cap"
+    ),
+    "org_auto_enqueue_tailoring": (
+        "tests/test_prompt05_adversarial.py::"
+        "test_b5_registration_fast_without_model_call_and_build_status"
+    ),
 }
 
 LABEL_BY_STATUS: Dict[str, str] = {

@@ -245,16 +245,21 @@ def handle_post(path: str, req_data: Dict[str, Any], tenant_id: str,
             return (result, 201)
 
         if path == "/api/workforce/employees":
-            result = arch.hire_employee(
-                position_id=str(req_data.get("position_id") or ""),
-                first_name=str(req_data.get("first_name") or ""),
-                last_name=str(req_data.get("last_name") or ""),
-                manager_employee_id=req_data.get("manager_employee_id"),
-                employee_code=req_data.get("employee_code"),
-                created_by=actor,
-                knowledge_clearance=req_data.get("knowledge_clearance"),
-            )
-            return (result, 201)
+            from core.workforce_architecture import WorkforceDisabledError
+            try:
+                result = arch.hire_employee(
+                    position_id=str(req_data.get("position_id") or ""),
+                    first_name=str(req_data.get("first_name") or ""),
+                    last_name=str(req_data.get("last_name") or ""),
+                    manager_employee_id=req_data.get("manager_employee_id"),
+                    employee_code=req_data.get("employee_code"),
+                    created_by=actor,
+                    knowledge_clearance=req_data.get("knowledge_clearance"),
+                    identity_type=str(req_data.get("identity_type") or "AI_EMPLOYEE"),
+                )
+                return (result, 201)
+            except WorkforceDisabledError as exc:
+                return ({"success": False, "code": "HUMAN_REQUIRED_POSITION", "error": str(exc)}, 403)
 
         if path.startswith("/api/workforce/employees/") and path.endswith("/manager"):
             employee_id = path.split("/")[4]

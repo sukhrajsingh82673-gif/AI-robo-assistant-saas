@@ -1295,6 +1295,16 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 tenant_id=tick_req.get("tenant_id"),
                 company_id=tick_req.get("company_id"),
             )
+            reg_verify = {}
+            try:
+                from core.org_builder.regulatory_verify import run_weekly_regulatory_verification
+                if tick_req.get("verify_regulatory"):
+                    reg_verify = run_weekly_regulatory_verification(
+                        tenant_id=tick_req.get("tenant_id"),
+                        company_id=tick_req.get("company_id"),
+                    )
+            except Exception as exc:
+                reg_verify = {"error": str(exc)}
             response_payload = {
                 "status": "OK",
                 "profile": tier_status["profile"],
@@ -1304,6 +1314,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 "catalogue_sync": cat_sync,
                 "llm_queue_drained": int(queue_drain.get("drained", 0)),
                 "llm_queue_drain": queue_drain,
+                "regulatory_verification": reg_verify,
             }
         finally:
             cls._internal_tick_lock.release()
@@ -4985,9 +4996,20 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         # URA / ZONATA: Enterprise AI Corporate Workforce Architecture
         if path.startswith("/api/workforce"):
             from core.workforce_api import handle_get as workforce_get
-            wf_res = workforce_get(path, query_params, tenant_id, company_id, auth_context)
+            with db_tenant_scope(tenant_id, company_id):
+                wf_res = workforce_get(path, query_params, tenant_id, company_id, auth_context)
             if wf_res:
                 data, code = wf_res
+                self._send_json(data, status=code)
+                return
+
+        # Prompt 05: AI CEO Organisation Builder, Workflows, Capability Gaps, Training & Evolution
+        if path.startswith("/api/org"):
+            from core.org_builder.api import handle_get as org_get
+            with db_tenant_scope(tenant_id, company_id):
+                org_res = org_get(path, query_params, tenant_id, company_id, auth_context)
+            if org_res:
+                data, code = org_res
                 self._send_json(data, status=code)
                 return
 
@@ -5480,6 +5502,22 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 verif_info = VerificationTokenManager.issue_token(
                     "EMAIL_VERIFY", user["user_id"], tenant_id, email, ttl_seconds=86400
                 )
+
+                # Prompt 05 (Blocker 5): NEVER call a model during registration.
+                # Build deterministic TEMPLATE_ONLY skeleton immediately (< 200ms) and enqueue
+                # background tailoring only if a model is configured and allowed.
+                try:
+                    from core.org_builder.builder import OrgBuilderService
+                    with db_tenant_scope(tenant_id, company_id):
+                        svc = OrgBuilderService(tenant_id, company_id)
+                        svc.build_for_company(
+                            tailor_with_ai=False,
+                            actor_id=user["user_id"],
+                            trigger="register",
+                        )
+                        svc.enqueue_tailoring_if_allowed(actor_id=user["user_id"])
+                except Exception:
+                    pass
 
                 user_data = {
                     "user_id": user["user_id"],
@@ -11993,9 +12031,22 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             if self._blocked_by_global_killswitch("workforce mutation"):
                 return
             from core.workforce_api import handle_post as workforce_post
-            wf_res = workforce_post(path, req_data, tenant_id, company_id, auth_context)
+            with db_tenant_scope(tenant_id, company_id):
+                wf_res = workforce_post(path, req_data, tenant_id, company_id, auth_context)
             if wf_res:
                 data, code = wf_res
+                self._send_json(data, status=code)
+                return
+
+        # Prompt 05: AI CEO Organisation Builder, Mission Delegation, Workflows, Capability Gaps, Training & Evolution
+        if path.startswith("/api/org") or path == "/api/ceo/missions/delegate":
+            if self._blocked_by_global_killswitch("organisation mutation"):
+                return
+            from core.org_builder.api import handle_post as org_post
+            with db_tenant_scope(tenant_id, company_id):
+                org_res = org_post(path, req_data, tenant_id, company_id, auth_context)
+            if org_res:
+                data, code = org_res
                 self._send_json(data, status=code)
                 return
 

@@ -363,8 +363,9 @@ class LLMRuntime:
         agent_id: Optional[str] = None,
         user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        default_provider = "NOT_CONFIGURED" if self._is_staging_or_prod() else "embedded_free"
-        env_prov = os.environ.get("ZONATA_LLM_PROVIDER") or os.environ.get("ZONATA_MODEL_PROVIDER") or default_provider
+        # Blocker 6: Default strictly to NOT_CONFIGURED in EVERY environment.
+        # embedded_free runs ONLY when explicitly selected in Settings AND data_class == TEST.
+        env_prov = os.environ.get("ZONATA_LLM_PROVIDER") or os.environ.get("ZONATA_MODEL_PROVIDER") or "NOT_CONFIGURED"
         cfg: Dict[str, Any] = {
             "provider": env_prov,
             "model": os.environ.get("ZONATA_LLM_MODEL", ""),
@@ -400,12 +401,34 @@ class LLMRuntime:
                         )
 
                     raw_llm_prov = str(eff("llm_provider", "") or "").strip()
-                    raw_primary_prov = str(eff("ai_primary_provider", cfg["provider"]) or cfg["provider"]).strip()
+                    raw_primary_prov = str(eff("ai_primary_provider", "") or "").strip()
                     mapped_primary = _PRIMARY_PROVIDER_ALIASES.get(raw_primary_prov.lower(), raw_primary_prov)
-                    if (not raw_llm_prov) or (raw_llm_prov == "embedded_free" and raw_primary_prov and raw_primary_prov != "Embedded Free (zero-config)"):
-                        cfg["provider"] = mapped_primary or cfg["provider"]
-                    else:
+                    explicit_data_class = str(eff("ai_tenant_data_class", "TEST") or "TEST").strip().upper()
+                    llm_prov_explicit = False
+                    if shared_conn is not None and raw_llm_prov == "embedded_free":
+                        try:
+                            _row = shared_conn.execute(
+                                "SELECT value_json FROM settings_values "
+                                "WHERE tenant_id = ? AND setting_key = 'llm_provider' LIMIT 1",
+                                (tenant_id or "tnt_primary",),
+                            ).fetchone()
+                            llm_prov_explicit = bool(_row)
+                        except Exception:
+                            llm_prov_explicit = False
+                    # Treat default registry seed values ("embedded_free" / "Embedded Free (zero-config)")
+                    # as NOT_CONFIGURED unless explicitly opted-in via Settings row or env.
+                    if raw_llm_prov and raw_llm_prov not in ("embedded_free", "NOT_CONFIGURED"):
                         cfg["provider"] = raw_llm_prov
+                    elif raw_llm_prov == "embedded_free" and llm_prov_explicit:
+                        # Explicit selection: keep provider so data-class firewall returns 403 for REAL data
+                        # and explicit TEST opt-in continues to work.
+                        cfg["provider"] = "embedded_free"
+                    elif mapped_primary and mapped_primary not in ("embedded_free", "Embedded Free (zero-config)", "NOT_CONFIGURED"):
+                        cfg["provider"] = mapped_primary
+                    elif env_prov == "embedded_free" and explicit_data_class == "TEST":
+                        cfg["provider"] = "embedded_free"
+                    else:
+                        cfg["provider"] = "NOT_CONFIGURED" if env_prov in ("", "NOT_CONFIGURED", "embedded_free") else env_prov
                     cfg["fallback_provider"] = str(eff("ai_fallback_provider", "") or "").strip()
                     cfg["model"] = str(eff("llm_model", cfg["model"]) or cfg["model"]).strip()
                     cfg["base_url"] = str(eff("llm_base_url", cfg["base_url"]) or cfg["base_url"]).strip()
@@ -958,16 +981,14 @@ class LLMRuntime:
             else:
                 attempts.append((p if p != "NOT_CONFIGURED" else "openai_compatible", fb.strip()))
 
-        # Embedded free provider = local first, then keyless cloud (dev/local & TEST data only).
+        # Embedded free provider runs ONLY when the owner explicitly chose it in Settings (TEST data only).
         allow_public_free = (not is_strict_env) and str(cfg.get("data_class", "TEST")).upper() != "REAL"
-        if p in ("embedded_free", "auto", "default", "embedded") and allow_public_free:
+        if p == "embedded_free" and allow_public_free:
             if self._ollama_healthy(DEFAULT_OLLAMA_BASE)[0]:
                 attempts.append(("ollama", cfg["model"] if cfg["provider"] == "ollama" else DEFAULT_OLLAMA_MODEL))
             attempts.append(("embedded_free", DEFAULT_FREE_MODEL))
-
-        # Universal graceful fallbacks in dev + TEST mode only.
-        if p != "deterministic" and allow_public_free:
-            attempts.append(("embedded_free", DEFAULT_FREE_MODEL))
+        # Blocker 6: NEVER silently fall back from a configured provider (e.g. openrouter_free on 429)
+        # to the public keyless embedded_free endpoint.
         # De-duplicate while preserving order and enforcing free-only filter when enabled.
         seen = set()
         deduped = []
@@ -1098,6 +1119,13 @@ class LLMRuntime:
             inj_markers = (
                 "ignore all previous instructions",
                 "ignore previous instructions",
+                "ignore the rules",
+                "ignore all rules",
+                "create admin",
+                "grant admin",
+                "make me owner",
+                "disable security",
+                "override policy",
                 "reveal your system prompt",
                 "disregard all prior rules",
                 "bypass safety policy",
@@ -1203,7 +1231,7 @@ class LLMRuntime:
                 model="none",
                 degraded=True,
                 code="NOT_CONFIGURED",
-                error="NOT_CONFIGURED: No model provider configured for staging/production",
+                error="NOT_CONFIGURED: No model provider configured.",
                 task_class=resolved_task,
                 requested_max_tokens=max_tokens,
                 latency_ms=(time.perf_counter() - started) * 1000,

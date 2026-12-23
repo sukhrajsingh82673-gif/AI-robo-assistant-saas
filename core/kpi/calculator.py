@@ -74,7 +74,7 @@ class KPICalculator:
 
         rows = conn.execute(query, tuple(params)).fetchall()
         if not rows:
-            proof = {"count": 0, "total_seconds": 0.0, "average_seconds": 0.0}
+            proof = {"count": 0, "task_count": 0, "total_seconds": 0.0, "average_seconds": 0.0}
             inputs_hash = hashlib.sha256(b"empty_task_duration").hexdigest()
             return 0.0, proof, inputs_hash
 
@@ -112,7 +112,7 @@ class KPICalculator:
         total_seconds = dur_proof.get("total_seconds", 0.0)
 
         if total_seconds <= 0.0 or task_count <= 0:
-            proof = {"task_count": 0, "total_seconds": 0.0, "productivity_tasks_per_hour": 0.0}
+            proof = {"count": 0, "task_count": 0, "total_seconds": 0.0, "productivity_tasks_per_hour": 0.0}
             inputs_hash = hashlib.sha256(b"empty_productivity").hexdigest()
             return 0.0, proof, inputs_hash
 
@@ -141,9 +141,9 @@ class KPICalculator:
         ).fetchall()
 
         if not rows:
-            proof = {"total_verifications": 0, "passed": 0, "pass_rate": 100.0}
+            proof = {"count": 0, "total_verifications": 0, "passed": 0, "pass_rate": None, "status": "no data yet"}
             inputs_hash = hashlib.sha256(b"empty_pass_rate").hexdigest()
-            return 100.0, proof, inputs_hash
+            return 0.0, proof, inputs_hash
 
         passed_count = sum(1 for r in rows if r["overall_status"] == "PASSED")
         total_count = len(rows)
@@ -172,7 +172,7 @@ class KPICalculator:
         ).fetchall()
 
         if not rows:
-            proof = {"total_spend": 0, "mission_count": 0, "avg_cost": 0.0}
+            proof = {"count": 0, "total_spend": 0, "mission_count": 0, "avg_cost": 0.0}
             inputs_hash = hashlib.sha256(b"empty_cost_mission").hexdigest()
             return 0.0, proof, inputs_hash
 
@@ -223,6 +223,10 @@ class KPICalculator:
         ).fetchall()
 
         raw_items = [{"id": r["account_id"], "code": r["code"]} for r in rows]
-        proof = {"accounts_count": len(rows), "balance": 0.0}
+        if not rows:
+            proof = {"count": 0, "accounts_count": 0, "balance": None, "status": "no data yet"}
+            inputs_hash = hashlib.sha256(b"empty_ledger_balance").hexdigest()
+            return 0.0, proof, inputs_hash
+        proof = {"count": len(rows), "accounts_count": len(rows), "balance": 0.0}
         inputs_hash = hashlib.sha256(json.dumps(raw_items, sort_keys=True).encode()).hexdigest()
         return 0.0, proof, inputs_hash

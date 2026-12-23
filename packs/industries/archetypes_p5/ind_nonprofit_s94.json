@@ -1,0 +1,37 @@
+{
+  "schema_version": "zonata.industry-overlay/v1",
+  "metadata": {
+    "industry_id": "ind_nonprofit_s94",
+    "title": "Non-Profit, Charity and Membership Organizations",
+    "version": "1.0.0",
+    "tier": "T2",
+    "section": "S",
+    "division": "94"
+  },
+  "classification_codes": [
+    {"scheme": "ISIC", "version": "Rev.5", "code": "94", "is_primary": true},
+    {"scheme": "NACE", "version": "Rev.2.1", "code": "S.94"},
+    {"scheme": "NAICS", "version": "2022", "code": "8132"}
+  ],
+  "standards_references": ["ISO_20022"],
+  "calculators": [
+    {
+      "calculator_id": "program_spend_ratio",
+      "name": "Program Spend Ratio",
+      "formula": "(program_spend / total_spend) * 100",
+      "data_source": "finance_ledger",
+      "golden_tests": [{"inputs": {"program_spend": 800, "total_spend": 1000}, "expected_output": 80.0, "tolerance": 0.01}]
+    }
+  ],
+  "sop_overlays": [
+    {"sop_id": "sop_s94_restricted_funds", "title": "Restricted Fund Allocation & Utilization Check", "department_overlay_target": "finance", "steps_count": 5}
+  ],
+  "document_templates": [
+    {"template_id": "tpl_s94_grant_report", "name": "Donor Grant Utilization Report", "category": "OPERATIONAL_RECORD", "default_retention_days": 2555}
+  ],
+  "regulatory_register": [
+    {"jurisdiction": "IN", "cite": "NGO Darpan Registration & Charitable Trust Reporting", "effective_date": "2015-01-01", "source_url": "https://ngodarpan.gov.in/", "checked_on": "2026-12-17", "status": "VERIFIED"}
+  ],
+  "hazard_risk_register": [],
+  "hard_boundary_policies": ["NO_AUTO_REGULATORY_FILING"]
+}
