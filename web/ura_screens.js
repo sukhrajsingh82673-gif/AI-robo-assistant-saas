@@ -685,8 +685,15 @@
   }
 
   function renderCoworker(el, screen) {
-    hostScreen(el, screen, 'The owner\'s personal Jarvis for browser and desktop work.', [
-      { label: 'Co-worker', run: legacyCall('AssistantCoworkerWorkspace', 'renderCoworker') }
+    hostScreen(el, screen, 'Your Co-worker computer node, capabilities, tasks, and daily improvement loop.', [
+      { label: 'Computer node', run: function (body) {
+        if (window.CoworkerNodePanel && typeof window.CoworkerNodePanel.render === 'function') {
+          window.CoworkerNodePanel.render(body);
+          return;
+        }
+        body.innerHTML = emptyCard('Not available', 'Co-worker computer panel is not loaded.');
+      } },
+      { label: 'Missions & approvals', run: legacyCall('AssistantCoworkerWorkspace', 'renderCoworker') }
     ]);
   }
 
@@ -702,8 +709,14 @@
   }
 
   function renderTerminal(el, screen) {
-    hostScreen(el, screen, 'Commands run against the real host and write to the audit log.', [
-      { label: 'Terminal', run: legacyCall('AssistantCoworkerWorkspace', 'renderTerminal') }
+    hostScreen(el, screen, 'Governed Linux terminal running strictly on your paired Co-worker computer.', [
+      { label: 'Terminal', run: function (body) {
+        if (!window.USE_SAMPLE_DATA && window.CoworkerNodePanel && typeof window.CoworkerNodePanel.renderTerminal === 'function') {
+          window.CoworkerNodePanel.renderTerminal(body);
+          return;
+        }
+        return legacyCall('AssistantCoworkerWorkspace', 'renderTerminal')(body);
+      } }
     ]);
   }
 

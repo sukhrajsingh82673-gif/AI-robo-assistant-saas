@@ -407,6 +407,7 @@ jobs:
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0046_step12_p3_settings_control_centre.sql
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0047_step12_p4_llm_gateway.sql
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0048_step12_p5_ai_ceo_organisation.sql
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0049_step12_p6_coworker_computer.sql
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           GRANT CONNECT ON DATABASE zonata_ci_contract TO zonata_p02_app;
           GRANT USAGE ON SCHEMA public TO zonata_p02_app;
@@ -424,6 +425,8 @@ jobs:
           python3 -m pytest -q tests/test_prompt05_ai_ceo_organisation.py
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "TRUNCATE TABLE auth_rate_limits, tenant_rate_limits;"
           python3 -m pytest -q tests/test_prompt05_adversarial.py
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "TRUNCATE TABLE auth_rate_limits, tenant_rate_limits;"
+          python3 -m pytest -q tests/test_prompt06_coworker_computer.py
 
       - name: Run Capability Reality Probe against Live Service Containers
         env:

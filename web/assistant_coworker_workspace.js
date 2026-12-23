@@ -832,8 +832,12 @@
     // 5. UNIVERSAL LINUX TERMINAL VIEW (Section 35 Governed Execution Fabric)
     // =========================================================================
     async renderTerminal(containerId) {
-      if (window.AppleGovernedTerminal) {
+      if (window.USE_SAMPLE_DATA && window.AppleGovernedTerminal) {
         window.AppleGovernedTerminal.render(containerId);
+        return;
+      }
+      if (window.CoworkerNodePanel && typeof window.CoworkerNodePanel.renderTerminal === 'function') {
+        window.CoworkerNodePanel.renderTerminal(containerId);
         return;
       }
       await this.init();

@@ -17,8 +17,8 @@
     },
     ".github/workflows/ci.yml": {
       "is_symlink": false,
-      "sha256": "12565eb0ddd110cafc4be70fd512de3290ff4bb5427716279dd619644c255af1",
-      "size": 24646
+      "sha256": "5ff9f547679af197d957bc1df1cd936dad729b3947b7915034420a03600900a2",
+      "size": 24942
     },
     ".github/workflows/ci_cd.yml": {
       "is_symlink": false,
@@ -87,8 +87,8 @@
     },
     "THIRD_PARTY_LICENSES.md": {
       "is_symlink": false,
-      "sha256": "2bc5c8c4bbbe794f036393f6a6e324e0028672229c6dc3ee1e44b49295b51f99",
-      "size": 8095
+      "sha256": "03134f8fb07a1dc58b939746606a4712da21406e72fcf8cdcaf743c0d3971006",
+      "size": 8823
     },
     "ZONATA_V10_RELEASE_EVIDENCE_MANIFEST.json": {
       "is_symlink": false,
@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "7589bac1dd342fda5c2a7c970604b27932cacda01009467782496fdf8c8cb658",
-      "size": 614060
+      "sha256": "300db0a0b7c6006b011f0d17201b930bb60dae7c6f0c1902d43555691fbac3f5",
+      "size": 616715
     },
     "cli.py": {
       "is_symlink": false,
@@ -1297,8 +1297,8 @@
     },
     "core/coworker/fleet/node_security_protocol.py": {
       "is_symlink": false,
-      "sha256": "1861671cb428917cd4f57dff9f706294aca494d04d4a93501fb93c5f6b13520b",
-      "size": 5222
+      "sha256": "fe7d35966fc8dff79f8787410407de1c75bf65bc640b4c102f0d9221e5b331c4",
+      "size": 5442
     },
     "core/coworker/fleet/remote_node_worker.py": {
       "is_symlink": false,
@@ -2987,8 +2987,8 @@
     },
     "core/settings/definitions.py": {
       "is_symlink": false,
-      "sha256": "fee430744a7fe19c732cac5732ae9217147cf053b693efb6381a083c15bc203f",
-      "size": 138237
+      "sha256": "e06fe79706639ea3c795f7afc37f4e9fb733237c6e72a92de9bc0df90abb0ff6",
+      "size": 140102
     },
     "core/settings/errors.py": {
       "is_symlink": false,
@@ -3007,8 +3007,8 @@
     },
     "core/settings/registry.py": {
       "is_symlink": false,
-      "sha256": "5675818ef54003f3fe8b117baa010754a1934c82ce8dab23055f449fb2a5dd08",
-      "size": 44293
+      "sha256": "74f9ec5570d0ec305276043ae0dde67c799b6e20cb1fd2f536539e35dee9abd2",
+      "size": 44997
     },
     "core/settings/resolver.py": {
       "is_symlink": false,
@@ -9327,8 +9327,8 @@
     },
     "web/assistant_coworker_workspace.js": {
       "is_symlink": false,
-      "sha256": "af20367efa2eb219d3f4af838de9b104f49f49ad59f7757b32fbf67c039ebcd1",
-      "size": 77822
+      "sha256": "24b13f623ed90e180d8ea310a6c1148cf2da0dd360aca6185abdebbf38f068a9",
+      "size": 78037
     },
     "web/browser_workspace.js": {
       "is_symlink": false,
@@ -9457,8 +9457,8 @@
     },
     "web/index.html": {
       "is_symlink": false,
-      "sha256": "efe651c7b0aad273e0a15b0e0b6e70fa583718da987bdfdb9cee412476fbbf7f",
-      "size": 17255
+      "sha256": "a4751635bc28f0cd57881be6a1004d5744d8d7d059d7205974e9862a246fbb5e",
+      "size": 17304
     },
     "web/integrations_workspace.js": {
       "is_symlink": false,
@@ -9592,8 +9592,8 @@
     },
     "web/ura_screens.js": {
       "is_symlink": false,
-      "sha256": "287a1a357d2c188f08ec9fcec7a4bc32109819598b6be854fc3f0d80cb3924a0",
-      "size": 60602
+      "sha256": "89aee64a52d46a198804b35d5294fd91cf25884825551d8e791d6e549a2d8282",
+      "size": 61247
     },
     "web/ura_settings.js": {
       "is_symlink": false,

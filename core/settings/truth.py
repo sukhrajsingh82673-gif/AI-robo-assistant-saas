@@ -110,6 +110,38 @@ BEHAVIOUR_TESTED_BY: Dict[str, str] = {
         "tests/test_prompt05_adversarial.py::"
         "test_b5_registration_fast_without_model_call_and_build_status"
     ),
+    "coworker_cap_browser": (
+        "tests/test_prompt06_coworker_computer.py::"
+        "test_01_f1_no_node_connected_reports_blocked_no_node"
+    ),
+    "coworker_cap_terminal": (
+        "tests/test_prompt06_coworker_computer.py::"
+        "test_05_f5_policy_blocks_disallowed_cmd_outside_delete_github_main_and_takeover"
+    ),
+    "coworker_cap_github": (
+        "tests/test_prompt06_coworker_computer.py::"
+        "test_05_f5_policy_blocks_disallowed_cmd_outside_delete_github_main_and_takeover"
+    ),
+    "coworker_human_takeover_triggers": (
+        "tests/test_prompt06_coworker_computer.py::"
+        "test_05_f5_policy_blocks_disallowed_cmd_outside_delete_github_main_and_takeover"
+    ),
+    "term_allowed_command_prefixes": (
+        "tests/test_prompt06_coworker_computer.py::"
+        "test_05_f5_policy_blocks_disallowed_cmd_outside_delete_github_main_and_takeover"
+    ),
+    "term_denied_command_prefixes": (
+        "tests/test_prompt06_coworker_computer.py::"
+        "test_05_f5_policy_blocks_disallowed_cmd_outside_delete_github_main_and_takeover"
+    ),
+    "self_improvement_enabled": (
+        "tests/test_prompt06_coworker_computer.py::"
+        "test_07_f12_improvement_loop_honest_without_model_and_drops_empty_evidence"
+    ),
+    "self_improvement_repo": (
+        "tests/test_prompt06_coworker_computer.py::"
+        "test_07_f12_improvement_loop_honest_without_model_and_drops_empty_evidence"
+    ),
 }
 
 LABEL_BY_STATUS: Dict[str, str] = {

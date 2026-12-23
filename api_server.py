@@ -1261,7 +1261,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             from core.evolution.daily import DailySelfImprovement
             from core.free_tier_guard import check_free_tier
 
-            body_bytes = self._read_body_bytes() if hasattr(self, "_read_body_bytes") else b""
+            body_bytes = getattr(self, "_last_raw_body", b"") or (self._read_body_bytes() if hasattr(self, "_read_body_bytes") else b"")
             tick_req = {}
             if body_bytes:
                 try:
@@ -1283,6 +1283,17 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     tenant_id=tick_tenant,
                     check_model_config=True,
                 )
+                try:
+                    from core.coworker.improvement_loop import run_improvement_loop
+                    if tick_req.get("run_improvement_signals"):
+                        si_res = run_improvement_loop(
+                            tick_tenant,
+                            str(tick_req.get("company_id") or "comp_primary"),
+                            signals=list(tick_req.get("run_improvement_signals") or []),
+                        )
+                        daily_result = {**daily_result, "coworker_improvement": si_res}
+                except Exception:
+                    pass
             from core.llm.catalogue_sync import sync_due_catalogues
             from core.llm.rate_limit import drain_deferred_queue
 
@@ -3907,12 +3918,29 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             })
             return
 
-        elif path == "/api/coworker/nodes":
-            nodes_list = []
-            for nid, node in _cw(tenant_id, company_id).node_registry._nodes.items():
-                nodes_list.append(node.to_dict())
-            self._send_json({"nodes": nodes_list, "count": len(nodes_list)})
-            return
+        elif path in (
+            "/api/coworker/nodes",
+            "/api/coworker/capabilities",
+            "/api/coworker/nodes/tasks",
+            "/api/coworker/nodes/screenshots",
+            "/api/coworker/nodes/package.tar.gz",
+            "/api/improvement/proposals",
+        ):
+            from core.coworker.node_api import handle_user_get as cw_node_get
+            with db_tenant_scope(tenant_id, company_id):
+                cw_res = cw_node_get(path, tenant_id, company_id)
+            if cw_res:
+                payload, code, ctype = cw_res
+                if ctype == "application/gzip":
+                    self.send_response(code)
+                    self.send_header("Content-Type", "application/gzip")
+                    self.send_header("Content-Disposition", 'attachment; filename="zonata-coworker-node.tar.gz"')
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                else:
+                    self._send_json(payload, status=code)
+                return
 
         elif path == "/api/coworker/nodes/bootstrap.py":
             agent_file = os.path.join(BASE_DIR, "core", "coworker", "fleet", "node_agent.py")
@@ -5065,6 +5093,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         body = self.rfile.read(length) if length > 0 else b'{}'
+        self._last_raw_body = body
         try:
             req_data = json.loads(body.decode('utf-8'))
         except Exception:
@@ -5074,6 +5103,18 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         if path in ("/internal/tick", "/internal/tick/"):
             self._internal_tick()
             return
+
+        # Prompt 06: Node-authenticated Co-worker Computer routes (pairing code or HMAC-SHA256)
+        if path in ("/api/coworker/nodes/pair", "/api/coworker/nodes/heartbeat", "/api/coworker/nodes/poll") or (
+            path.startswith("/api/coworker/nodes/tasks/") and path.endswith("/result")
+        ):
+            from core.coworker.node_api import handle_node_public_post
+            hdrs_map = {k: v for k, v in self.headers.items()}
+            np_res = handle_node_public_post(path, hdrs_map, body)
+            if np_res:
+                np_data, np_code = np_res
+                self._send_json(np_data, status=np_code)
+                return
 
         # Route v2 Asynchronous Command & Dispatch Endpoints
         if path.startswith("/api/v2/"):
@@ -12035,6 +12076,16 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 wf_res = workforce_post(path, req_data, tenant_id, company_id, auth_context)
             if wf_res:
                 data, code = wf_res
+                self._send_json(data, status=code)
+                return
+
+        # Prompt 06: Co-worker Computer Node & Daily Improvement Loop
+        if path.startswith("/api/coworker/nodes/") or path == "/api/improvement/run":
+            from core.coworker.node_api import handle_user_post as cw_node_post
+            with db_tenant_scope(tenant_id, company_id):
+                cw_res = cw_node_post(path, req_data, tenant_id, company_id, auth_context)
+            if cw_res:
+                data, code = cw_res
                 self._send_json(data, status=code)
                 return
 

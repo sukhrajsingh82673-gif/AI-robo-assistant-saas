@@ -1,0 +1,752 @@
+"""Prompt 06 — Persistent Co-worker Computer Node Control Plane (W1–W3).
+
+Design invariants:
+  - Server NEVER executes arbitrary shell/desktop commands; tasks run strictly
+    on the paired outbound-polling Co-worker Node on the owner's computer.
+  - One-time pairing codes are CSPRNG-generated, SHA-256 hashed at rest,
+    time-bounded, and strictly single-use.
+  - Per-node signing secrets are encrypted at rest via SettingsSecretVault
+    (AES-256-GCM); node API keys are SHA-256 hashed at rest.
+  - Every node-authenticated request verifies X-Node-Id, X-Node-Key,
+    X-Node-Timestamp (±300s), X-Node-Nonce (persistent replay table), and
+    X-Node-Signature (HMAC-SHA256 over ``node_id:ts:nonce:sha256(body)``).
+  - Revoking a node acts as an instant kill switch: marks REVOKED, cancels
+    active/queued tasks, revokes its signing secret, and rejects all further
+    signed messages.
+  - Every node strictly serves ONE (tenant_id, company_id).
+  - All task payloads/results/errors are redacted via TelemetrySanitizer
+    before persistence or EvidenceLedger recording.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import io
+import json
+import os
+import pathlib
+import secrets
+import tarfile
+import time
+import uuid
+from typing import Any, Dict, List, Optional, Tuple
+
+from core.coworker.node_policy import _setting, evaluate_node_task_policy, redact_value
+from core.db import db, tenant_scope
+from core.evidence_service import evidence_service
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+NODE_PKG_DIR = REPO_ROOT / "coworker_node"
+ONLINE_TTL_SECONDS = 120.0
+MAX_CLOCK_DRIFT_SECONDS = 300.0
+
+
+class NodeAuthError(PermissionError):
+    """Raised on invalid, unsigned, expired, replayed, or revoked node credentials."""
+
+
+def _now() -> float:
+    return time.time()
+
+
+def _sha256(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def ensure_coworker_node_schema() -> None:
+    """Ensure SQLite tables exist; on PostgreSQL migration 0049 owns DDL + forced RLS."""
+    if getattr(db, "dialect", "sqlite") == "postgresql":
+        return
+    sql_path = REPO_ROOT / "migrations" / "common" / "0049_step12_p6_coworker_computer.sql"
+    if not sql_path.exists():
+        return
+    script = sql_path.read_text(encoding="utf-8")
+    with db.get_connection() as conn:
+        for stmt in script.split(";"):
+            s = stmt.strip()
+            if s:
+                conn.execute(s)
+        conn.commit()
+
+
+def _store_signing_secret(tenant_id: str, company_id: str, node_id: str, signing_secret: str) -> str:
+    from core.settings.secrets import settings_vault
+    from core.settings.models import ScopeType
+    ref_name = f"coworker_node_sig_{node_id}"
+    with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
+        settings_vault.put(
+            conn,
+            tenant_id=tenant_id,
+            company_id=company_id,
+            scope_type=ScopeType.COMPANY,
+            scope_id=company_id,
+            name=ref_name,
+            value=signing_secret,
+            created_by="system",
+            commit=True,
+        )
+    return ref_name
+
+
+def _load_signing_secret(tenant_id: str, company_id: str, ref_name: str) -> str:
+    if not ref_name:
+        return ""
+    try:
+        from core.settings.secrets import settings_vault
+        from core.settings.models import ScopeType
+        with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
+            val = settings_vault.decrypt_for_runtime(
+                conn,
+                tenant_id,
+                ScopeType.COMPANY,
+                company_id,
+                ref_name,
+            )
+        return str(val or "")
+    except Exception:
+        return ""
+
+
+def _revoke_signing_secret(tenant_id: str, company_id: str, ref_name: str) -> None:
+    if not ref_name:
+        return
+    try:
+        from core.settings.secrets import settings_vault
+        from core.settings.models import ScopeType
+        with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
+            settings_vault.revoke(
+                conn,
+                tenant_id=tenant_id,
+                scope_type=ScopeType.COMPANY,
+                scope_id=company_id,
+                name=ref_name,
+                commit=True,
+            )
+    except Exception:
+        pass
+
+
+def create_pairing_code(
+    tenant_id: str,
+    company_id: str,
+    *,
+    label: str = "",
+    ttl_seconds: int = 300,
+    created_by: str = "owner",
+) -> Dict[str, Any]:
+    """Generate a CSPRNG single-use expiring pairing code (SHA-256 hashed at rest)."""
+    ensure_coworker_node_schema()
+    ttl = max(1, min(int(ttl_seconds or 300), 3600))
+    now = _now()
+    expires_at = now + ttl
+    raw_code = f"ZN-{secrets.token_hex(4).upper()}-{secrets.token_hex(4).upper()}"
+    code_id = f"pair_{uuid.uuid4().hex[:12]}"
+    code_hash = _sha256(raw_code)
+    with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO coworker_pairing_codes (
+                code_id, tenant_id, company_id, code_hash, label,
+                expires_at, used_at, used_by_node_id, created_by, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, NULL, '', ?, ?)
+            """,
+            (code_id, tenant_id, company_id, code_hash, str(label or "")[:80], expires_at, created_by, now),
+        )
+        conn.commit()
+    return {
+        "code_id": code_id,
+        "pairing_code": raw_code,
+        "expires_at": expires_at,
+        "ttl_seconds": ttl,
+    }
+
+
+def _find_pairing_code_across_tenants(code_hash: str) -> Optional[Dict[str, Any]]:
+    """Lookup pairing code by unique hash (PostgreSQL helper sets lookup or scans owner)."""
+    with db.get_connection() as conn:
+        try:
+            row = conn.execute(
+                "SELECT * FROM coworker_pairing_codes WHERE code_hash = ?",
+                (code_hash,),
+            ).fetchone()
+            if row:
+                return dict(row)
+        except Exception:
+            pass
+    # On PostgreSQL with forced RLS and no tenant context, scan tenant IDs cleanly
+    if getattr(db, "dialect", "sqlite") == "postgresql":
+        try:
+            with db.get_connection() as conn:
+                tids = [r[0] for r in conn.execute("SELECT tenant_id FROM tenants").fetchall()]
+            for tid in tids:
+                with tenant_scope(tid), db.get_connection() as conn:
+                    row = conn.execute(
+                        "SELECT * FROM coworker_pairing_codes WHERE code_hash = ?",
+                        (code_hash,),
+                    ).fetchone()
+                    if row:
+                        return dict(row)
+        except Exception:
+            pass
+    return None
+
+
+def _find_node_by_id(node_id: str) -> Optional[Dict[str, Any]]:
+    with db.get_connection() as conn:
+        try:
+            row = conn.execute("SELECT * FROM coworker_nodes WHERE node_id = ?", (node_id,)).fetchone()
+            if row:
+                return dict(row)
+        except Exception:
+            pass
+    if getattr(db, "dialect", "sqlite") == "postgresql":
+        try:
+            with db.get_connection() as conn:
+                tids = [r[0] for r in conn.execute("SELECT tenant_id FROM tenants").fetchall()]
+            for tid in tids:
+                with tenant_scope(tid), db.get_connection() as conn:
+                    row = conn.execute("SELECT * FROM coworker_nodes WHERE node_id = ?", (node_id,)).fetchone()
+                    if row:
+                        return dict(row)
+        except Exception:
+            pass
+    return None
+
+
+def pair_node(
+    *,
+    pairing_code: str,
+    label: str = "",
+    platform: str = "linux",
+    node_version: str = "0.1.0",
+    workspace_path: str = "",
+) -> Dict[str, Any]:
+    """Exchange a valid unused expiring pairing code for per-node credentials."""
+    ensure_coworker_node_schema()
+    code_norm = str(pairing_code or "").strip().upper()
+    if not code_norm:
+        raise NodeAuthError("PAIRING_CODE_REQUIRED: Pairing code is required.")
+    code_hash = _sha256(code_norm)
+    rec = _find_pairing_code_across_tenants(code_hash)
+    if not rec:
+        raise NodeAuthError("PAIRING_CODE_INVALID: Pairing code not recognized.")
+    now = _now()
+    if rec.get("used_at") is not None:
+        raise NodeAuthError("PAIRING_CODE_USED: Pairing code has already been redeemed.")
+    if float(rec.get("expires_at") or 0.0) < now:
+        raise NodeAuthError("PAIRING_CODE_EXPIRED: Pairing code has expired.")
+
+    tenant_id = str(rec["tenant_id"])
+    company_id = str(rec["company_id"])
+    node_id = f"node_{uuid.uuid4().hex[:12]}"
+    node_key = f"nk_{secrets.token_urlsafe(24)}"
+    signing_secret = secrets.token_hex(32)
+    key_hash = _sha256(node_key)
+    secret_ref = _store_signing_secret(tenant_id, company_id, node_id, signing_secret)
+
+    with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
+        cur = conn.execute(
+            "UPDATE coworker_pairing_codes SET used_at = ?, used_by_node_id = ? "
+            "WHERE code_id = ? AND used_at IS NULL",
+            (now, node_id, rec["code_id"]),
+        )
+        if getattr(cur, "rowcount", 0) != 1:
+            raise NodeAuthError("PAIRING_CODE_USED: Pairing code was already redeemed concurrently.")
+        conn.execute(
+            """
+            INSERT INTO coworker_nodes (
+                node_id, tenant_id, company_id, label, platform, node_version,
+                workspace_path, status, key_hash, signing_secret_ref, free_disk_mb,
+                current_task, last_seen_at, revoked_at, revoked_reason, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ONLINE', ?, ?, NULL, '', ?, NULL, '', ?, ?)
+            """,
+            (
+                node_id, tenant_id, company_id,
+                str(label or rec.get("label") or "Owner Computer")[:80],
+                str(platform or "linux")[:32],
+                str(node_version or "0.1.0")[:32],
+                str(workspace_path or "")[:240],
+                key_hash, secret_ref, now, now, now,
+            ),
+        )
+        conn.commit()
+
+    try:
+        evidence_service.record_event(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            event_type="COWORKER_NODE_PAIRED",
+            payload={"node_id": node_id, "label": label or rec.get("label") or "", "platform": platform, "node_version": node_version},
+        )
+    except Exception:
+        pass
+
+    return {
+        "node_id": node_id,
+        "tenant_id": tenant_id,
+        "company_id": company_id,
+        "node_key": node_key,
+        "signing_secret": signing_secret,
+        "status": "ONLINE",
+        "paired_at": now,
+    }
+
+
+def verify_node_request(headers: Dict[str, str], raw_body: bytes) -> Dict[str, Any]:
+    """Authenticate signed outbound node HTTP requests with persistent replay protection."""
+    ensure_coworker_node_schema()
+    norm = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+    node_id = norm.get("x-node-id", "").strip()
+    node_key = norm.get("x-node-key", "").strip()
+    ts_raw = norm.get("x-node-timestamp", "").strip()
+    nonce = norm.get("x-node-nonce", "").strip()
+    sig = norm.get("x-node-signature", "").strip()
+    if not (node_id and node_key and ts_raw and nonce and sig):
+        raise NodeAuthError("UNSIGNED_NODE_REQUEST: Missing required X-Node-* authentication headers.")
+
+    try:
+        ts_val = int(ts_raw)
+    except ValueError:
+        raise NodeAuthError("INVALID_TIMESTAMP: X-Node-Timestamp must be an integer unix timestamp.")
+    now = _now()
+    if abs(now - ts_val) > MAX_CLOCK_DRIFT_SECONDS:
+        raise NodeAuthError("REPLAY_EXPIRED_TIMESTAMP: Timestamp drift exceeds 300s.")
+
+    node = _find_node_by_id(node_id)
+    if not node:
+        raise NodeAuthError("NODE_NOT_FOUND: Unknown node_id.")
+    if node.get("status") == "REVOKED" or node.get("revoked_at") is not None:
+        raise NodeAuthError("NODE_REVOKED: Node has been revoked by kill switch.")
+    if not hmac.compare_digest(_sha256(node_key), str(node.get("key_hash") or "")):
+        raise NodeAuthError("NODE_KEY_INVALID: Node key mismatch.")
+
+    tenant_id = str(node["tenant_id"])
+    company_id = str(node["company_id"])
+    signing_secret = _load_signing_secret(tenant_id, company_id, str(node.get("signing_secret_ref") or ""))
+    if not signing_secret:
+        raise NodeAuthError("NODE_SECRET_UNAVAILABLE: Node signing secret is missing or revoked.")
+
+    body_hash = hashlib.sha256(raw_body or b"").hexdigest()
+    msg = f"{node_id}:{ts_raw}:{nonce}:{body_hash}".encode("utf-8")
+    expected_sig = hmac.new(signing_secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected_sig):
+        raise NodeAuthError("INVALID_NODE_SIGNATURE: HMAC-SHA256 verification failed.")
+
+    # Persistent nonce replay check (works across restarts & multiple workers)
+    with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
+        existing = conn.execute(
+            "SELECT 1 FROM coworker_node_nonces WHERE node_id = ? AND nonce = ?",
+            (node_id, nonce),
+        ).fetchone()
+        if existing:
+            raise NodeAuthError("REPLAY_NONCE_DETECTED: Duplicate nonce rejected.")
+        conn.execute(
+            "INSERT INTO coworker_node_nonces (node_id, nonce, tenant_id, seen_at) VALUES (?, ?, ?, ?)",
+            (node_id, nonce, tenant_id, now),
+        )
+        # Opportunistic cleanup of expired nonces (> 15 min)
+        conn.execute("DELETE FROM coworker_node_nonces WHERE seen_at < ?", (now - 900.0,))
+        conn.commit()
+
+    return node
+
+
+def record_heartbeat(node: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str, Any]:
+    now = _now()
+    tid, cid, nid = node["tenant_id"], node["company_id"], node["node_id"]
+    free_disk = payload.get("free_disk_mb")
+    try:
+        free_disk_int = int(free_disk) if free_disk is not None else None
+    except (TypeError, ValueError):
+        free_disk_int = None
+    ver = str(payload.get("node_version") or node.get("node_version") or "0.1.0")[:32]
+    cur_task = str(redact_value(payload.get("current_task") or ""))[:200]
+    ws = str(payload.get("workspace_path") or node.get("workspace_path") or "")[:240]
+    with tenant_scope(tid, cid), db.get_connection() as conn:
+        conn.execute(
+            """
+            UPDATE coworker_nodes
+            SET status = 'ONLINE', free_disk_mb = ?, node_version = ?, current_task = ?,
+                workspace_path = ?, last_seen_at = ?, updated_at = ?
+            WHERE node_id = ? AND tenant_id = ? AND company_id = ? AND status != 'REVOKED'
+            """,
+            (free_disk_int, ver, cur_task, ws, now, now, nid, tid, cid),
+        )
+        conn.commit()
+    return {"ok": True, "node_id": nid, "status": "ONLINE", "last_seen_at": now}
+
+
+def revoke_node(tenant_id: str, company_id: str, node_id: str, *, reason: str = "owner_kill_switch", actor_id: str = "owner") -> Optional[Dict[str, Any]]:
+    """Instant kill switch: revoke node, cancel active tasks, revoke secret."""
+    ensure_coworker_node_schema()
+    now = _now()
+    with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM coworker_nodes WHERE node_id = ? AND tenant_id = ? AND company_id = ?",
+            (node_id, tenant_id, company_id),
+        ).fetchone()
+        if not row:
+            return None
+        node = dict(row)
+        conn.execute(
+            "UPDATE coworker_nodes SET status = 'REVOKED', revoked_at = ?, revoked_reason = ?, current_task = '', updated_at = ? "
+            "WHERE node_id = ? AND tenant_id = ? AND company_id = ?",
+            (now, str(reason or "")[:200], now, node_id, tenant_id, company_id),
+        )
+        conn.execute(
+            "UPDATE coworker_node_tasks SET status = 'CANCELLED', error_code = 'NODE_REVOKED', "
+            "error_message = 'Cancelled because node was revoked.', updated_at = ? "
+            "WHERE node_id = ? AND tenant_id = ? AND company_id = ? AND status IN ('QUEUED', 'DISPATCHED')",
+            (now, node_id, tenant_id, company_id),
+        )
+        conn.commit()
+    _revoke_signing_secret(tenant_id, company_id, str(node.get("signing_secret_ref") or ""))
+    try:
+        evidence_service.record_event(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            event_type="COWORKER_NODE_REVOKED",
+            payload={"node_id": node_id, "reason": redact_value(reason), "actor_id": actor_id},
+        )
+    except Exception:
+        pass
+    return {"node_id": node_id, "status": "REVOKED", "revoked_at": now, "reason": reason}
+
+
+def list_nodes(tenant_id: str, company_id: str) -> List[Dict[str, Any]]:
+    ensure_coworker_node_schema()
+    now = _now()
+    with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
+        rows = conn.execute(
+            "SELECT node_id, label, platform, node_version, workspace_path, status, "
+            "free_disk_mb, current_task, last_seen_at, revoked_at, revoked_reason, created_at, updated_at "
+            "FROM coworker_nodes WHERE tenant_id = ? AND company_id = ? ORDER BY created_at DESC",
+            (tenant_id, company_id),
+        ).fetchall()
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        if d["status"] != "REVOKED":
+            last = float(d.get("last_seen_at") or 0.0)
+            d["status"] = "ONLINE" if (now - last) <= ONLINE_TTL_SECONDS else "OFFLINE"
+        d["online"] = d["status"] == "ONLINE"
+        out.append(d)
+    return out
+
+
+def get_active_node(tenant_id: str, company_id: str, preferred_node_id: str = "") -> Optional[Dict[str, Any]]:
+    nodes = [n for n in list_nodes(tenant_id, company_id) if n.get("online")]
+    if not nodes:
+        return None
+    if preferred_node_id:
+        for n in nodes:
+            if n["node_id"] == preferred_node_id:
+                return n
+    return nodes[0]
+
+
+def get_capabilities_status(tenant_id: str, company_id: str) -> Dict[str, Any]:
+    """Return honest capability statuses reflecting live node connectivity & settings."""
+    nodes = list_nodes(tenant_id, company_id)
+    online_nodes = [n for n in nodes if n.get("online")]
+    connected = bool(online_nodes)
+    active = online_nodes[0] if connected else None
+    caps = []
+    for cap, setting_key, label in (
+        ("browser", "coworker_cap_browser", "Browser control (persistent co-worker profile)"),
+        ("terminal", "coworker_cap_terminal", "Governed Linux terminal (WSL on Windows)"),
+        ("desktop", "coworker_cap_desktop", "Desktop apps & workspace files"),
+        ("github", "coworker_cap_github", "GitHub PR-only workflow (no push to main / merge)"),
+    ):
+        enabled = bool(_setting(setting_key, tenant_id, company_id, True))
+        if not enabled:
+            status = "DISABLED_BY_SETTING"
+            detail = f"Disabled via '{setting_key}'."
+        elif cap == "github":
+            from core.coworker.github_pr import _resolve_github_token
+            has_tok = bool(_resolve_github_token(tenant_id, company_id))
+            status = "CONFIGURED" if has_tok else ("BLOCKED_NO_NODE" if not connected else "NOT_CONFIGURED")
+            detail = "Fine-grained token configured (PR-only)." if has_tok else "No GitHub token stored in Settings secret store."
+        elif not connected:
+            status = "BLOCKED_NO_NODE"
+            detail = "No computer connected — connect one in Settings → Co-worker."
+        else:
+            status = "ONLINE"
+            detail = f"Ready on node '{active['label']}' ({active['platform']})."
+        caps.append({"capability": cap, "label": label, "enabled": enabled, "status": status, "detail": detail})
+    return {
+        "success": True,
+        "node_connected": connected,
+        "online_count": len(online_nodes),
+        "total_nodes": len(nodes),
+        "active_node": active,
+        "capabilities": caps,
+    }
+
+
+def submit_task(
+    tenant_id: str,
+    company_id: str,
+    *,
+    capability: str,
+    action_type: str,
+    payload: Dict[str, Any],
+    scope: str = "COMPANY",
+    node_id: str = "",
+    created_by: str = "owner",
+) -> Tuple[Dict[str, Any], int]:
+    """Validate policy fail-closed, check live node, log redacted evidence, and queue task."""
+    ensure_coworker_node_schema()
+    now = _now()
+    task_id = f"cwt_{uuid.uuid4().hex[:12]}"
+    safe_payload = redact_value(payload or {})
+    verdict = evaluate_node_task_policy(
+        tenant_id=tenant_id,
+        company_id=company_id,
+        capability=capability,
+        action_type=action_type,
+        payload=payload or {},
+        scope=scope,
+    )
+    ev_hash = _sha256(json.dumps({
+        "task_id": task_id, "capability": capability, "action_type": action_type,
+        "status": verdict.status, "code": verdict.code, "payload": safe_payload, "at": now,
+    }, sort_keys=True, default=str))
+
+    if not verdict.allowed:
+        with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO coworker_node_tasks (
+                    task_id, tenant_id, company_id, node_id, capability, scope, action_type,
+                    payload_json, status, autonomy_tier, approval_id, result_json,
+                    error_code, error_message, evidence_sha256, created_by, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '{}', ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    task_id, tenant_id, company_id, node_id, capability, scope, action_type,
+                    json.dumps(safe_payload), verdict.status, verdict.autonomy_tier,
+                    verdict.code, verdict.reason, ev_hash, created_by, now, now,
+                ),
+            )
+            conn.commit()
+        try:
+            evidence_service.record_event(
+                tenant_id=tenant_id, company_id=company_id,
+                event_type="COWORKER_ACTION_REFUSED",
+                payload={"task_id": task_id, "capability": capability, "action_type": action_type, "code": verdict.code, "reason": verdict.reason, "payload": safe_payload},
+            )
+        except Exception:
+            pass
+        return ({
+            "success": False,
+            "task_id": task_id,
+            "status": verdict.status,
+            "code": verdict.code,
+            "error": verdict.reason,
+            "evidence_sha256": ev_hash,
+        }, 403)
+
+    if verdict.status == "HUMAN_TAKEOVER":
+        with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO coworker_node_tasks (
+                    task_id, tenant_id, company_id, node_id, capability, scope, action_type,
+                    payload_json, status, autonomy_tier, approval_id, result_json,
+                    error_code, error_message, evidence_sha256, created_by, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'HUMAN_TAKEOVER', 'HUMAN_REQUIRED', '', '{}', ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    task_id, tenant_id, company_id, node_id, capability, scope, action_type,
+                    json.dumps(safe_payload), verdict.code, verdict.reason, ev_hash, created_by, now, now,
+                ),
+            )
+            conn.commit()
+        return ({
+            "success": True,
+            "task_id": task_id,
+            "status": "HUMAN_TAKEOVER",
+            "code": verdict.code,
+            "message": verdict.reason,
+            "evidence_sha256": ev_hash,
+        }, 202)
+
+    active = get_active_node(tenant_id, company_id, node_id)
+    if not active:
+        with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO coworker_node_tasks (
+                    task_id, tenant_id, company_id, node_id, capability, scope, action_type,
+                    payload_json, status, autonomy_tier, approval_id, result_json,
+                    error_code, error_message, evidence_sha256, created_by, created_at, updated_at
+                ) VALUES (?, ?, ?, '', ?, ?, ?, ?, 'BLOCKED_NO_NODE', ?, '', '{}', 'BLOCKED_NO_NODE',
+                    'No computer connected — connect one in Settings.', ?, ?, ?, ?)
+                """,
+                (
+                    task_id, tenant_id, company_id, capability, scope, action_type,
+                    json.dumps(safe_payload), verdict.autonomy_tier, ev_hash, created_by, now, now,
+                ),
+            )
+            conn.commit()
+        return ({
+            "success": False,
+            "task_id": task_id,
+            "status": "BLOCKED_NO_NODE",
+            "code": "BLOCKED_NO_NODE",
+            "error": "No computer connected — connect one in Settings → Co-worker.",
+            "evidence_sha256": ev_hash,
+        }, 409)
+
+    with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO coworker_node_tasks (
+                task_id, tenant_id, company_id, node_id, capability, scope, action_type,
+                payload_json, status, autonomy_tier, approval_id, result_json,
+                error_code, error_message, evidence_sha256, created_by, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'QUEUED', ?, '', '{}', '', '', ?, ?, ?, ?)
+            """,
+            (
+                task_id, tenant_id, company_id, active["node_id"], capability, scope, action_type,
+                json.dumps(safe_payload), verdict.autonomy_tier, ev_hash, created_by, now, now,
+            ),
+        )
+        conn.commit()
+    return ({
+        "success": True,
+        "task_id": task_id,
+        "node_id": active["node_id"],
+        "status": "QUEUED",
+        "autonomy_tier": verdict.autonomy_tier,
+        "evidence_sha256": ev_hash,
+    }, 201)
+
+
+def poll_tasks(node: Dict[str, Any], *, max_items: int = 5) -> List[Dict[str, Any]]:
+    tid, cid, nid = node["tenant_id"], node["company_id"], node["node_id"]
+    now = _now()
+    with tenant_scope(tid, cid), db.get_connection() as conn:
+        rows = conn.execute(
+            "SELECT task_id, capability, scope, action_type, payload_json, autonomy_tier, created_at "
+            "FROM coworker_node_tasks "
+            "WHERE tenant_id = ? AND company_id = ? AND node_id = ? AND status = 'QUEUED' "
+            "ORDER BY created_at ASC LIMIT ?",
+            (tid, cid, nid, max(1, min(int(max_items or 5), 20))),
+        ).fetchall()
+        tasks = []
+        for r in rows:
+            d = dict(r)
+            d["payload"] = json.loads(d.pop("payload_json", "{}") or "{}")
+            conn.execute(
+                "UPDATE coworker_node_tasks SET status = 'DISPATCHED', updated_at = ? WHERE task_id = ? AND tenant_id = ?",
+                (now, d["task_id"], tid),
+            )
+            tasks.append(d)
+        conn.execute(
+            "UPDATE coworker_nodes SET last_seen_at = ?, status = 'ONLINE', updated_at = ? WHERE node_id = ? AND tenant_id = ?",
+            (now, now, nid, tid),
+        )
+        conn.commit()
+    return tasks
+
+
+def submit_task_result(node: Dict[str, Any], task_id: str, result_payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Record redacted node task result, screenshot ring buffer metadata, and evidence."""
+    tid, cid, nid = node["tenant_id"], node["company_id"], node["node_id"]
+    now = _now()
+    safe_result = redact_value(result_payload or {})
+    new_status = str(safe_result.get("status") or "COMPLETED").upper()
+    if new_status not in ("COMPLETED", "FAILED", "HUMAN_TAKEOVER", "REFUSED_POLICY"):
+        new_status = "COMPLETED"
+    err_code = str(safe_result.get("error_code") or "")[:64]
+    err_msg = str(safe_result.get("error_message") or "")[:300]
+    ev_hash = _sha256(json.dumps({"task_id": task_id, "status": new_status, "result": safe_result, "at": now}, sort_keys=True, default=str))
+
+    with tenant_scope(tid, cid), db.get_connection() as conn:
+        row = conn.execute(
+            "SELECT task_id FROM coworker_node_tasks WHERE task_id = ? AND tenant_id = ? AND company_id = ? AND node_id = ?",
+            (task_id, tid, cid, nid),
+        ).fetchone()
+        if not row:
+            return {"success": False, "code": "TASK_NOT_FOUND", "error": "Task not found for this node."}
+        conn.execute(
+            """
+            UPDATE coworker_node_tasks
+            SET status = ?, result_json = ?, error_code = ?, error_message = ?,
+                evidence_sha256 = ?, updated_at = ?
+            WHERE task_id = ? AND tenant_id = ? AND company_id = ?
+            """,
+            (new_status, json.dumps(safe_result), err_code, err_msg, ev_hash, now, task_id, tid, cid),
+        )
+        # Optional screenshot ring-buffer entry (respects coworker_screenshot_retention_days)
+        if safe_result.get("screenshot_sha256"):
+            days = max(1, min(int(_setting("coworker_screenshot_retention_days", tid, cid, 30) or 30), 365))
+            exp = now + days * 86400.0
+            conn.execute("DELETE FROM coworker_node_screenshots WHERE tenant_id = ? AND company_id = ? AND expires_at < ?", (tid, cid, now))
+            conn.execute(
+                """
+                INSERT INTO coworker_node_screenshots (
+                    screenshot_id, tenant_id, company_id, node_id, task_id, url,
+                    record_doc_id, content_sha256, expires_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    f"shot_{uuid.uuid4().hex[:12]}", tid, cid, nid, task_id,
+                    str(safe_result.get("url") or "")[:300],
+                    str(safe_result.get("record_doc_id") or "")[:80],
+                    str(safe_result.get("screenshot_sha256") or "")[:128],
+                    exp, now,
+                ),
+            )
+        conn.commit()
+    try:
+        evidence_service.record_event(
+            tenant_id=tid, company_id=cid,
+            event_type="COWORKER_TASK_RESULT",
+            payload={"task_id": task_id, "node_id": nid, "status": new_status, "result": safe_result},
+        )
+    except Exception:
+        pass
+    return {"success": True, "task_id": task_id, "status": new_status, "evidence_sha256": ev_hash}
+
+
+def list_tasks(tenant_id: str, company_id: str, *, limit: int = 50) -> List[Dict[str, Any]]:
+    ensure_coworker_node_schema()
+    with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM coworker_node_tasks WHERE tenant_id = ? AND company_id = ? ORDER BY created_at DESC LIMIT ?",
+            (tenant_id, company_id, max(1, min(int(limit or 50), 200))),
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["payload"] = json.loads(d.pop("payload_json", "{}") or "{}")
+        d["result"] = json.loads(d.pop("result_json", "{}") or "{}")
+        out.append(d)
+    return out
+
+
+def list_screenshots(tenant_id: str, company_id: str, *, limit: int = 30) -> List[Dict[str, Any]]:
+    ensure_coworker_node_schema()
+    now = _now()
+    with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM coworker_node_screenshots WHERE tenant_id = ? AND company_id = ? AND expires_at >= ? ORDER BY created_at DESC LIMIT ?",
+            (tenant_id, company_id, now, max(1, min(int(limit or 30), 100))),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def build_node_package_tarball() -> bytes:
+    """Build downloadable tar.gz of ``coworker_node/`` cleanly in memory."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        if NODE_PKG_DIR.exists():
+            for path in sorted(NODE_PKG_DIR.rglob("*")):
+                if path.is_file() and "__pycache__" not in path.parts:
+                    arc = f"coworker_node/{path.relative_to(NODE_PKG_DIR).as_posix()}"
+                    tf.add(str(path), arcname=arc)
+    return buf.getvalue()
