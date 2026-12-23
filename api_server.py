@@ -4991,6 +4991,16 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 self._send_json(data, status=code)
                 return
 
+        # Prompt 05: AI CEO Organisation Builder, Workflows, Capability Gaps, Training & Evolution
+        if path.startswith("/api/org"):
+            from core.org_builder.api import handle_get as org_get
+            with db_tenant_scope(tenant_id, company_id):
+                org_res = org_get(path, query_params, tenant_id, company_id, auth_context)
+            if org_res:
+                data, code = org_res
+                self._send_json(data, status=code)
+                return
+
 
 
         # ZONATA V8: AI CEO Executive Operating Layer & Coworker 2.0 Routes
@@ -5480,6 +5490,18 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 verif_info = VerificationTokenManager.issue_token(
                     "EMAIL_VERIFY", user["user_id"], tenant_id, email, ttl_seconds=86400
                 )
+
+                # Prompt 05 (O1/O8): Bootstrap initial company organisation (TEMPLATE_ONLY when no LLM key configured)
+                try:
+                    from core.org_builder.builder import OrgBuilderService
+                    with db_tenant_scope(tenant_id, company_id):
+                        OrgBuilderService(tenant_id, company_id).build_for_company(
+                            tailor_with_ai=True,
+                            actor_id=user["user_id"],
+                            trigger="register",
+                        )
+                except Exception:
+                    pass
 
                 user_data = {
                     "user_id": user["user_id"],
@@ -11996,6 +12018,18 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             wf_res = workforce_post(path, req_data, tenant_id, company_id, auth_context)
             if wf_res:
                 data, code = wf_res
+                self._send_json(data, status=code)
+                return
+
+        # Prompt 05: AI CEO Organisation Builder, Mission Delegation, Workflows, Capability Gaps, Training & Evolution
+        if path.startswith("/api/org") or path == "/api/ceo/missions/delegate":
+            if self._blocked_by_global_killswitch("organisation mutation"):
+                return
+            from core.org_builder.api import handle_post as org_post
+            with db_tenant_scope(tenant_id, company_id):
+                org_res = org_post(path, req_data, tenant_id, company_id, auth_context)
+            if org_res:
+                data, code = org_res
                 self._send_json(data, status=code)
                 return
 

@@ -73,6 +73,11 @@ RECORD_TYPE_SCHEMAS: Dict[str, Dict[str, Any]] = {
     "operation_record": {"label": "Operation Record", "retention_years": 3, "fields": ["shift", "operator", "status"]},
     "evidence": {"label": "Evidence", "retention_years": 7, "fields": ["action_id", "hash_ref"]},
     "data_record": {"label": "Data Record", "retention_years": 3, "fields": ["source", "schema_name"]},
+    "kra": {"label": "Key Result Area", "retention_years": 5, "fields": ["employee_id", "role_title", "weight_percentage"]},
+    "kpi": {"label": "Key Performance Indicator", "retention_years": 5, "fields": ["kpi_code", "formula", "data_source_feed"]},
+    "training": {"label": "Training & Certification", "retention_years": 5, "fields": ["programme_id", "audience", "pass_mark"]},
+    "workflow": {"label": "Corporate Workflow", "retention_years": 5, "fields": ["workflow_code", "owner", "sla_hours"]},
+    "strategy": {"label": "Strategy & Board Pack", "retention_years": 7, "fields": ["version", "build_mode", "archetype_id"]},
 }
 
 DEFAULT_MAX_UPLOAD_MB = 40

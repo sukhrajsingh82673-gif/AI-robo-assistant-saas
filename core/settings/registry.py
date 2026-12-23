@@ -272,9 +272,14 @@ ENFORCED_BY: Dict[str, str] = {
     "plat_tenant_isolation_rls": "core/settings/rbac.py:can_access_company",
     "plat_one_company_per_login": "core/company_tenancy.py:acquire_company_lock",
     "plat_reserved_owner_decisions": "core/settings/approvals.py:SettingsApprovals.decide",
+    "training_programmes_enabled": "core/org_builder/training.py:seed_training_programmes",
+    "training_cadence": "core/org_builder/training.py:seed_training_programmes",
+    "tools_sandboxed_exec": "core/org_builder/capability_gap.py:resolve_capability_gap",
+    "tools_authority_ceiling": "core/org_builder/capability_gap.py:resolve_capability_gap",
+    "tool_allow_network_egress": "core/org_builder/capability_gap.py:resolve_capability_gap",
 }
 
-NOT_APPLIED_BASELINE_MAX = 159
+NOT_APPLIED_BASELINE_MAX = 154
 
 # Prompt target assignment for every unapplied category/setting waiting on later prompts.
 WAITING_PROMPT_BY_CATEGORY: Dict[str, Tuple[str, str]] = {

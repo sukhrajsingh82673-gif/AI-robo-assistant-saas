@@ -455,6 +455,26 @@ remediated_step5_paths:
 - core/daemon/leader_elector.py
 - core/daemon/self_healing.py
 - core/evolution/release_manager.py
+- core/kpi/calculator.py
+- core/org_builder/__init__.py
+- core/org_builder/api.py
+- core/org_builder/archetypes.py
+- core/org_builder/builder.py
+- core/org_builder/capability_gap.py
+- core/org_builder/evolution.py
+- core/org_builder/schema.py
+- core/org_builder/training.py
+- core/org_builder/workflows.py
+- migrations/common/0048_step12_p5_ai_ceo_organisation.down.sql
+- migrations/common/0048_step12_p5_ai_ceo_organisation.sql
+- migrations/pg/0048_step12_p5_ai_ceo_organisation.down.sql
+- migrations/pg/0048_step12_p5_ai_ceo_organisation.sql
+- packs/industries/reference_t2/ind_marketing_agency_m73.json
+- packs/industries/reference_t2/ind_nonprofit_s94.json
+- packs/industries/reference_t2/ind_restaurant_cafe_i56.json
+- tests/test_prompt05_ai_ceo_organisation.py
+- web/org_builder_panel.js
+- docs/reviews/05-ai-ceo-organisation-handoff.md
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

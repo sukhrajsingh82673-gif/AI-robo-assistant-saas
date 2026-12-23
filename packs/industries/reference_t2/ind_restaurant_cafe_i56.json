@@ -1,0 +1,37 @@
+{
+  "schema_version": "zonata.industry-overlay/v1",
+  "metadata": {
+    "industry_id": "ind_restaurant_cafe_i56",
+    "title": "Restaurant, Cafe and Food Service Group",
+    "version": "1.0.0",
+    "tier": "T2",
+    "section": "I",
+    "division": "56"
+  },
+  "classification_codes": [
+    {"scheme": "ISIC", "version": "Rev.5", "code": "56", "is_primary": true},
+    {"scheme": "NACE", "version": "Rev.2.1", "code": "I.56"},
+    {"scheme": "NAICS", "version": "2022", "code": "7225"}
+  ],
+  "standards_references": ["ISO_22000"],
+  "calculators": [
+    {
+      "calculator_id": "food_cost_pct",
+      "name": "Food Cost Percentage",
+      "formula": "(cogs_food / total_food_sales) * 100",
+      "data_source": "pos_ledger",
+      "golden_tests": [{"inputs": {"cogs_food": 300, "total_food_sales": 1000}, "expected_output": 30.0, "tolerance": 0.01}]
+    }
+  ],
+  "sop_overlays": [
+    {"sop_id": "sop_i56_opening_hygiene", "title": "Opening Hygiene & Cold-Storage Check", "department_overlay_target": "operations", "steps_count": 5}
+  ],
+  "document_templates": [
+    {"template_id": "tpl_i56_hygiene", "name": "Daily Kitchen Hygiene Log", "category": "OPERATIONAL_RECORD", "default_retention_days": 1095}
+  ],
+  "regulatory_register": [
+    {"jurisdiction": "IN", "cite": "FSSAI Food Safety & Standards (Licensing and Registration)", "effective_date": "2011-08-05", "source_url": "https://www.fssai.gov.in/", "checked_on": "2026-12-17", "status": "VERIFIED"}
+  ],
+  "hazard_risk_register": [],
+  "hard_boundary_policies": ["NO_AUTO_REGULATORY_FILING"]
+}

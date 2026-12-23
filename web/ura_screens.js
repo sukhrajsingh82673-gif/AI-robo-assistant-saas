@@ -13,6 +13,7 @@
   // ---------------------------------------------------------------------------
   var NAV = [
     { id: 'overview', group: 'Workspace', label: 'Overview', icon: 'home', route: '/overview', section: 'view-overview' },
+    { id: 'organisation', group: 'Workspace', label: 'Organisation', icon: 'building', route: '/organization', section: 'view-organization' },
     { id: 'ask-ceo', group: 'Workspace', label: 'Ask CEO', icon: 'crown', route: '/ask-ceo', section: 'view-ceo' },
     { id: 'approvals', group: 'Workspace', label: 'Approvals', icon: 'check-circle', route: '/approvals', section: 'view-approvals' },
     { id: 'owner', group: 'Workspace', label: 'Owner cockpit', icon: 'crown', route: '/owner', section: 'view-owner' },
@@ -39,6 +40,7 @@
 
   var ALIASES = {
     '/': 'overview', '/overview': 'overview', '/home': 'overview', '/dashboard': 'overview',
+    '/organization': 'organisation', '/organisation': 'organisation', '/org': 'organisation',
     '/ask-ceo': 'ask-ceo', '/ceo': 'ask-ceo', '/ai-ceo': 'ask-ceo', '/assistant': 'ask-ceo',
     '/approvals': 'approvals',
     '/owner': 'owner', '/cockpit': 'owner',
@@ -973,6 +975,7 @@
     technology: renderTechnology,
     finance: renderFinance,
     people: renderPeople,
+    organisation: function (el) { if (window.URAOrgBuilderPanel) window.URAOrgBuilderPanel.render(el); },
     employees: renderEmployees,
     agents: renderAgents,
     coworker: renderCoworker,

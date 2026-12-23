@@ -1080,6 +1080,17 @@ class CompanySetupService:
                 {"workflow_id": workflow.get("workflow_id"), "run_id": workflow.get("run_id")},
             )
 
+        # Prompt 05 (O1/O8): Ensure company organisation skeleton/tailored org exists (TEMPLATE_ONLY when no LLM key configured)
+        try:
+            from core.org_builder.builder import OrgBuilderService
+            OrgBuilderService(self.tenant_id, company_id).build_for_company(
+                tailor_with_ai=True,
+                actor_id=principal.user_id,
+                trigger="company_submit",
+            )
+        except Exception:
+            pass
+
         self._refresh_portfolio()
         return {
             "company": self.get_company(principal, company_id),

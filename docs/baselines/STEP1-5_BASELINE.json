@@ -17,8 +17,8 @@
     },
     ".github/workflows/ci.yml": {
       "is_symlink": false,
-      "sha256": "77df94cb0052956c8d3a211d39365e5888b34f956daaa07001a0e913e21af02b",
-      "size": 24166
+      "sha256": "82fa62284802c7f2d39f4e97b87c7e7ba2e7ec95955f01594dc982afe959d30f",
+      "size": 24466
     },
     ".github/workflows/ci_cd.yml": {
       "is_symlink": false,
@@ -77,8 +77,8 @@
     },
     "PROJECT_MEMORY.md": {
       "is_symlink": false,
-      "sha256": "702a9a6d0ba3bd3f938d1b2a2beea25d0caf2bcf59d53707fa9ec643e482b390",
-      "size": 8317
+      "sha256": "cea561207f8ec399861cef0496a7ee7a31cd64d103434e7f0c4ac37250892dbf",
+      "size": 9985
     },
     "README.md": {
       "is_symlink": false,
@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "56dc63ac025ec346f02e209ae1011c9e91ecbd4e2de4e71b055c979dd04ad704",
-      "size": 611389
+      "sha256": "48f9587da0bedaed5728d9bd5d1cae9c2765468d51449dc98a130facef875b6c",
+      "size": 613128
     },
     "cli.py": {
       "is_symlink": false,
@@ -982,8 +982,8 @@
     },
     "core/company_setup/service.py": {
       "is_symlink": false,
-      "sha256": "c57bb9e0ae3b7fc75b1d341e68e6e9bbba53f6eea72176ec20c75c642bd461a6",
-      "size": 154643
+      "sha256": "fd5c03f94c6bfaa84ae0b72ca1cf7133b5604c4e3974ed04acee7a8504622654",
+      "size": 155110
     },
     "core/company_setup/sources.py": {
       "is_symlink": false,
@@ -2317,8 +2317,8 @@
     },
     "core/kpi/calculator.py": {
       "is_symlink": false,
-      "sha256": "86464e14c37b6638bfc9f99d271240598a2c37686f0c41cb1f4a17784cd7c2a0",
-      "size": 10257
+      "sha256": "05a0df3acb416d9ddc284672f6a153d6cafc4b291f4b24752407025f62fb5d88",
+      "size": 10590
     },
     "core/kpi/engine.py": {
       "is_symlink": false,
@@ -3007,8 +3007,8 @@
     },
     "core/settings/registry.py": {
       "is_symlink": false,
-      "sha256": "6ea106b0e8aa150ee432634734cc1475806e001f734ba96e45667535fc15f206",
-      "size": 43576
+      "sha256": "ec553db458c7e973c37c2e313f078f1f6d5e19ff0c26fc48595211a3296290b0",
+      "size": 44024
     },
     "core/settings/resolver.py": {
       "is_symlink": false,
@@ -3542,13 +3542,13 @@
     },
     "core/workforce_api.py": {
       "is_symlink": false,
-      "sha256": "b5ce2eec17f4dd60061789cef541c5ff82d812ffbd581ecb0ebddea652153861",
-      "size": 25682
+      "sha256": "32117f7e84183be02653719ea079852cd08729e57a25b8d7e102a72538c0129d",
+      "size": 26054
     },
     "core/workforce_architecture.py": {
       "is_symlink": false,
-      "sha256": "714da8be909e07e4ca4e6877f640441905de9394f10ad512e545474d905954da",
-      "size": 116064
+      "sha256": "962abb66c03615e78f1f3e14b712aebc330f72194003058ae05aa282e0cf9143",
+      "size": 120412
     },
     "core/workforce_collaboration_hub.py": {
       "is_symlink": false,
@@ -9457,8 +9457,8 @@
     },
     "web/index.html": {
       "is_symlink": false,
-      "sha256": "0d12603dcfc904a7820c971c7a494d169f1498721c0aa8acda9265c280e9004b",
-      "size": 17208
+      "sha256": "efe651c7b0aad273e0a15b0e0b6e70fa583718da987bdfdb9cee412476fbbf7f",
+      "size": 17255
     },
     "web/integrations_workspace.js": {
       "is_symlink": false,
@@ -9592,8 +9592,8 @@
     },
     "web/ura_screens.js": {
       "is_symlink": false,
-      "sha256": "94d9fc407ce5f2e33fdd12fb46ab741e885ac45ac265f4d1269c0e15c835b0d1",
-      "size": 60213
+      "sha256": "32ad9fab71ceeecb556634d86ef4d0da926cac2919d3dff49117c721bb27b2ed",
+      "size": 60556
     },
     "web/ura_settings.js": {
       "is_symlink": false,
