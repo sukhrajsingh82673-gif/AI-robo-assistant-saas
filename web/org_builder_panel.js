@@ -130,9 +130,16 @@
       var regs = ov.regulatory_checklist || [];
       var decs = ((ov.owner_review_pack || {}).decisions) || [];
       return '<div class="ura-grid" style="display:grid;gap:12px">' +
-        '<div class="ura-card" style="padding:16px"><h3>Regulatory checklist (prepare-only, never files)</h3>' +
+        '<div class="ura-card" style="padding:16px"><h3>Regulatory checklist (inform-only, never files)</h3>' +
         (regs.length ? regs.map(function (item) {
-          return '<div style="padding-block:8px;border-block-end:1px solid var(--ura-line)"><strong>' + esc(item.title) + '</strong> <span class="ura-pill">' + esc(item.authority) + '</span><p class="ura-muted">' + esc(item.requirement_summary) + '</p><small>Source: <a href="' + esc(item.source_url) + '" target="_blank" rel="noopener">' + esc(item.source_url) + '</a> · Checked ' + esc(item.checked_on) + '</small></div>';
+          var vstat = item.verification_status || 'UNVERIFIED_SOURCE';
+          var badge = vstat === 'VERIFIED'
+            ? '<span class="ura-pill ura-pill-green">Verified</span>'
+            : (vstat === 'UNREACHABLE' ? '<span class="ura-pill ura-pill-orange">Unreachable</span>' : '<span class="ura-pill ura-pill-orange">Unverified source</span>');
+          var srcHtml = item.source_url
+            ? ('Source: <a href="' + esc(item.source_url) + '" target="_blank" rel="noopener">' + esc(item.source_url) + '</a>' + (item.checked_on ? ' · Checked ' + esc(item.checked_on) : ''))
+            : esc(item.source_note || 'source not yet verified, confirm with a qualified adviser');
+          return '<div style="padding-block:8px;border-block-end:1px solid var(--ura-line)"><strong>' + esc(item.title) + '</strong> ' + badge + ' <span class="ura-pill">' + esc(item.authority) + '</span><p class="ura-muted">' + esc(item.requirement_summary) + '</p><small>' + srcHtml + '</small></div>';
         }).join('') : '<p class="ura-muted">No checklist items.</p>') + '</div>' +
         '<div class="ura-card" style="padding:16px"><h3>Owner review pack</h3>' +
         (decs.length ? decs.map(function (d) {
@@ -145,7 +152,7 @@
       ? '<span class="ura-pill ura-pill-green">AI CEO tailored</span>'
       : '<span class="ura-pill ura-pill-orange">' + esc(ov.build_mode || 'TEMPLATE_ONLY') + '</span>';
     return '<div class="ura-grid" style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">' +
-      '<div class="ura-card" style="padding:16px"><div class="ura-muted">Mode</div><div style="margin-block-start:6px">' + modePill + '</div><p class="ura-muted" style="margin-block-start:8px">' + esc(ov.disclosure || '') + '</p></div>' +
+      '<div class="ura-card" style="padding:16px"><div class="ura-muted">Mode</div><div style="margin-block-start:6px;display:flex;gap:6px;flex-wrap:wrap">' + modePill + '<span class="ura-pill">' + esc(ov.build_status || (ov.tailored ? 'DONE' : 'NO_MODEL')) + '</span></div><p class="ura-muted" style="margin-block-start:8px">' + esc(ov.disclosure || '') + '</p></div>' +
       '<div class="ura-card" style="padding:16px"><div class="ura-muted">Archetype & version</div><div style="font-size:18px;font-weight:600;margin-block-start:6px">' + esc(ov.archetype_label || 'Not built') + '</div><div class="ura-muted" style="font-variant-numeric:tabular-nums">v' + esc(ov.version || 0) + ' · ' + (ov.departments || []).length + ' depts · ' + (ov.roles || []).length + ' roles</div></div>' +
       '<div class="ura-card" style="padding:16px"><div class="ura-muted">Controls & compliance</div><div style="font-size:18px;font-weight:600;margin-block-start:6px;font-variant-numeric:tabular-nums">' + (ov.sops || []).length + ' SOPs · ' + (ov.workflows || []).length + ' workflows</div><div class="ura-muted">' + (ov.regulatory_checklist || []).length + ' cited regulatory checks</div></div>' +
       '</div>' +
@@ -159,7 +166,7 @@
         '<div><h2 style="margin:0">' + icon('building') + ' Organisation</h2><p class="ura-muted" style="margin:4px 0 0">Structure, roles, KRAs/KPIs, SOPs, workflows, training and cited checklists.</p></div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
           '<button type="button" class="ura-btn ura-btn-primary" id="orgBtnBuild">Build with AI CEO</button>' +
-          '<button type="button" class="ura-btn ura-btn-quiet" id="orgBtnEvolve">Evolve &amp; refresh</button>' +
+          '<button type="button" class="ura-btn ura-btn-quiet" id="orgBtnEvolve">Propose evolution</button>' +
         '</div>' +
       '</div>' +
       paintTabs() +

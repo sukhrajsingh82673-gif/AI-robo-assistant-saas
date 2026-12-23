@@ -277,6 +277,9 @@ ENFORCED_BY: Dict[str, str] = {
     "tools_sandboxed_exec": "core/org_builder/capability_gap.py:resolve_capability_gap",
     "tools_authority_ceiling": "core/org_builder/capability_gap.py:resolve_capability_gap",
     "tool_allow_network_egress": "core/org_builder/capability_gap.py:resolve_capability_gap",
+    "org_evolve_rpm_limit": "core/org_builder/evolution.py:check_evolve_rate_limit",
+    "org_max_extra_departments": "core/org_builder/builder.py:validate_tailored_output",
+    "org_auto_enqueue_tailoring": "core/org_builder/builder.py:should_auto_enqueue_tailoring",
 }
 
 NOT_APPLIED_BASELINE_MAX = 154

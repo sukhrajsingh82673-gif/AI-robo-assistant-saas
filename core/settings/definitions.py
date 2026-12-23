@@ -1885,6 +1885,24 @@ SETTINGS_DEFINITIONS = [
         "suggestion": "weekly",
     },
     {
+        "id": "org_evolve_rpm_limit", "category": "organization", "name": "Organisation Evolve Requests Per Minute", "type": "number",
+        "default": 10, "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM", "min": 1, "max": 120, "unit": "rpm",
+        "desc": "Maximum /api/org/evolve proposals allowed per minute per tenant.",
+        "suggestion": 10,
+    },
+    {
+        "id": "org_max_extra_departments", "category": "organization", "name": "Max Model-Proposed Extra Departments", "type": "number",
+        "default": 3, "scope": "Company", "editable_by": "OWNER", "risk": "HIGH", "min": 0, "max": 10, "unit": "depts",
+        "desc": "Hard cap on extra departments an AI model may propose during org tailoring (rejected above cap).",
+        "suggestion": 3,
+    },
+    {
+        "id": "org_auto_enqueue_tailoring", "category": "organization", "name": "Auto-Enqueue AI Org Tailoring On Signup", "type": "toggle",
+        "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "LOW",
+        "desc": "Automatically queues background AI org tailoring after deterministic TEMPLATE_ONLY creation when a model is configured.",
+        "suggestion": True,
+    },
+    {
         "id": "agent_memory_enabled", "category": "workforce", "name": "Agent Persistent Memory Enabled", "type": "toggle",
         "default": True, "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM",
         "desc": "Allows agents to recall prior mission context within tenant boundaries (overridable per Agent).",

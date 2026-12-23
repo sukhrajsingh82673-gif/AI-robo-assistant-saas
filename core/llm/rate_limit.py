@@ -371,6 +371,34 @@ def drain_deferred_queue(
                                 "WHERE id = ? AND tenant_id = ?",
                                 (int(attempts or 0) + 1, json.dumps(res.as_dict()), now2, qid, tid),
                             )
+                            if str(payload.get("intent") or "") == "org_tailoring":
+                                try:
+                                    from core.org_builder.builder import OrgBuilderService, _extract_json_object, validate_tailored_output
+                                    parsed = _extract_json_object(res.content)
+                                    ok_val, validated, rej = validate_tailored_output(tid, cid, parsed)
+                                    if ok_val:
+                                        conn.execute(
+                                            "UPDATE company_org_blueprints SET build_mode = 'AI_CEO', build_status = 'DONE', "
+                                            "tailored = 1, claimed_ai_designed = 1, proposed_departments_json = ?, "
+                                            "model_used = ?, disclosure = ?, updated_at = ? "
+                                            "WHERE tenant_id = ? AND company_id = ?",
+                                            (
+                                                json.dumps(validated.get("proposed_departments") or []),
+                                                str(res.model or ""),
+                                                f"Tailored asynchronously by AI CEO using '{res.model or ''}'.",
+                                                now2,
+                                                tid,
+                                                cid,
+                                            ),
+                                        )
+                                    else:
+                                        conn.execute(
+                                            "UPDATE company_org_blueprints SET build_status = 'MODEL_ERROR', tailor_error = ?, updated_at = ? "
+                                            "WHERE tenant_id = ? AND company_id = ?",
+                                            (rej, now2, tid, cid),
+                                        )
+                                except Exception:
+                                    pass
                             drained += 1
                         elif int(attempts or 0) + 1 < int(max_att or 5) and res.code in ("RATE_LIMITED", "FREE_QUOTA_EXHAUSTED"):
                             conn.execute(
@@ -378,6 +406,12 @@ def drain_deferred_queue(
                                 "WHERE id = ? AND tenant_id = ?",
                                 (int(attempts or 0) + 1, now2 + 60.0, str(res.error or res.code or ""), now2, qid, tid),
                             )
+                            if str(payload.get("intent") or "") == "org_tailoring":
+                                conn.execute(
+                                    "UPDATE company_org_blueprints SET build_status = 'WAITING_QUOTA', tailor_error = ?, updated_at = ? "
+                                    "WHERE tenant_id = ? AND company_id = ?",
+                                    (str(res.code or "WAITING_QUOTA"), now2, tid, cid),
+                                )
                             requeued += 1
                         else:
                             conn.execute(
@@ -385,6 +419,12 @@ def drain_deferred_queue(
                                 "WHERE id = ? AND tenant_id = ?",
                                 (int(attempts or 0) + 1, str(res.error or "DEFERRED_FAILED"), now2, qid, tid),
                             )
+                            if str(payload.get("intent") or "") == "org_tailoring":
+                                conn.execute(
+                                    "UPDATE company_org_blueprints SET build_status = 'MODEL_ERROR', tailor_error = ?, updated_at = ? "
+                                    "WHERE tenant_id = ? AND company_id = ?",
+                                    (str(res.code or "MODEL_ERROR"), now2, tid, cid),
+                                )
                             failed += 1
                         conn.commit()
                 remaining -= 1

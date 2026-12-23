@@ -1,10 +1,24 @@
-"""HTTP router for Prompt 05 — /api/org/* and /api/ceo/missions/delegate."""
+"""HTTP router for Prompt 05 — /api/org/* and /api/ceo/missions/delegate.
+
+Security invariants:
+  - Blocker 1: Every endpoint verifies ``company_id`` belongs to the
+    authenticated ``tenant_id`` BEFORE touching any org table. Any mismatch
+    returns HTTP 404 (never 200, never 500).
+  - Blocker 2: ``/api/org/evolve`` is propose-only (PROPOSED + ApprovalPipeline
+    request, rate-limited by ``org_evolve_rpm_limit``). Applying requires
+    authenticated OWNER role via ``/api/org/evolve/<event_id>/apply``.
+    ``/api/org/workflows/runs/<id>/advance`` ignores caller ``owner_approved``.
+  - Blocker 5: ``GET /api/org/build/status`` returns separate ``built`` and
+    ``tailored`` fields and accurate status (NO_MODEL | QUEUED | RUNNING |
+    WAITING_QUOTA | MODEL_ERROR | REAL_DATA_BLOCKED | DONE).
+"""
 
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.auth import AuthorizationEnforcer
+from core.db import db
 from core.org_builder.archetypes import list_archetypes
 from core.org_builder.builder import OrgBuilderService
 from core.org_builder.capability_gap import (
@@ -13,7 +27,13 @@ from core.org_builder.capability_gap import (
     report_capability_gap,
     resolve_capability_gap,
 )
-from core.org_builder.evolution import evolve_organisation, list_evolution_events
+from core.org_builder.evolution import (
+    EvolutionPolicyError,
+    EvolutionRateLimitError,
+    apply_evolution_proposal,
+    evolve_organisation,
+    list_evolution_events,
+)
 from core.org_builder.training import (
     evaluate_agent_training,
     list_training,
@@ -42,6 +62,42 @@ def _actor(ctx: Dict[str, Any]) -> str:
     return str((ctx or {}).get("user_id") or "system")
 
 
+def _resolve_verified_company_id(
+    tenant_id: str,
+    supplied_company_id: Optional[str],
+    default_company_id: Optional[str],
+) -> Optional[str]:
+    """Return verified company_id owned by tenant_id, or None (triggers HTTP 404)."""
+    tid = str(tenant_id or "").strip()
+    if not tid:
+        return None
+    target = str(supplied_company_id or "").strip() or str(default_company_id or "").strip()
+    with db.get_connection() as conn:
+        if target:
+            row = conn.execute(
+                "SELECT company_id FROM companies WHERE company_id = ? AND tenant_id = ?",
+                (target, tid),
+            ).fetchone()
+            return str(row[0]) if row else None
+        # No company_id supplied: pick the tenant's single company if present
+        row = conn.execute(
+            "SELECT company_id FROM companies WHERE tenant_id = ? ORDER BY created_at ASC LIMIT 1",
+            (tid,),
+        ).fetchone()
+        return str(row[0]) if row else None
+
+
+def _not_found_company() -> Tuple[Dict[str, Any], int]:
+    return (
+        {
+            "success": False,
+            "code": "COMPANY_NOT_FOUND",
+            "error": "Company not found in this tenant.",
+        },
+        404,
+    )
+
+
 def handle_get(
     path: str,
     query_params: Dict[str, List[str]],
@@ -53,15 +109,21 @@ def handle_get(
         return None
     if not AuthorizationEnforcer.can_view_reports(_role(auth_context)):
         return ({"success": False, "error": "INSUFFICIENT_PERMISSIONS"}, 403)
-    cid = _one(query_params, "company_id") or company_id
-    try:
-        if path == "/api/org/archetypes":
-            items = list_archetypes()
-            return ({"success": True, "archetypes": items, "count": len(items)}, 200)
+    if path == "/api/org/archetypes":
+        items = list_archetypes()
+        return ({"success": True, "archetypes": items, "count": len(items)}, 200)
 
+    cid = _resolve_verified_company_id(tenant_id, _one(query_params, "company_id"), company_id)
+    if not cid:
+        return _not_found_company()
+
+    try:
         svc = OrgBuilderService(tenant_id, cid)
         if path in ("/api/org", "/api/org/overview"):
             return (svc.get_overview(), 200)
+
+        if path == "/api/org/build/status":
+            return (svc.get_build_status(), 200)
 
         if path == "/api/org/roles":
             roles = svc.list_roles()
@@ -102,12 +164,16 @@ def handle_post(
     if not (path.startswith("/api/org") or path == "/api/ceo/missions/delegate"):
         return None
     req_data = req_data or {}
-    cid = str(req_data.get("company_id") or company_id)
     role = _role(auth_context)
     actor = _actor(auth_context)
 
     if not AuthorizationEnforcer.can_approve(role):
         return ({"success": False, "error": "INSUFFICIENT_PERMISSIONS: Owner or Executive role required."}, 403)
+
+    supplied_cid = req_data.get("company_id")
+    cid = _resolve_verified_company_id(tenant_id, str(supplied_cid) if supplied_cid else None, company_id)
+    if not cid:
+        return _not_found_company()
 
     try:
         svc = OrgBuilderService(tenant_id, cid)
@@ -122,18 +188,38 @@ def handle_post(
             return (res, 200)
 
         if path == "/api/org/evolve":
-            res = evolve_organisation(
-                tenant_id,
-                cid,
-                trigger=str(req_data.get("trigger") or "manual_evolution"),
-                actor_id=actor,
-                style_updates=req_data.get("style_updates"),
-                added_skills=req_data.get("added_skills"),
-                added_tools=req_data.get("added_tools"),
-                refresh_regulatory=bool(req_data.get("refresh_regulatory", False)),
-                country=str(req_data.get("country") or ""),
-            )
-            return (res, 200)
+            try:
+                res = evolve_organisation(
+                    tenant_id,
+                    cid,
+                    trigger=str(req_data.get("trigger") or "manual_evolution"),
+                    actor_id=actor,
+                    style_updates=req_data.get("style_updates"),
+                    added_skills=req_data.get("added_skills"),
+                    added_tools=req_data.get("added_tools"),
+                    refresh_regulatory=bool(req_data.get("refresh_regulatory", False)),
+                    country=str(req_data.get("country") or ""),
+                )
+                return (res, 200)
+            except EvolutionRateLimitError as exc:
+                return ({"success": False, "code": "RATE_LIMITED", "error": str(exc)}, 429)
+            except EvolutionPolicyError as exc:
+                return ({"success": False, "code": "LICENSE_REFUSED", "error": str(exc)}, 422)
+
+        if path.startswith("/api/org/evolve/") and path.endswith("/apply"):
+            event_id = path.split("/")[4]
+            try:
+                res = apply_evolution_proposal(
+                    tenant_id,
+                    cid,
+                    event_id,
+                    approver_user=auth_context or {"user_id": actor, "role": role},
+                )
+                return (res, 200)
+            except PermissionError as exc:
+                return ({"success": False, "code": "OWNER_APPROVAL_REQUIRED", "error": str(exc)}, 403)
+            except EvolutionPolicyError as exc:
+                return ({"success": False, "code": "LICENSE_REFUSED", "error": str(exc)}, 422)
 
         if path == "/api/ceo/missions/delegate":
             res = svc.delegate_mission(
@@ -172,17 +258,21 @@ def handle_post(
         if path.startswith("/api/org/workflows/runs/") and path.endswith("/advance"):
             run_id = path.split("/")[5]
             try:
+                # Blocker 2: deliberately DO NOT pass caller owner_approved flag!
                 res = advance_corporate_workflow(
                     tenant_id,
                     cid,
                     run_id,
                     actor_id=actor,
-                    owner_approved=bool(req_data.get("owner_approved", False)),
+                    actor_role=role,
+                    approval_id=str(req_data.get("approval_id") or ""),
                     note=str(req_data.get("note") or ""),
                 )
                 return ({"success": True, **res}, 200)
             except WorkflowGovernanceError as exc:
-                return ({"success": False, "error": str(exc)}, 409)
+                msg = str(exc)
+                code = 403 if "OWNER_APPROVAL_REQUIRED" in msg else 409
+                return ({"success": False, "error": msg}, code)
 
         if path == "/api/org/capability-gaps":
             res = report_capability_gap(
@@ -194,14 +284,17 @@ def handle_post(
                 candidate_source=str(req_data.get("candidate_source") or ""),
                 license_spdx=str(req_data.get("license_spdx") or ""),
                 version=str(req_data.get("version") or "0.1.0"),
+                requires_network_egress=bool(req_data.get("requires_network_egress", False)),
+                requested_authority=str(req_data.get("requested_authority") or "SANDBOXED_READ_ONLY"),
+                sandbox_evidence_ref=str(req_data.get("sandbox_evidence_ref") or ""),
             )
             return ({"success": True, **res}, 201)
 
         if path.startswith("/api/org/capability-gaps/") and path.endswith("/resolve"):
             gap_id = path.split("/")[4]
             res = resolve_capability_gap(tenant_id, cid, gap_id)
-            code = 422 if res.get("status") == "REFUSED_UNLICENSED" else 200
-            return ({"success": res.get("status") != "REFUSED_UNLICENSED", **res}, code)
+            code = 422 if res.get("status") in ("REFUSED_UNLICENSED", "REFUSED_POLICY") else 200
+            return ({"success": res.get("status") not in ("REFUSED_UNLICENSED", "REFUSED_POLICY"), **res}, code)
 
         if path.startswith("/api/org/capability-gaps/") and path.endswith("/approve"):
             gap_id = path.split("/")[4]

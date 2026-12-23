@@ -101,5 +101,21 @@ def ensure_org_builder_schema() -> None:
             )
             if mig.exists():
                 conn.executescript(mig.read_text(encoding="utf-8"))
+
+            # Additive columns for Prompt 05 final remediation (Blockers 2, 3, 4, 5)
+            _sqlite_add_column(conn, "company_regulatory_items", "verification_status", "TEXT NOT NULL DEFAULT 'UNVERIFIED_SOURCE'")
+            _sqlite_add_column(conn, "company_regulatory_items", "last_fetch_status", "INTEGER")
+            _sqlite_add_column(conn, "company_regulatory_items", "last_fetched_at", "REAL")
+            _sqlite_add_column(conn, "company_regulatory_items", "source_note", "TEXT NOT NULL DEFAULT ''")
+            _sqlite_add_column(conn, "company_regulatory_items", "version", "INTEGER NOT NULL DEFAULT 1")
+            _sqlite_add_column(conn, "company_regulatory_items", "is_active", "INTEGER NOT NULL DEFAULT 1")
+
+            _sqlite_add_column(conn, "company_org_blueprints", "build_status", "TEXT NOT NULL DEFAULT 'NO_MODEL'")
+            _sqlite_add_column(conn, "company_org_blueprints", "tailored", "INTEGER NOT NULL DEFAULT 0")
+            _sqlite_add_column(conn, "company_org_blueprints", "tailor_queue_id", "TEXT NOT NULL DEFAULT ''")
+            _sqlite_add_column(conn, "company_org_blueprints", "tailor_error", "TEXT NOT NULL DEFAULT ''")
+            _sqlite_add_column(conn, "company_org_blueprints", "proposed_departments_json", "TEXT NOT NULL DEFAULT '[]'")
+
+            _sqlite_add_column(conn, "org_evolution_events", "approval_id", "TEXT NOT NULL DEFAULT ''")
             conn.commit()
         _ENSURED.add(db_key)

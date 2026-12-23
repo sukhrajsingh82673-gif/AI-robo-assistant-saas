@@ -345,9 +345,15 @@ def advance_corporate_workflow(
     run_id: str,
     *,
     actor_id: str = "system",
-    owner_approved: bool = False,
+    actor_role: str = "",
+    approval_id: str = "",
     note: str = "",
 ) -> Dict[str, Any]:
+    """Advance workflow step. Completely ignores any caller-supplied owner_approved flag.
+
+    A reserved-decision step advances ONLY when the caller is the authenticated OWNER
+    role AND references an APPROVED record in ``approvals`` for this tenant+company.
+    """
     ensure_org_builder_schema()
     now = time.time()
     with db.get_connection() as conn:
@@ -363,15 +369,31 @@ def advance_corporate_workflow(
         idx = int(data.get("current_step_index") or 0)
         if data["status"] == "COMPLETED":
             return _row_to_dict(data)
-        if idx < len(steps) and steps[idx].get("reserved") and not owner_approved:
-            raise WorkflowGovernanceError(
-                f"RESERVED_HUMAN_DECISION: Step '{steps[idx]['name']}' requires explicit Owner approval."
-            )
+        verified_approval_id = ""
+        if idx < len(steps) and steps[idx].get("reserved"):
+            if str(actor_role or "").upper() != "OWNER":
+                raise WorkflowGovernanceError(
+                    f"OWNER_APPROVAL_REQUIRED: Step '{steps[idx]['name']}' requires the authenticated OWNER role."
+                )
+            if not approval_id:
+                raise WorkflowGovernanceError(
+                    f"RESERVED_HUMAN_DECISION: Step '{steps[idx]['name']}' requires an APPROVED approval_id recorded in the Approvals system."
+                )
+            apr = conn.execute(
+                "SELECT request_id, status FROM approvals WHERE request_id = ? AND tenant_id = ? AND company_id = ?",
+                (approval_id, tenant_id, company_id),
+            ).fetchone()
+            if not apr or str(apr[1] or "").upper() != "APPROVED":
+                raise WorkflowGovernanceError(
+                    f"RESERVED_HUMAN_DECISION: Approval '{approval_id}' is missing or not APPROVED."
+                )
+            verified_approval_id = str(apr[0])
         evidence.append({
             "step": idx,
             "name": steps[idx]["name"] if idx < len(steps) else "",
             "actor": actor_id,
-            "owner_approved": owner_approved,
+            "actor_role": actor_role,
+            "approval_id": verified_approval_id,
             "note": note,
             "at": now,
         })

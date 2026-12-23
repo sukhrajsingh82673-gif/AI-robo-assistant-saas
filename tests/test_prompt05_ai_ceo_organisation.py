@@ -478,14 +478,21 @@ class TestPrompt05AICeoOrganisation(unittest.TestCase):
         self.assertNotIn("front office", hosp_roles)
         self.assertNotIn("clinical", hotel_roles)
 
-        # E11 check across archetypes: every regulatory item has source_url + checked_on + never auto-files
+        # E11 / Blocker 4 check across archetypes: every item is INFORM_ONLY/PREPARE_FOR_OWNER,
+        # VERIFIED items must have source_url + checked_on + last_fetch_status=200,
+        # UNVERIFIED_SOURCE items must show adviser confirmation note (never guessed URLs).
         for org in (hotel_org, hosp_org, food_org):
             regs = org.get("regulatory_checklist") or []
             self.assertGreater(len(regs), 0)
             for item in regs:
-                self.assertTrue(str(item.get("source_url") or "").startswith("http"), item)
-                self.assertTrue(str(item.get("checked_on") or "").strip(), item)
                 self.assertIn(item.get("action_type"), ("PREPARE_FOR_OWNER", "INFORM_ONLY"))
+                if item.get("verification_status") == "VERIFIED":
+                    self.assertTrue(str(item.get("source_url") or "").startswith("http"), item)
+                    self.assertTrue(str(item.get("checked_on") or "").strip(), item)
+                    self.assertEqual(item.get("last_fetch_status"), 200, item)
+                else:
+                    self.assertIn(item.get("verification_status"), ("UNVERIFIED_SOURCE", "UNREACHABLE"))
+                    self.assertIn("confirm with a qualified adviser", str(item.get("source_note") or "").lower())
 
     # ------------------------------------------------------------------ E5, E6, E7
     def test_04_e5_e6_e7_role_files_kpis_no_data_yet_and_human_required_guard(self) -> None:
@@ -637,7 +644,7 @@ class TestPrompt05AICeoOrganisation(unittest.TestCase):
             self.assertIn(st_r, (403, 422), resolved_bad)
             self.assertEqual(resolved_bad.get("status"), "REFUSED_UNLICENSED")
 
-        # MIT licensed safe tool -> sandbox -> owner approval -> registered
+        # MIT licensed safe tool with explicit sandbox evidence -> owner approval -> registered
         st_ok, good = self._req(
             "POST",
             "/api/org/capability-gaps",
@@ -648,6 +655,7 @@ class TestPrompt05AICeoOrganisation(unittest.TestCase):
                 "candidate_source": "https://pypi.org/project/pypdf/",
                 "license_spdx": "MIT",
                 "version": "5.1.0",
+                "sandbox_evidence_ref": "sandbox://coworker-run-001",
             },
             token=ctx["token"],
             company_id=ctx["company_id"],
@@ -740,7 +748,7 @@ class TestPrompt05AICeoOrganisation(unittest.TestCase):
         )
         self.assertIn(st_aud, (400, 403, 409), aud_err)
 
-        # Evolution step adapts version & style when industry/tools/style updates
+        # Evolution step is propose-only (status=PROPOSED, requires_owner_approval=True), then OWNER applies!
         st_ev, ev = self._req(
             "POST",
             "/api/org/evolve",
@@ -754,7 +762,18 @@ class TestPrompt05AICeoOrganisation(unittest.TestCase):
             company_id=ctx["company_id"],
         )
         self.assertEqual(st_ev, 200, ev)
-        self.assertGreaterEqual(int(ev.get("version") or 0), 2)
+        self.assertEqual(ev.get("status"), "PROPOSED")
+        self.assertTrue(ev.get("requires_owner_approval"))
+        st_ap, ap = self._req(
+            "POST",
+            f"/api/org/evolve/{ev['event_id']}/apply",
+            {"company_id": ctx["company_id"]},
+            token=ctx["token"],
+            company_id=ctx["company_id"],
+        )
+        self.assertEqual(st_ap, 200, ap)
+        self.assertEqual(ap.get("status"), "APPLIED")
+        self.assertGreaterEqual(int(ap.get("version") or 0), 2)
 
     # ------------------------------------------------------------------ E13 PG16 RLS
     def test_10_pg16_0048_tables_and_forced_rls(self) -> None:

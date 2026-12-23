@@ -40,6 +40,18 @@ APPROVED_PERMISSIVE_LICENSES = {
 }
 
 
+_AUTHORITY_RANK = {
+    "NEVER_ALLOWED": 0,
+    "SANDBOXED_READ_ONLY": 1,
+    "READ_ONLY": 1,
+    "AUTOMATIC_IDEMPOTENT": 2,
+    "ASK_ME": 3,
+    "WRITE": 4,
+    "HIGH": 4,
+    "ADMIN": 5,
+}
+
+
 def report_capability_gap(
     tenant_id: str,
     company_id: str,
@@ -50,6 +62,9 @@ def report_capability_gap(
     candidate_source: str = "",
     license_spdx: str = "",
     version: str = "0.1.0",
+    requires_network_egress: bool = False,
+    requested_authority: str = "SANDBOXED_READ_ONLY",
+    sandbox_evidence_ref: str = "",
 ) -> Dict[str, Any]:
     ensure_org_builder_schema()
     cap_name = str(requested_capability or "").strip().lower()
@@ -58,6 +73,12 @@ def report_capability_gap(
     if cap_name.startswith("employee:") or "use_employee_as_tool" in cap_name:
         raise ValueError("AGENT_CANNOT_INVOKE_EMPLOYEE_AS_TOOL: Agents may never use employees as tools.")
 
+    meta_ctx = json.dumps({
+        "task_context": str(task_context or ""),
+        "requires_network_egress": bool(requires_network_egress),
+        "requested_authority": str(requested_authority or "SANDBOXED_READ_ONLY").upper(),
+        "sandbox_evidence_ref": str(sandbox_evidence_ref or ""),
+    })
     gap_id = f"gap_{uuid.uuid4().hex[:12]}"
     now = time.time()
     with db.get_connection() as conn:
@@ -77,7 +98,7 @@ def report_capability_gap(
                 company_id,
                 str(reporter_employee_id or ""),
                 cap_name,
-                str(task_context or ""),
+                meta_ctx,
                 str(candidate_source or ""),
                 str(license_spdx or "").strip().upper(),
                 str(version or "0.1.0"),
@@ -91,6 +112,8 @@ def report_capability_gap(
         "requested_capability": cap_name,
         "candidate_source": candidate_source,
         "license_spdx": str(license_spdx or "").strip().upper(),
+        "requires_network_egress": bool(requires_network_egress),
+        "requested_authority": str(requested_authority or "SANDBOXED_READ_ONLY").upper(),
         "status": "OPEN",
         "registered_version": version,
     }
@@ -177,24 +200,62 @@ def resolve_capability_gap(
         return {"gap_id": gap_id, "status": "REFUSED_UNLICENSED", "reason": reason, "search_steps": steps}
 
     steps.append({"step": "LICENSE_SECURITY_GATE", "result": "PASSED", "license": lic, "at": now})
+    meta_ctx = {}
+    try:
+        meta_ctx = json.loads(gap.get("task_context") or "{}")
+        if not isinstance(meta_ctx, dict):
+            meta_ctx = {}
+    except Exception:
+        meta_ctx = {}
+    req_net = bool(meta_ctx.get("requires_network_egress", False))
+    req_auth = str(meta_ctx.get("requested_authority") or "SANDBOXED_READ_ONLY").upper()
+    sandbox_ev = str(meta_ctx.get("sandbox_evidence_ref") or "").strip()
+
     sandboxed_required = True
     authority_ceiling = "ASK_ME"
     network_egress_allowed = False
     try:
         from core.settings.service import settings_v2_service
         sandboxed_required = bool(settings_v2_service.resolve_runtime_value("tools_sandboxed_exec", tenant_id=tenant_id, company_id=company_id, default=True))
-        authority_ceiling = str(settings_v2_service.resolve_runtime_value("tools_authority_ceiling", tenant_id=tenant_id, company_id=company_id, default="ASK_ME") or "ASK_ME")
+        authority_ceiling = str(settings_v2_service.resolve_runtime_value("tools_authority_ceiling", tenant_id=tenant_id, company_id=company_id, default="ASK_ME") or "ASK_ME").upper()
         network_egress_allowed = bool(settings_v2_service.resolve_runtime_value("tool_allow_network_egress", tenant_id=tenant_id, company_id=company_id, default=False))
     except Exception:
         pass
-    steps.append({
-        "step": "SANDBOX_VALIDATION",
-        "result": "PASSED_POLICY_CHECK",
-        "sandbox_required": sandboxed_required,
-        "authority_ceiling": authority_ceiling,
-        "network_egress_allowed": network_egress_allowed,
-        "at": now,
-    })
+
+    # Enforce tools_authority_ceiling
+    if _AUTHORITY_RANK.get(req_auth, 99) > _AUTHORITY_RANK.get(authority_ceiling, 0):
+        reason = f"AUTHORITY_CEILING_EXCEEDED: Requested '{req_auth}' exceeds tools_authority_ceiling '{authority_ceiling}'."
+        steps.append({"step": "AUTHORITY_CEILING_CHECK", "result": "REFUSED_AUTHORITY", "requested": req_auth, "ceiling": authority_ceiling, "at": now})
+        ev_hash = hashlib.sha256(json.dumps(steps, sort_keys=True).encode()).hexdigest()
+        _update_gap(tenant_id, company_id, gap_id, status="REFUSED_POLICY", search_steps=steps, license_approved=1, security_scan_status="FAILED_AUTHORITY", sandbox_test_status="SKIPPED", reason=reason, ev_hash=ev_hash)
+        return {"gap_id": gap_id, "status": "REFUSED_POLICY", "reason": reason, "search_steps": steps, "evidence_sha256": ev_hash}
+
+    # Enforce tool_allow_network_egress
+    if req_net and not network_egress_allowed:
+        reason = "NETWORK_EGRESS_BLOCKED: Tool requires outbound network egress, blocked by 'tool_allow_network_egress=false'."
+        steps.append({"step": "NETWORK_EGRESS_CHECK", "result": "REFUSED_EGRESS", "at": now})
+        ev_hash = hashlib.sha256(json.dumps(steps, sort_keys=True).encode()).hexdigest()
+        _update_gap(tenant_id, company_id, gap_id, status="REFUSED_POLICY", search_steps=steps, license_approved=1, security_scan_status="FAILED_EGRESS", sandbox_test_status="SKIPPED", reason=reason, ev_hash=ev_hash)
+        return {"gap_id": gap_id, "status": "REFUSED_POLICY", "reason": reason, "search_steps": steps, "evidence_sha256": ev_hash}
+
+    # Enforce tools_sandboxed_exec honestly: server NEVER executes external commands.
+    # Without real sandbox evidence from the Prompt 06 co-worker node, stop at AWAITING_SANDBOX.
+    if sandboxed_required and not sandbox_ev:
+        reason = "AWAITING_SANDBOX: tools_sandboxed_exec is enabled, and no real sandbox execution evidence exists yet (awaiting Prompt 06 co-worker node)."
+        steps.append({"step": "SANDBOX_GATE", "result": "AWAITING_SANDBOX", "sandbox_required": True, "at": now})
+        ev_hash = hashlib.sha256(json.dumps(steps, sort_keys=True).encode()).hexdigest()
+        _update_gap(tenant_id, company_id, gap_id, status="AWAITING_SANDBOX", search_steps=steps, license_approved=1, security_scan_status="PASSED", sandbox_test_status="AWAITING_SANDBOX", reason=reason, ev_hash=ev_hash)
+        return {
+            "gap_id": gap_id,
+            "status": "AWAITING_SANDBOX",
+            "reason": reason,
+            "license_spdx": lic,
+            "license_approved": True,
+            "search_steps": steps,
+            "evidence_sha256": ev_hash,
+        }
+
+    steps.append({"step": "SANDBOX_GATE", "result": "SANDBOX_EVIDENCE_PROVIDED" if sandbox_ev else "SANDBOX_NOT_REQUIRED", "sandbox_required": sandboxed_required, "at": now})
 
     # Step 8: Route outside-allowlist tool to Owner approval
     approval_id = f"capapr_{uuid.uuid4().hex[:10]}"
@@ -208,9 +269,9 @@ def resolve_capability_gap(
         search_steps=steps,
         license_approved=1,
         security_scan_status="PASSED",
-        sandbox_test_status="PASSED",
+        sandbox_test_status="VERIFIED" if sandbox_ev else "SKIPPED_NOT_REQUIRED",
         approval_id=approval_id,
-        reason="Licensed and sandbox-checked; waiting for Owner approval before registering.",
+        reason="Waiting for Owner approval before registering.",
         ev_hash=ev_hash,
     )
     return {

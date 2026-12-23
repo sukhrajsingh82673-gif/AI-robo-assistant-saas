@@ -475,6 +475,9 @@ remediated_step5_paths:
 - tests/test_prompt05_ai_ceo_organisation.py
 - web/org_builder_panel.js
 - docs/reviews/05-ai-ceo-organisation-handoff.md
+- core/org_builder/regulatory_verify.py
+- tests/org_builder_panel_ui_test.js
+- tests/test_prompt05_adversarial.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

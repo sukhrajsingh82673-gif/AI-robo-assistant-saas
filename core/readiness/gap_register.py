@@ -890,8 +890,8 @@ def generate_gap_register_markdown(
     lines = [
         "# ZONATA Authoritative Launch Gap Register (Rule 88)",
         "",
-        "**Generated From Repository Data Sources Only (Deterministic Build — Never Hand-Edited)**  ",
-        f"**Total Open / Non-Live Items:** `{len(rows)}` (`{blocking_count}` launch-blocking, `{non_blocking_count}` non-blocking)  ",
+        "**Generated From Repository Data Sources Only (Deterministic Build — Never Hand-Edited)**",
+        f"**Total Open / Non-Live Items:** `{len(rows)}` (`{blocking_count}` launch-blocking, `{non_blocking_count}` non-blocking)",
         "**Summary by Domain:** " + ", ".join(f"`{k}`: {by_category[k]}" for k in sorted(by_category)),
         "",
         "## Open & Non-Live Register",

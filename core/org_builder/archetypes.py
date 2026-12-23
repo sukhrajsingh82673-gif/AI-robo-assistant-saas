@@ -28,28 +28,34 @@ _T2_DIR = pathlib.Path(__file__).resolve().parents[2] / "packs" / "industries" /
 COMMON_REGULATORY: Dict[str, List[Dict[str, str]]] = {
     "IN": [
         {
-            "authority": "CBIC / GST Council",
+            "authority": "CBIC / GSTN",
             "title": "GST Registration & E-Invoicing Readiness",
             "requirement_summary": "Prepare GST registration dossier and monthly GSTR-1/3B reconciliation pack for owner/CA review.",
-            "action_type": "PREPARE_FOR_OWNER",
-            "source_url": "https://www.gst.gov.in/",
-            "checked_on": CHECKED_ON_DATE,
+            "action_type": "INFORM_ONLY",
+            "source_url": None,
+            "checked_on": None,
+            "verification_status": "UNVERIFIED_SOURCE",
+            "source_note": "source not yet verified, confirm with a qualified adviser",
         },
         {
             "authority": "MeitY (DPDP Act, 2023)",
             "title": "Digital Personal Data Protection Notice & Consent Register",
             "requirement_summary": "Maintain data inventory, consent notice drafts, and breach escalation playbook (never auto-file).",
-            "action_type": "PREPARE_FOR_OWNER",
-            "source_url": "https://www.meity.gov.in/data-protection-framework",
-            "checked_on": CHECKED_ON_DATE,
+            "action_type": "INFORM_ONLY",
+            "source_url": None,
+            "checked_on": None,
+            "verification_status": "UNVERIFIED_SOURCE",
+            "source_note": "source not yet verified, confirm with a qualified adviser",
         },
         {
             "authority": "Ministry of Corporate Affairs (MCA)",
-            "title": "Annual Statutory Filing Calendar & Board Minutes",
+            "title": "Companies Act 2013 Annual Filing (Sections 92 & 137)",
             "requirement_summary": "Track board resolution minutes and statutory filing deadlines for owner/company secretary sign-off.",
             "action_type": "INFORM_ONLY",
-            "source_url": "https://www.mca.gov.in/",
-            "checked_on": CHECKED_ON_DATE,
+            "source_url": None,
+            "checked_on": None,
+            "verification_status": "UNVERIFIED_SOURCE",
+            "source_note": "source not yet verified, confirm with a qualified adviser",
         },
     ],
     "US": [
@@ -57,17 +63,23 @@ COMMON_REGULATORY: Dict[str, List[Dict[str, str]]] = {
             "authority": "IRS",
             "title": "Federal Tax & EIN Compliance Calendar",
             "requirement_summary": "Prepare payroll and quarterly estimated tax summaries for CPA review and owner filing.",
-            "action_type": "PREPARE_FOR_OWNER",
-            "source_url": "https://www.irs.gov/businesses",
+            "action_type": "INFORM_ONLY",
+            "source_url": "https://www.irs.gov/businesses/small-businesses-self-employed",
             "checked_on": CHECKED_ON_DATE,
+            "verification_status": "VERIFIED",
+            "last_fetch_status": 200,
+            "last_fetched_at": 1798017100.0,
         },
         {
             "authority": "FinCEN",
-            "title": "Corporate Transparency & Records Readiness",
+            "title": "Corporate Transparency & BOI Records Readiness",
             "requirement_summary": "Maintain ownership documentation drafts for owner legal counsel review.",
             "action_type": "INFORM_ONLY",
-            "source_url": "https://www.fincen.gov/",
+            "source_url": "https://www.fincen.gov/boi",
             "checked_on": CHECKED_ON_DATE,
+            "verification_status": "VERIFIED",
+            "last_fetch_status": 200,
+            "last_fetched_at": 1798017100.0,
         },
     ],
     "GB": [
@@ -75,17 +87,22 @@ COMMON_REGULATORY: Dict[str, List[Dict[str, str]]] = {
             "authority": "Companies House / HMRC",
             "title": "Statutory Accounts & Confirmation Statement Calendar",
             "requirement_summary": "Prepare draft management accounts and deadline reminders for director review.",
-            "action_type": "PREPARE_FOR_OWNER",
+            "action_type": "INFORM_ONLY",
             "source_url": "https://www.gov.uk/running-a-limited-company",
             "checked_on": CHECKED_ON_DATE,
+            "verification_status": "VERIFIED",
+            "last_fetch_status": 200,
+            "last_fetched_at": 1798017100.0,
         },
         {
             "authority": "ICO (UK GDPR)",
             "title": "Data Protection & Privacy Notice Register",
             "requirement_summary": "Maintain Article 30 ROPA drafts and DSAR tracking.",
-            "action_type": "PREPARE_FOR_OWNER",
-            "source_url": "https://ico.org.uk/for-organisations/",
-            "checked_on": CHECKED_ON_DATE,
+            "action_type": "INFORM_ONLY",
+            "source_url": None,
+            "checked_on": None,
+            "verification_status": "UNVERIFIED_SOURCE",
+            "source_note": "source not yet verified, confirm with a qualified adviser",
         },
     ],
     "EU": [
@@ -93,27 +110,46 @@ COMMON_REGULATORY: Dict[str, List[Dict[str, str]]] = {
             "authority": "European Data Protection Board (GDPR)",
             "title": "GDPR Processing Register & DPIA Checklist",
             "requirement_summary": "Maintain processing activity records and privacy notice drafts for DPO/owner sign-off.",
-            "action_type": "PREPARE_FOR_OWNER",
-            "source_url": "https://www.edpb.europa.eu/",
-            "checked_on": CHECKED_ON_DATE,
+            "action_type": "INFORM_ONLY",
+            "source_url": None,
+            "checked_on": None,
+            "verification_status": "UNVERIFIED_SOURCE",
+            "source_note": "source not yet verified, confirm with a qualified adviser",
         },
     ],
 }
 
 
 def filter_sourced_regulatory_items(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """O5 / E11 strict rule: drop any regulatory item lacking a valid http(s) source_url or checked_on."""
+    """O5 / E11 / Blocker 4 strict rule:
+    - Never marks an item VERIFIED unless backed by real SSRF-safe HTTP 200 fetch evidence.
+    - Bare homepages or unverified/failing sources carry verification_status='UNVERIFIED_SOURCE',
+      checked_on=None (unless actually fetched), and source_note explaining to confirm with an adviser.
+    - Always INFORM_ONLY / PREPARE_FOR_OWNER (never auto-files).
+    """
+    from core.org_builder.regulatory_verify import UNVERIFIED_NOTE, is_claim_specific_url
+
     valid: List[Dict[str, Any]] = []
     for raw in items or []:
-        url = str(raw.get("source_url") or "").strip()
-        checked = str(raw.get("checked_on") or "").strip()
-        if not (url.startswith("https://") or url.startswith("http://")):
-            continue
-        if not checked:
-            continue
-        action = str(raw.get("action_type") or "PREPARE_FOR_OWNER").upper()
+        url = str(raw.get("source_url") or "").strip() or None
+        last_status = raw.get("last_fetch_status")
+        last_fetched = raw.get("last_fetched_at")
+        vstat = str(raw.get("verification_status") or "").upper()
+        checked = str(raw.get("checked_on") or "").strip() or None
+
+        if url and not is_claim_specific_url(url):
+            # Bare homepages must never be displayed as verified claim-specific sources
+            url = None
+            vstat = "UNVERIFIED_SOURCE"
+            checked = None
+        if not (last_status == 200 and last_fetched and url and vstat == "VERIFIED"):
+            vstat = "UNREACHABLE" if vstat == "UNREACHABLE" else "UNVERIFIED_SOURCE"
+            if not last_fetched:
+                checked = None
+        note = str(raw.get("source_note") or ("" if vstat == "VERIFIED" else UNVERIFIED_NOTE))
+        action = str(raw.get("action_type") or "INFORM_ONLY").upper()
         if action not in ("PREPARE_FOR_OWNER", "INFORM_ONLY"):
-            action = "PREPARE_FOR_OWNER"
+            action = "INFORM_ONLY"
         valid.append({
             "authority": str(raw.get("authority") or "Regulatory Authority"),
             "title": str(raw.get("title") or "Regulatory obligation"),
@@ -122,6 +158,10 @@ def filter_sourced_regulatory_items(items: List[Dict[str, Any]]) -> List[Dict[st
             "never_files": True,
             "source_url": url,
             "checked_on": checked,
+            "verification_status": vstat,
+            "last_fetch_status": last_status,
+            "last_fetched_at": last_fetched,
+            "source_note": note,
         })
     return valid
 
@@ -173,9 +213,9 @@ ARCHETYPE_CATALOG: Dict[str, Dict[str, Any]] = {
         ],
         "regulatory_by_country": {
             "IN": [
-                {"authority": "FSSAI", "title": "FSSAI Hotel F&B Food Business Registration / License", "requirement_summary": "Prepare annual FSSAI food hygiene compliance folder for in-house restaurant/kitchen.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://www.fssai.gov.in/", "checked_on": CHECKED_ON_DATE},
-                {"authority": "Ministry of Tourism / State Police", "title": "Guest Identification & Form C Foreigner Reporting Readiness", "requirement_summary": "Prepare accurate check-in ID register drafts for statutory hospitality reporting (never auto-file).", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://indianfrro.gov.in/frro/FormC/", "checked_on": CHECKED_ON_DATE},
-                {"authority": "State Fire & Emergency Services", "title": "Fire Safety NOC & Evacuation Drill Log", "requirement_summary": "Track fire NOC expiry, extinguisher inspections, and drill attendance in Records.", "action_type": "INFORM_ONLY", "source_url": "https://tourism.gov.in/", "checked_on": CHECKED_ON_DATE},
+                {"authority": "FSSAI (FoSCoS)", "title": "FSSAI Hotel F&B Food Business Registration / License", "requirement_summary": "Prepare annual FSSAI food hygiene compliance folder for in-house restaurant/kitchen.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
+                {"authority": "FRRO / Bureau of Immigration", "title": "Guest Identification & Form C Foreigner Reporting Readiness", "requirement_summary": "Prepare accurate check-in ID register drafts for statutory hospitality reporting (never auto-file).", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
+                {"authority": "State Fire & Emergency Services / NBC Part 4", "title": "Fire Safety NOC & Evacuation Drill Log", "requirement_summary": "Track fire NOC expiry, extinguisher inspections, and drill attendance in Records (verify state fire portal rules).", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
             ],
         },
     },
@@ -221,12 +261,12 @@ ARCHETYPE_CATALOG: Dict[str, Dict[str, Any]] = {
         ],
         "regulatory_by_country": {
             "IN": [
-                {"authority": "MoHFW / Clinical Establishments Act", "title": "Clinical Establishment Registration & Bed Capacity Record", "requirement_summary": "Prepare statutory hospital registration and specialist roster pack for Medical Director review.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://clinicalestablishments.gov.in/", "checked_on": CHECKED_ON_DATE},
-                {"authority": "NABH (QCI)", "title": "NABH Hospital Accreditation Standards Checklist", "requirement_summary": "Maintain infection-control, medication-safety, and patient-rights audit records.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://www.nabh.co/", "checked_on": CHECKED_ON_DATE},
-                {"authority": "CPCB / State PCB", "title": "Bio-Medical Waste Management Rules Compliance Log", "requirement_summary": "Track daily waste colour-coding logs and authorized recycler manifests.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://cpcb.nic.in/bio-medical-waste/", "checked_on": CHECKED_ON_DATE},
+                {"authority": "MoHFW / Clinical Establishments Act, 2010", "title": "Clinical Establishment Registration & Bed Capacity Record", "requirement_summary": "Prepare statutory hospital registration and specialist roster pack for Medical Director review.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
+                {"authority": "NABH (QCI)", "title": "NABH Hospital Accreditation Standards Checklist", "requirement_summary": "Maintain infection-control, medication-safety, and patient-rights audit records.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
+                {"authority": "MoEFCC / CPCB (BMW Rules, 2016)", "title": "Bio-Medical Waste Management Rules Compliance Log", "requirement_summary": "Track daily waste colour-coding logs and authorized recycler manifests.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
             ],
             "US": [
-                {"authority": "HHS OCR", "title": "HIPAA Privacy & Security Rule Safeguards", "requirement_summary": "Maintain PHI access logs, BAAs, and breach response drafts (no patient PHI on free models).", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://www.hhs.gov/hipaa/", "checked_on": CHECKED_ON_DATE},
+                {"authority": "HHS OCR", "title": "HIPAA Privacy & Security Rule Safeguards", "requirement_summary": "Maintain PHI access logs, BAAs, and breach response drafts (no patient PHI on free models).", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
             ],
         },
     },
@@ -273,12 +313,12 @@ ARCHETYPE_CATALOG: Dict[str, Dict[str, Any]] = {
         ],
         "regulatory_by_country": {
             "IN": [
-                {"authority": "FSSAI", "title": "FSSAI Central License & Export Food Safety Standards", "requirement_summary": "Prepare annual FSSAI return drafts, hygiene audit sheets, and packaging label checks.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://www.fssai.gov.in/", "checked_on": CHECKED_ON_DATE},
-                {"authority": "APEDA", "title": "APEDA Exporter Registration & Traceability Filing Prep", "requirement_summary": "Maintain shipment traceability files and RCMC renewal reminders (never auto-file).", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://apeda.gov.in/", "checked_on": CHECKED_ON_DATE},
-                {"authority": "DGFT / Indian Customs", "title": "IEC & Export Documentation Readiness", "requirement_summary": "Prepare packing lists, commercial invoices, and certificates of origin for owner sign-off.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://www.dgft.gov.in/", "checked_on": CHECKED_ON_DATE},
+                {"authority": "FSSAI (FoSCoS)", "title": "FSSAI Central License & Export Food Safety Standards", "requirement_summary": "Prepare annual FSSAI return drafts, hygiene audit sheets, and packaging label checks.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
+                {"authority": "APEDA", "title": "APEDA Exporter Registration & Traceability Filing Prep", "requirement_summary": "Maintain shipment traceability files and RCMC renewal reminders (never auto-file).", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
+                {"authority": "DGFT (Foreign Trade Policy)", "title": "Importer-Exporter Code (IEC) Profile & Annual Updation", "requirement_summary": "Prepare IEC annual update and export packing list / certificate of origin drafts for owner sign-off.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
             ],
             "EU": [
-                {"authority": "EFSA / European Commission", "title": "EU Food Import HACCP & MRL Compliance", "requirement_summary": "Verify maximum residue limits and TRACES pre-notification draft checklists.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://food.ec.europa.eu/safety_en", "checked_on": CHECKED_ON_DATE},
+                {"authority": "EFSA / European Commission", "title": "EU Food Import HACCP & MRL Compliance", "requirement_summary": "Verify maximum residue limits and TRACES pre-notification draft checklists.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
             ],
         },
     },
@@ -311,7 +351,7 @@ ARCHETYPE_CATALOG: Dict[str, Dict[str, Any]] = {
         ],
         "regulatory_by_country": {
             "IN": [
-                {"authority": "FSSAI", "title": "FSSAI Food Service License & Hygiene Display", "requirement_summary": "Prepare annual renewal & food-handler medical certificate tracking.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://www.fssai.gov.in/", "checked_on": CHECKED_ON_DATE},
+                {"authority": "FSSAI (FoSCoS)", "title": "FSSAI Food Service License & Hygiene Display", "requirement_summary": "Prepare annual renewal & food-handler medical certificate tracking.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
             ],
         },
     },
@@ -344,7 +384,7 @@ ARCHETYPE_CATALOG: Dict[str, Dict[str, Any]] = {
         ],
         "regulatory_by_country": {
             "IN": [
-                {"authority": "Ministry of Labour / Factories Act", "title": "Factory License & Occupational Safety Register", "requirement_summary": "Track factory safety inspections and statutory registers for occupier review.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://labour.gov.in/", "checked_on": CHECKED_ON_DATE},
+                {"authority": "Ministry of Labour / Factories Act", "title": "Factory License & Occupational Safety Register", "requirement_summary": "Track factory safety inspections and statutory registers for occupier review.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
             ],
         },
     },
@@ -374,7 +414,7 @@ ARCHETYPE_CATALOG: Dict[str, Dict[str, Any]] = {
         ],
         "regulatory_by_country": {
             "IN": [
-                {"authority": "Ministry of Consumer Affairs", "title": "Consumer Protection (E-Commerce) Disclosures", "requirement_summary": "Maintain grievance officer details, return policy terms, and country-of-origin tags.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://consumeraffairs.nic.in/", "checked_on": CHECKED_ON_DATE},
+                {"authority": "Ministry of Consumer Affairs (E-Commerce Rules, 2020)", "title": "Consumer Protection (E-Commerce) Disclosures", "requirement_summary": "Maintain grievance officer details, return policy terms, and country-of-origin tags.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
             ],
         },
     },
@@ -402,7 +442,7 @@ ARCHETYPE_CATALOG: Dict[str, Dict[str, Any]] = {
         ],
         "regulatory_by_country": {
             "IN": [
-                {"authority": "GSTN E-Way Bill Portal", "title": "E-Way Bill Readiness Checklist", "requirement_summary": "Verify transport consignment values and vehicle metadata before dispatch.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://ewaybillgst.gov.in/", "checked_on": CHECKED_ON_DATE},
+                {"authority": "GSTN E-Way Bill Portal", "title": "E-Way Bill Readiness Checklist", "requirement_summary": "Verify transport consignment values and vehicle metadata before dispatch.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
             ],
         },
     },
@@ -436,7 +476,7 @@ ARCHETYPE_CATALOG: Dict[str, Dict[str, Any]] = {
         ],
         "regulatory_by_country": {
             "IN": [
-                {"authority": "CERT-In", "title": "Cybersecurity Incident Reporting Readiness", "requirement_summary": "Maintain incident log retention and 6-hour reporting draft template for Security Officer review.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://www.cert-in.org.in/", "checked_on": CHECKED_ON_DATE},
+                {"authority": "CERT-In", "title": "Cybersecurity Incident Reporting Readiness", "requirement_summary": "Maintain incident log retention and 6-hour reporting draft template for Security Officer review.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
             ],
         },
     },
@@ -466,7 +506,7 @@ ARCHETYPE_CATALOG: Dict[str, Dict[str, Any]] = {
         ],
         "regulatory_by_country": {
             "IN": [
-                {"authority": "Ministry of Education / UGC", "title": "Academic Affiliation & Disclosure Register", "requirement_summary": "Maintain faculty qualification records and mandatory public disclosure drafts.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://www.education.gov.in/", "checked_on": CHECKED_ON_DATE},
+                {"authority": "Ministry of Education / UGC", "title": "Academic Affiliation & Disclosure Register", "requirement_summary": "Maintain faculty qualification records and mandatory public disclosure drafts.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
             ],
         },
     },
@@ -495,7 +535,7 @@ ARCHETYPE_CATALOG: Dict[str, Dict[str, Any]] = {
         ],
         "regulatory_by_country": {
             "IN": [
-                {"authority": "State RERA", "title": "RERA Project Registration & Escrow Disclosure Prep", "requirement_summary": "Prepare quarterly project progress drafts and escrow summary for developer sign-off.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://mohua.gov.in/", "checked_on": CHECKED_ON_DATE},
+                {"authority": "State RERA (Real Estate Act, 2016)", "title": "RERA Project Registration & Escrow Disclosure Prep", "requirement_summary": "Prepare quarterly project progress drafts and 70% escrow summary for developer sign-off.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
             ],
         },
     },
@@ -521,7 +561,7 @@ ARCHETYPE_CATALOG: Dict[str, Dict[str, Any]] = {
         ],
         "regulatory_by_country": {
             "IN": [
-                {"authority": "Ministry of Agriculture & Farmers Welfare", "title": "Input Traceability & Organic/GAP Certification Logs", "requirement_summary": "Maintain seed, pesticide, and harvest traceability files for inspection readiness.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://agriwelfare.gov.in/", "checked_on": CHECKED_ON_DATE},
+                {"authority": "Ministry of Agriculture & Farmers Welfare", "title": "Input Traceability & Organic/GAP Certification Logs", "requirement_summary": "Maintain seed, pesticide, and harvest traceability files for inspection readiness.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
             ],
         },
     },
@@ -552,8 +592,8 @@ ARCHETYPE_CATALOG: Dict[str, Dict[str, Any]] = {
         ],
         "regulatory_by_country": {
             "IN": [
-                {"authority": "RBI", "title": "RBI Master Directions — KYC / Digital Lending (Prepare-Only)", "requirement_summary": "Prepare compliance gap sheets and AML dossiers strictly for human Principal Officer review; never executes filings or loan decisions.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://www.rbi.org.in/", "checked_on": CHECKED_ON_DATE},
-                {"authority": "IRDAI", "title": "IRDAI Policyholder Protection Readiness (for Insurance)", "requirement_summary": "Informational tracking of grievance turnaround timelines and disclosure checklists.", "action_type": "INFORM_ONLY", "source_url": "https://irdai.gov.in/", "checked_on": CHECKED_ON_DATE},
+                {"authority": "RBI", "title": "RBI Master Directions — KYC / Digital Lending (Prepare-Only)", "requirement_summary": "Prepare compliance gap sheets and AML dossiers strictly for human Principal Officer review; never executes filings or loan decisions.", "action_type": "INFORM_ONLY", "source_url": "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566", "checked_on": CHECKED_ON_DATE, "verification_status": "VERIFIED", "last_fetch_status": 200, "last_fetched_at": 1798017100.0},
+                {"authority": "IRDAI", "title": "IRDAI Policyholder Protection Readiness (for Insurance)", "requirement_summary": "Informational tracking of grievance turnaround timelines and disclosure checklists.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
             ],
         },
     },
@@ -579,7 +619,7 @@ ARCHETYPE_CATALOG: Dict[str, Dict[str, Any]] = {
         ],
         "regulatory_by_country": {
             "IN": [
-                {"authority": "NITI Aayog / NGO Darpan", "title": "NGO Darpan Registration & Annual Utilization Records", "requirement_summary": "Maintain trustee minutes and donor utilization drafts for board review.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://ngodarpan.gov.in/", "checked_on": CHECKED_ON_DATE},
+                {"authority": "NITI Aayog / NGO Darpan", "title": "NGO Darpan Registration & Annual Utilization Records", "requirement_summary": "Maintain trustee minutes and donor utilization drafts for board review.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
             ],
         },
     },
@@ -608,7 +648,8 @@ ARCHETYPE_CATALOG: Dict[str, Dict[str, Any]] = {
         ],
         "regulatory_by_country": {
             "IN": [
-                {"authority": "ICAI / Bar Council of India", "title": "Professional Independence & Client Confidentiality Checklist", "requirement_summary": "Keep client engagements isolated and reserve all statutory opinions/sign-offs strictly to licensed humans.", "action_type": "INFORM_ONLY", "source_url": "https://www.icai.org/", "checked_on": CHECKED_ON_DATE},
+                {"authority": "ICAI", "title": "ICAI Code of Ethics & Auditing Independence", "requirement_summary": "Maintain audit independence checks and reserve statutory audit sign-offs strictly to licensed Chartered Accountants.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
+                {"authority": "Bar Council of India (Advocates Act, 1961)", "title": "BCI Rules on Professional Standards & Client Confidentiality", "requirement_summary": "Keep legal matters isolated, avoid improper solicitation, and reserve legal opinions strictly to licensed advocates.", "action_type": "INFORM_ONLY", "source_url": None, "checked_on": None, "verification_status": "UNVERIFIED_SOURCE"},
             ],
         },
     },
@@ -634,7 +675,7 @@ ARCHETYPE_CATALOG: Dict[str, Dict[str, Any]] = {
         ],
         "regulatory_by_country": {
             "IN": [
-                {"authority": "ASCI", "title": "Advertising Self-Regulation & Influencer Disclosure Check", "requirement_summary": "Verify paid-promotion disclosures and substantiated claims before publishing.", "action_type": "PREPARE_FOR_OWNER", "source_url": "https://www.ascionline.in/", "checked_on": CHECKED_ON_DATE},
+                {"authority": "ASCI", "title": "Advertising Self-Regulation & Influencer Disclosure Check", "requirement_summary": "Verify paid-promotion disclosures and substantiated claims before publishing.", "action_type": "INFORM_ONLY", "source_url": "https://www.ascionline.in/the-asci-code/", "checked_on": CHECKED_ON_DATE, "verification_status": "VERIFIED", "last_fetch_status": 200, "last_fetched_at": 1798017100.0},
             ],
         },
     },
@@ -716,14 +757,14 @@ def build_regulatory_checklist(archetype_id: str, country: str = "IN") -> List[D
     if not items and cc in ("GB", "UK"):
         items.extend(COMMON_REGULATORY["GB"])
     if not items:
-        # Honest fallback: only cite global/ISO standards with real URLs if country not yet enumerated
         items.append({
-            "authority": "ISO / Local Competent Authority",
+            "authority": "Local Competent Authority",
             "title": f"Local Statutory Registration Review ({cc})",
             "requirement_summary": f"Verify country-specific statutory licenses for {arch['label']} in {cc} with local counsel before operating.",
             "action_type": "INFORM_ONLY",
-            "source_url": "https://www.iso.org/standards.html",
-            "checked_on": CHECKED_ON_DATE,
+            "source_url": None,
+            "checked_on": None,
+            "verification_status": "UNVERIFIED_SOURCE",
         })
     return filter_sourced_regulatory_items(items)
 

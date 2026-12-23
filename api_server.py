@@ -1295,6 +1295,16 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 tenant_id=tick_req.get("tenant_id"),
                 company_id=tick_req.get("company_id"),
             )
+            reg_verify = {}
+            try:
+                from core.org_builder.regulatory_verify import run_weekly_regulatory_verification
+                if tick_req.get("verify_regulatory"):
+                    reg_verify = run_weekly_regulatory_verification(
+                        tenant_id=tick_req.get("tenant_id"),
+                        company_id=tick_req.get("company_id"),
+                    )
+            except Exception as exc:
+                reg_verify = {"error": str(exc)}
             response_payload = {
                 "status": "OK",
                 "profile": tier_status["profile"],
@@ -1304,6 +1314,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 "catalogue_sync": cat_sync,
                 "llm_queue_drained": int(queue_drain.get("drained", 0)),
                 "llm_queue_drain": queue_drain,
+                "regulatory_verification": reg_verify,
             }
         finally:
             cls._internal_tick_lock.release()
@@ -5491,15 +5502,19 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     "EMAIL_VERIFY", user["user_id"], tenant_id, email, ttl_seconds=86400
                 )
 
-                # Prompt 05 (O1/O8): Bootstrap initial company organisation (TEMPLATE_ONLY when no LLM key configured)
+                # Prompt 05 (Blocker 5): NEVER call a model during registration.
+                # Build deterministic TEMPLATE_ONLY skeleton immediately (< 200ms) and enqueue
+                # background tailoring only if a model is configured and allowed.
                 try:
                     from core.org_builder.builder import OrgBuilderService
                     with db_tenant_scope(tenant_id, company_id):
-                        OrgBuilderService(tenant_id, company_id).build_for_company(
-                            tailor_with_ai=True,
+                        svc = OrgBuilderService(tenant_id, company_id)
+                        svc.build_for_company(
+                            tailor_with_ai=False,
                             actor_id=user["user_id"],
                             trigger="register",
                         )
+                        svc.enqueue_tailoring_if_allowed(actor_id=user["user_id"])
                 except Exception:
                     pass
 
