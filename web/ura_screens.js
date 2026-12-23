@@ -965,6 +965,10 @@
   // ---------------------------------------------------------------------------
   // Router
   // ---------------------------------------------------------------------------
+  function renderOrganisation(el) {
+    if (window.URAOrgBuilderPanel) window.URAOrgBuilderPanel.render(el);
+  }
+
   var RENDERERS = {
     overview: renderOverview,
     owner: renderOwner,
@@ -975,7 +979,7 @@
     technology: renderTechnology,
     finance: renderFinance,
     people: renderPeople,
-    organisation: function (el) { if (window.URAOrgBuilderPanel) window.URAOrgBuilderPanel.render(el); },
+    organisation: renderOrganisation,
     employees: renderEmployees,
     agents: renderAgents,
     coworker: renderCoworker,

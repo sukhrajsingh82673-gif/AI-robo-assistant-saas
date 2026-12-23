@@ -9592,8 +9592,8 @@
     },
     "web/ura_screens.js": {
       "is_symlink": false,
-      "sha256": "32ad9fab71ceeecb556634d86ef4d0da926cac2919d3dff49117c721bb27b2ed",
-      "size": 60556
+      "sha256": "287a1a357d2c188f08ec9fcec7a4bc32109819598b6be854fc3f0d80cb3924a0",
+      "size": 60602
     },
     "web/ura_settings.js": {
       "is_symlink": false,
