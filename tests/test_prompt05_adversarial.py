@@ -505,15 +505,16 @@ class TestPrompt05Adversarial(unittest.TestCase):
             _AdversarialLLMStub.mode = "normal"
 
         # Enqueue tailoring job, make it due, drain via /internal/tick -> DONE & tailored=True
-        from core.db import db as adv_db
+        from core.db import db as adv_db, tenant_scope as adv_tenant_scope
         enq = OrgBuilderService(ctx_q["tenant_id"], ctx_q["company_id"]).enqueue_tailoring_if_allowed(actor_id=ctx_q["user_id"])
         self.assertTrue(enq.get("queued"), enq)
-        with adv_db.get_connection() as conn:
-            conn.execute(
-                "UPDATE llm_deferred_queue SET not_before = 0 WHERE id = ? AND tenant_id = ?",
-                (enq["queue_id"], ctx_q["tenant_id"]),
-            )
-            conn.commit()
+        with adv_tenant_scope(ctx_q["tenant_id"], ctx_q["company_id"]):
+            with adv_db.get_connection() as conn:
+                conn.execute(
+                    "UPDATE llm_deferred_queue SET not_before = 0 WHERE id = ? AND tenant_id = ?",
+                    (enq["queue_id"], ctx_q["tenant_id"]),
+                )
+                conn.commit()
         st_tk, tk = self._req(
             "POST",
             "/internal/tick",
@@ -545,6 +546,7 @@ class TestPrompt05Adversarial(unittest.TestCase):
         tid = self.tenant_a["tenant_id"]
         # 1. training_programmes_enabled & training_cadence behaviour tests
         from core.org_builder.training import seed_training_programmes
+        from core.db import tenant_scope as adv_tenant_scope
         st_tr, res_tr = self._req("POST", "/api/settings/v2/values/bulk", {
             "company_id": cid,
             "changes": [
@@ -553,13 +555,13 @@ class TestPrompt05Adversarial(unittest.TestCase):
             ],
         }, token=tok, company_id=cid)
         self.assertEqual(st_tr, 200, res_tr)
-        # Note: in-process core.settings.service caches briefly; test fresh resolve via API/DB
-        disabled_progs = seed_training_programmes(
-            tid, cid,
-            positions=[{"position_id": "pos_adv_off", "title": "Adv Off Role", "allowed_tools": ["records"]}],
-            sops=[],
-            archetype_label="Adv",
-        )
+        with adv_tenant_scope(tid, cid):
+            disabled_progs = seed_training_programmes(
+                tid, cid,
+                positions=[{"position_id": "pos_adv_off", "title": "Adv Off Role", "allowed_tools": ["records"]}],
+                sops=[],
+                archetype_label="Adv",
+            )
         self.assertEqual(disabled_progs, [], f"training_programmes_enabled=False must return []: {disabled_progs}")
 
         st_tr2, res_tr2 = self._req("POST", "/api/settings/v2/values/bulk", {
@@ -567,12 +569,13 @@ class TestPrompt05Adversarial(unittest.TestCase):
             "changes": [{"key": "training_programmes_enabled", "value": True, "scope_type": "company", "expected_version": 1}],
         }, token=tok, company_id=cid)
         self.assertEqual(st_tr2, 200, res_tr2)
-        monthly_progs = seed_training_programmes(
-            tid, cid,
-            positions=[{"position_id": "pos_adv_mon", "title": "Adv Monthly Role", "allowed_tools": ["records"]}],
-            sops=[],
-            archetype_label="Adv",
-        )
+        with adv_tenant_scope(tid, cid):
+            monthly_progs = seed_training_programmes(
+                tid, cid,
+                positions=[{"position_id": "pos_adv_mon", "title": "Adv Monthly Role", "allowed_tools": ["records"]}],
+                sops=[],
+                archetype_label="Adv",
+            )
         self.assertTrue(monthly_progs and monthly_progs[0]["recert_interval_days"] == 30, monthly_progs)
 
         # 2. Set tools_authority_ceiling=SANDBOXED_READ_ONLY, tool_allow_network_egress=False, tools_sandboxed_exec=True

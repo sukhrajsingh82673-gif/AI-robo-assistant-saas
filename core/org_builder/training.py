@@ -15,7 +15,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional
 
-from core.db import db
+from core.db import db, tenant_scope
 from core.org_builder.schema import ensure_org_builder_schema
 
 
@@ -57,7 +57,7 @@ def seed_training_programmes(
     now = time.time()
     created: List[Dict[str, Any]] = []
 
-    with db.get_connection() as conn:
+    with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
         # 1. Agent training programmes (one per position)
         for pos in positions:
             existing = conn.execute(
