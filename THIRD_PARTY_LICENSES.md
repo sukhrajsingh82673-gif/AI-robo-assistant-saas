@@ -71,7 +71,10 @@ All packages below were resolved for Python 3.12 (`manylinux`) with SHA-256 hash
 | **langgraph** | `1.2.24` | `MIT` | `agents` (`Dockerfile.agent-worker`) | PINNED & HASH-LOCKED |
 | **google-adk** | `2.15.1` | `Apache-2.0` | `agents` (`Dockerfile.agent-worker`) | PINNED & HASH-LOCKED |
 | **temporalio** | `1.37.0` | `MIT` | `durable` (`Dockerfile.agent-worker`) | PINNED & HASH-LOCKED |
-| **playwright** | `1.65.2` | `Apache-2.0` | `browser` (`Dockerfile.browser-worker`) | PINNED & HASH-LOCKED |
+| **playwright** | `1.66.0` (Step 11 baseline: `1.65.2`) | `Apache-2.0` | `browser` (`Dockerfile.browser-worker`, `coworker_node/requirements.txt`) | PINNED & HASH-LOCKED (`requirements/browser.txt`) |
+| **websockets** | `15.0.1` | `BSD-3-Clause` | `agents`, `coworker_node/requirements.txt` | PINNED & HASH-LOCKED (`requirements/agents.txt`) |
+| **opencode** (`anomalyco/opencode`) | Evaluated (optional external CLI, NOT bundled) | `MIT` | Optional coding-agent engine on owner node | RULE 11 EVALUATED (checked 2026-12-23; MIT permissive; run externally only if owner installs) |
+| **aider** (`Aider-AI/aider`) | Evaluated `v0.86.2` (optional external CLI, NOT bundled) | `Apache-2.0` | Optional coding-agent engine on owner node | RULE 11 EVALUATED (checked 2026-12-23; Apache-2.0 permissive; run externally only if owner installs) |
 | **mcp** | `2.3.0` | `MIT` | `connectors` (`Dockerfile.agent-worker`) | PINNED & HASH-LOCKED |
 | **httpx** | `0.29.0` | `BSD-3-Clause` | `agents`, `connectors` | PINNED & HASH-LOCKED |
 | **httpx2** | `2.17.0` | `BSD-3-Clause` | `connectors` | PINNED & HASH-LOCKED |

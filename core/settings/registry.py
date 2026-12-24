@@ -280,6 +280,15 @@ ENFORCED_BY: Dict[str, str] = {
     "org_evolve_rpm_limit": "core/org_builder/evolution.py:check_evolve_rate_limit",
     "org_max_extra_departments": "core/org_builder/builder.py:validate_tailored_output",
     "org_auto_enqueue_tailoring": "core/org_builder/builder.py:should_auto_enqueue_tailoring",
+    "coworker_allowed_apps": "core/coworker/node_policy.py:evaluate_node_task_policy",
+    "coworker_allowed_websites": "core/coworker/node_policy.py:evaluate_node_task_policy",
+    "coworker_screenshot_retention_days": "core/coworker/computer_node.py:submit_task_result",
+    "coworker_workspace_dir": "core/coworker/computer_node.py:pair_node",
+    "coworker_github_allowed_repos": "core/coworker/node_policy.py:evaluate_node_task_policy",
+    "coworker_github_token_ref": "core/coworker/github_pr.py:_resolve_github_token",
+    "coworker_github_token": "core/coworker/github_pr.py:_resolve_github_token",
+    "self_improvement_enabled": "core/coworker/improvement_loop.py:run_improvement_loop",
+    "self_improvement_repo": "core/coworker/improvement_loop.py:run_improvement_loop",
 }
 
 NOT_APPLIED_BASELINE_MAX = 154

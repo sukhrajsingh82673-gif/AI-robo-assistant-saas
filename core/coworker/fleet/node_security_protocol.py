@@ -37,7 +37,9 @@ class NodeSecurityProtocol:
 
     def sign_request(self, node_id: str, payload_str: str) -> Tuple[str, str, float]:
         """Signs an outbound request payload with HMAC-SHA256, nonce, and current timestamp."""
-        secret = self._shared_secrets.get(node_id, "default_zonata_secret")
+        secret = self._shared_secrets.get(node_id)
+        if not secret:
+            raise ValueError(f"Node '{node_id}' has no registered signing secret.")
         nonce = uuid.uuid4().hex
         timestamp = time.time()
         message = f"{node_id}:{nonce}:{timestamp}:{payload_str}"
@@ -71,8 +73,10 @@ class NodeSecurityProtocol:
         cutoff = now - (max_drift_sec * 2)
         self._seen_nonces = {n: ts for n, ts in self._seen_nonces.items() if ts > cutoff}
 
-        # 3. HMAC check
-        secret = self._shared_secrets.get(node_id, "default_zonata_secret")
+        # 3. HMAC check (fail-closed: never fall back to a hardcoded default secret)
+        secret = self._shared_secrets.get(node_id)
+        if not secret:
+            return False, f"Node '{node_id}' has no registered signing secret"
         expected_msg = f"{node_id}:{nonce}:{timestamp}:{payload_str}"
         expected_sig = hmac.new(secret.encode(), expected_msg.encode(), hashlib.sha256).hexdigest()
 

@@ -1155,7 +1155,7 @@ SETTINGS_DEFINITIONS = [
     },
     {
         "id": "term_allowed_command_prefixes", "category": "terminal", "name": "Authorized Shell Executable Allowlist", "type": "text",
-        "default": "git,python3,node,ls,cat,grep,echo,find,tar,gzip", "scope": "Host", "editable_by": "OWNER", "risk": "HIGH",
+        "default": "git,python3,node,ls,cat,grep,echo,find,tar,gzip,uname", "scope": "Host", "editable_by": "OWNER", "risk": "HIGH",
         "desc": "Comma-delimited binary prefixes permitted inside the governed terminal sandbox."
     },
 
@@ -1981,6 +1981,42 @@ SETTINGS_DEFINITIONS = [
         "default": "payment,contract,legal,captcha,mfa,terms,hiring,firing", "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
         "desc": "Comma-separated keywords or situations that immediately pause the Co-worker with human_takeover.",
         "suggestion": "payment,contract,legal,captcha,mfa,terms,hiring,firing",
+    },
+    {
+        "id": "coworker_workspace_dir", "category": "coworker", "name": "Co-worker Workspace Folder", "type": "text",
+        "default": "", "scope": "Company", "editable_by": "OWNER", "risk": "MEDIUM",
+        "desc": "Folder on the owner's computer where the Co-worker node may read, write, and delete files.",
+        "suggestion": "",
+    },
+    {
+        "id": "coworker_github_allowed_repos", "category": "coworker", "name": "Co-worker Allowed GitHub Repositories", "type": "text",
+        "default": "", "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
+        "desc": "Comma-separated owner/repo names the Co-worker may open branches and pull requests on (never pushes to main or merges).",
+        "suggestion": "",
+    },
+    {
+        "id": "coworker_github_token_ref", "category": "coworker", "name": "Co-worker GitHub Token Secret Ref", "type": "text",
+        "default": "coworker_github_token", "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
+        "desc": "Secret store key holding a fine-grained GitHub token scoped to allowed repositories.",
+        "suggestion": "coworker_github_token",
+    },
+    {
+        "id": "coworker_github_token", "category": "coworker", "name": "Co-worker GitHub Token", "type": "token",
+        "default": "", "scope": "Company", "editable_by": "OWNER", "risk": "HIGH", "secret": True,
+        "desc": "Fine-grained GitHub token scoped to allowed repositories (write-only, never returned).",
+        "suggestion": "",
+    },
+    {
+        "id": "self_improvement_enabled", "category": "coworker", "name": "Daily Improvement Loop PRs", "type": "toggle",
+        "default": False, "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
+        "desc": "When enabled with a repository set, DailySelfImprovement may open evidence-backed PRs (never merges).",
+        "suggestion": False,
+    },
+    {
+        "id": "self_improvement_repo", "category": "coworker", "name": "Self-Improvement Repository", "type": "text",
+        "default": "", "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
+        "desc": "Target owner/repo for evidence-backed improvement pull requests (empty = disabled).",
+        "suggestion": "",
     },
     {
         "id": "term_denied_command_prefixes", "category": "terminal", "name": "Denied Shell Command Prefixes", "type": "text",
