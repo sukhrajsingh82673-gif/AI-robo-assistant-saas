@@ -9,6 +9,7 @@ import hmac
 import json
 import base64
 import os
+import secrets as _secrets
 import datetime
 
 
@@ -28,8 +29,20 @@ class BenchmarkVault:
     VALID_ROLES = {"BENCHMARK_ADMIN", "BENCHMARK_AUTHOR", "BENCHMARK_EVALUATOR", "AUDITOR"}
 
     def __init__(self, master_encryption_key: Optional[bytes] = None):
-        # Master key for AES-style authenticated HMAC sealing
-        self.master_key = master_encryption_key or b"zonata-benchmark-vault-default-key-32b"
+        if master_encryption_key:
+            self.master_key = master_encryption_key
+        else:
+            env_key = str(os.environ.get("BENCHMARK_VAULT_KEY") or "").strip()
+            if env_key:
+                self.master_key = hashlib.sha256(env_key.encode("utf-8")).digest()
+            else:
+                from core.runtime_env import environment_label, is_dev_flag_allowed
+                if is_dev_flag_allowed("ZONATA_ALLOW_DEV_VAULT_KEY"):
+                    self.master_key = _secrets.token_bytes(32)
+                else:
+                    raise RuntimeError(
+                        f"NOT_CONFIGURED: BENCHMARK_VAULT_KEY is required for BenchmarkVault (environment={environment_label()})."
+                    )
         self._golden_tasks: Dict[str, Dict[str, Any]] = {}
         self._eval_traces: Dict[str, Dict[str, Any]] = {}
         self._acl: Dict[str, Set[str]] = {}  # principal_id -> set of roles

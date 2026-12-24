@@ -287,12 +287,8 @@ class LLMRuntime:
 
     @staticmethod
     def _is_staging_or_prod() -> bool:
-        env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
-        return (
-            env in ("staging", "production", "prod")
-            or os.environ.get("ZONATA_STRICT_AUTH") == "1"
-            or os.environ.get("ZONATA_PRODUCTION") == "1"
-        )
+        from core.runtime_env import is_staging_or_prod_environment
+        return is_staging_or_prod_environment()
 
     uses_unified_gateway: bool = True
 

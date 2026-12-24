@@ -227,8 +227,14 @@ class SettingsV2API:
             }
 
         if subpath == "secrets":
+            try:
+                v_ok = bool(self.service.vault.available)
+            except Exception:
+                v_ok = False
             return 200, {
                 "success": True,
+                "vault_status": "CONFIGURED" if v_ok else "NOT_CONFIGURED",
+                "vault_message": "" if v_ok else "NOT_CONFIGURED: set ZONATA_SETTINGS_MASTER_KEY to store or read encrypted secrets.",
                 "secrets": self.service.list_secrets(
                     principal,
                     company_id=_first(query, "company_id") or company_id,

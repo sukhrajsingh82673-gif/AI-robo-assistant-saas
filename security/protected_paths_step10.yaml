@@ -480,3 +480,8 @@ remediated_step10_paths:
 - tests/test_prompt06_adversarial.py
 - tests/schema_bootstrap.py
 - scripts/step3_scenario.py
+- core/benchmarks/vault.py
+- core/coworker_governance.py
+- core/runtime_env.py
+- core/settings/secrets.py
+- tests/test_step8e_benchmark_program.py

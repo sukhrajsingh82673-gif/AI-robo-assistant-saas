@@ -409,6 +409,8 @@
         if (avRes && avRes.mode) cc.antivirusStatus = avRes;
         if (savRes && Array.isArray(savRes.saved_presets)) cc.savedPresets = savRes.saved_presets;
         if (secRes) {
+          cc.secretsVaultStatus = secRes.vault_status || 'CONFIGURED';
+          cc.secretsVaultMessage = secRes.vault_message || '';
           cc.secretsByKey = {};
           if (Array.isArray(secRes.secrets)) {
             secRes.secrets.forEach(function (sec) { cc.secretsByKey[sec.name] = sec; });
@@ -489,6 +491,14 @@
 
   function serverControl(st) {
     if (st.secret) {
+      if (cc.secretsVaultStatus === 'NOT_CONFIGURED') {
+        return '<div class="ura-cc-secret" data-cc-vault-status="NOT_CONFIGURED">' +
+          '<span class="ura-badge not-applied">NOT_CONFIGURED</span>' +
+          '<span style="font-size:12px;color:var(--ura-fg-3);">Set ZONATA_SETTINGS_MASTER_KEY to store secrets.</span>' +
+          '<input class="ura-input" type="password" disabled placeholder="Vault not configured" aria-label="' + esc(st.label) + '" data-cc-secret-input="' + esc(st.key) + '" style="max-width:190px;">' +
+          '<button type="button" class="ura-btn small" disabled data-cc-secret-save="' + esc(st.key) + '">Save key</button>' +
+        '</div>';
+      }
       var secMeta = cc.secretsByKey[st.key] || st.secret_metadata || {};
       var badge = secMeta.configured
         ? '<span class="ura-badge enforced">Set (••••' + esc(secMeta.last4 || '****') + ')</span>'
