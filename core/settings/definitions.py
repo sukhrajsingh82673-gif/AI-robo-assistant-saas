@@ -1155,8 +1155,8 @@ SETTINGS_DEFINITIONS = [
     },
     {
         "id": "term_allowed_command_prefixes", "category": "terminal", "name": "Authorized Shell Executable Allowlist", "type": "text",
-        "default": "git,python3,node,ls,cat,grep,echo,find,tar,gzip,uname", "scope": "Host", "editable_by": "OWNER", "risk": "HIGH",
-        "desc": "Comma-delimited binary prefixes permitted inside the governed terminal sandbox."
+        "default": "git status,git diff,git log,git branch,ls,pwd,cat,head,tail,grep,echo,find,tar,gzip,wc,stat,mkdir,touch,date,whoami,df,free,uname", "scope": "Host", "editable_by": "OWNER", "risk": "HIGH",
+        "desc": "Comma-delimited binary prefixes permitted inside the governed terminal policy (bare python3/node require per-run owner approval)."
     },
 
     # MCP

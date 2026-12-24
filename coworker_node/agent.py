@@ -1,11 +1,21 @@
 #!/usr/bin/env python3
-"""ZONATA Co-worker Node Agent (Ed25519 identity + double-enforced local policy).
+"""ZONATA Co-worker Node Agent (Ed25519 identity + single server-supplied allow-list).
 
 Runs outbound on the owner's computer — opens ZERO inbound ports.
 Generates its own Ed25519 key pair locally (private key never leaves this PC;
 stored with 0600 permissions). Sends ONLY the public key when pairing.
-Double-enforces command allow-list, hard deny-list, shell-chaining block, and
-workspace-only file/delete containment locally on every task.
+
+Security model:
+  - Enforces the intersection of the server-delivered owner policy (allow-list,
+    deny-list, allowed websites) and a small hardcoded hard-deny baseline.
+  - NO hardcoded command allow-list authority exists in this file.
+  - Missing policy fails closed.
+  - Terminal confinement is POLICY-LEVEL (shlex, shell=False, realpath workspace
+    containment, dangerous-argument blocks), NOT an OS sandbox (status: PARTIAL).
+  - Browser actions validate scheme (http/https), block private/loopback/metadata
+    IPs, enforce allowed websites, and check redirects & final URL.
+  - Screenshots mask password and sensitive/payment fields and return PNG bytes
+    so the server stores evidence in Records → Evidence.
 """
 
 from __future__ import annotations
@@ -13,6 +23,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import ipaddress
 import json
 import os
 import pathlib
@@ -20,10 +31,12 @@ import platform
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -36,20 +49,70 @@ from cryptography.hazmat.primitives.serialization import (
     load_pem_private_key,
 )
 
-NODE_VERSION = "0.2.0"
+NODE_VERSION = "0.3.0"
 DEFAULT_CONFIG_PATH = pathlib.Path.home() / ".zonata-coworker" / "node_config.json"
 
-ALLOWED_CMD_PREFIXES = (
-    "uname", "ls", "pwd", "cat", "head", "tail", "echo", "date", "whoami",
-    "df", "free", "python3 -m pytest", "pytest", "git status", "git diff",
-    "git log", "git branch", "mkdir", "touch", "wc", "stat", "node --check",
-)
+# Hardcoded hard-deny baseline ONLY (no hardcoded allow-list authority!).
 HARD_DENY_TOKENS = (
     "sudo ", "su ", "rm -rf /", "rm -fr /", "mkfs", "dd if=", ":(){",
     "shutdown", "reboot", "chmod 777", "curl | sh", "curl|sh", "wget | sh",
     "wget|sh", "eval ", "> /dev/sd", "iptables", "systemctl",
 )
-_SHELL_CHAIN_RE = re.compile(r"[;&|`$]|\$\(|\n|\r")
+_INTERPRETER_BINS = frozenset({
+    "python", "python3", "node", "sh", "bash", "zsh", "dash", "perl", "ruby", "php",
+})
+_FILE_ARG_CMDS = frozenset({
+    "cat", "head", "tail", "ls", "wc", "stat", "mkdir", "touch", "find", "grep", "tar", "gzip",
+})
+_FIND_DENY_FLAGS = frozenset({"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fls", "-fprintf"})
+_TAR_DENY_FLAGS = frozenset({
+    "--to-command", "-P", "--absolute-names", "-C", "--directory", "--transform",
+    "-I", "--use-compress-program",
+})
+_GIT_DENY_FLAGS = frozenset({
+    "-C", "-c", "--git-dir", "--work-tree", "--exec-path", "--upload-pack", "--receive-pack",
+})
+_GIT_SAFE_SUBCMDS = frozenset({"status", "diff", "log", "branch", "show"})
+_SHELL_META_RE = re.compile(r"[;&|><`$\n\r~]|\$\(")
+_METADATA_HOSTS = frozenset({"metadata.google.internal", "169.254.169.254"})
+
+# Playwright locators masked before every screenshot capture.
+SENSITIVE_FIELD_SELECTORS = [
+    'input[type="password"]',
+    'input[autocomplete*="password" i]',
+    'input[autocomplete*="cc-" i]',
+    'input[autocomplete="one-time-code" i]',
+    'input[name*="pass" i]',
+    'input[name*="secret" i]',
+    'input[name*="token" i]',
+    'input[name*="card" i]',
+    'input[name*="cvv" i]',
+    'input[name*="ssn" i]',
+    '[data-sensitive="true"]',
+    '[data-mask="true"]',
+]
+
+CAPABILITY_STATUSES = {
+    "terminal.exec": "PARTIAL",  # policy-level confinement, not OS sandbox
+    "fs.read": "PARTIAL",
+    "fs.write": "PARTIAL",
+    "fs.list": "PARTIAL",
+    "fs.delete": "PARTIAL",
+    "browser.navigate": "UNVERIFIED_ON_REAL_HOST",
+    "browser.open": "UNVERIFIED_ON_REAL_HOST",
+    "browser.screenshot": "UNVERIFIED_ON_REAL_HOST",
+    "browser.click": "NOT_IMPLEMENTED",
+    "browser.type": "NOT_IMPLEMENTED",
+    "browser.upload": "NOT_IMPLEMENTED",
+    "browser.download": "NOT_IMPLEMENTED",
+    "account.signup": "NOT_IMPLEMENTED",
+    "account.signin": "NOT_IMPLEMENTED",
+    "desktop.open": "NOT_IMPLEMENTED",
+    "desktop.install": "NOT_IMPLEMENTED",
+    "desktop.uninstall": "NOT_IMPLEMENTED",
+    "github.commit": "NOT_IMPLEMENTED",
+    "github.push": "NOT_IMPLEMENTED",
+}
 
 
 def _sign_headers(cfg: dict, raw_body: bytes) -> dict:
@@ -99,34 +162,173 @@ def _free_disk_mb(ws: pathlib.Path) -> int:
         return 0
 
 
+def _is_blocked_ip(addr: ipaddress._BaseAddress) -> bool:
+    return (
+        addr.is_loopback
+        or addr.is_private
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+        or addr.is_unspecified
+        or str(addr) == "169.254.169.254"
+        or not addr.is_global
+    )
+
+
+def _validate_browser_url(
+    url: str,
+    allowed_websites: list[str] | None = None,
+    *,
+    resolve_dns: bool = True,
+) -> tuple[bool, str]:
+    raw = str(url or "").strip()
+    if not raw:
+        return False, "INVALID_URL_SCHEME"
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme.lower() not in ("http", "https"):
+        return False, "INVALID_URL_SCHEME"
+    host = (parsed.hostname or "").strip().lower()
+    if not host or host in _METADATA_HOSTS or host == "localhost" or host.endswith(".localhost"):
+        return False, "WEBSITE_PRIVATE_OR_LOOPBACK_FORBIDDEN"
+    literal_ip = False
+    try:
+        addr = ipaddress.ip_address(host)
+        literal_ip = True
+        if _is_blocked_ip(addr):
+            return False, "WEBSITE_PRIVATE_OR_LOOPBACK_FORBIDDEN"
+    except ValueError:
+        pass
+    if resolve_dns and not literal_ip:
+        try:
+            port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            for _, _, _, _, sockaddr in infos:
+                addr = ipaddress.ip_address(sockaddr[0].split("%", 1)[0])
+                if _is_blocked_ip(addr):
+                    return False, "WEBSITE_PRIVATE_OR_LOOPBACK_FORBIDDEN"
+        except Exception:
+            return False, "DNS_RESOLUTION_FAILED"
+    allowed = [str(s).strip().lower() for s in (allowed_websites or []) if str(s).strip()]
+    if allowed and not any(host == s or host.endswith("." + s) for s in allowed):
+        return False, "WEBSITE_NOT_ALLOWED"
+    return True, "OK"
+
+
+def _check_redirect_target(url: str, allowed_websites: list[str] | None = None) -> tuple[bool, str]:
+    """Validate every redirect hop and final URL against the same URL policy."""
+    return _validate_browser_url(url, allowed_websites, resolve_dns=True)
+
+
 def _resolve_workspace_path(workspace: pathlib.Path, rel: str) -> pathlib.Path:
-    ws_real = workspace.resolve()
+    ws_real = pathlib.Path(os.path.realpath(str(workspace)))
     raw = str(rel or "").replace("\\", "/").strip()
-    if not raw or raw.startswith("/") or re.match(r"^[A-Za-z]:", raw) or ".." in raw.split("/"):
+    if not raw or raw.startswith(("/", "~")) or re.match(r"^[A-Za-z]:", raw) or ".." in raw.split("/"):
         raise PermissionError("Path outside workspace is forbidden.")
-    target = (ws_real / raw).resolve()
-    if ws_real not in target.parents and target != ws_real:
-        raise PermissionError("Path escapes workspace root.")
-    return target
+    candidate = os.path.realpath(os.path.join(str(ws_real), raw))
+    ws_prefix = str(ws_real)
+    if candidate != ws_prefix and not candidate.startswith(ws_prefix + os.sep):
+        raise PermissionError("Path escapes workspace root (including via symlink).")
+    return pathlib.Path(candidate)
 
 
-def _check_local_command_policy(cmd: str) -> tuple[bool, str]:
+def _arg_escapes_workspace(arg: str, ws_real: pathlib.Path) -> bool:
+    s = str(arg or "").strip()
+    if not s:
+        return False
+    if s.startswith(("/", "\\", "~")) or re.match(r"^[A-Za-z]:", s):
+        return True
+    norm = s.replace("\\", "/")
+    if ".." in norm.split("/"):
+        return True
+    if any(ch in s for ch in ("*", "?", "[")) and ("/" in norm or ".." in norm):
+        return True
+    # Resolve symlinks inside workspace for every path-like argument!
+    resolved = os.path.realpath(os.path.join(str(ws_real), s))
+    ws_str = str(ws_real)
+    if resolved != ws_str and not resolved.startswith(ws_str + os.sep):
+        return True
+    return False
+
+
+def _check_local_command_policy(
+    cmd: str,
+    policy: dict | None,
+    workspace: pathlib.Path,
+) -> tuple[bool, str]:
+    if not isinstance(policy, dict):
+        return False, "POLICY_MISSING"
+    allowed = [str(p).strip().lower() for p in (policy.get("allowed_command_prefixes") or []) if str(p).strip()]
+    denied = [str(p).strip().lower() for p in (policy.get("denied_command_prefixes") or []) if str(p).strip()]
+    if not allowed:
+        return False, "ALLOWLIST_EMPTY"
+
     c = str(cmd or "").strip()
     if not c:
         return False, "EMPTY_COMMAND"
-    if _SHELL_CHAIN_RE.search(c):
+    if _SHELL_META_RE.search(c):
         return False, "COMMAND_CHAIN_FORBIDDEN"
     low = f"{c.lower()} "
     for bad in HARD_DENY_TOKENS:
         if bad in low:
             return False, "HARD_DENY_COMMAND"
-    if not any(c.lower() == p or c.lower().startswith(p + " ") for p in ALLOWED_CMD_PREFIXES):
+    try:
+        parts = shlex.split(c)
+    except ValueError:
+        return False, "MALFORMED_COMMAND"
+    if not parts:
+        return False, "EMPTY_COMMAND"
+    bin_name = parts[0].lower()
+    if "/" in bin_name or "\\" in bin_name:
+        return False, "ABSOLUTE_BIN_FORBIDDEN"
+    if bin_name in _INTERPRETER_BINS:
+        return False, "COMMAND_APPROVAL_REQUIRED"
+    for dp in denied:
+        if c.lower() == dp or c.lower().startswith(dp + " "):
+            return False, "COMMAND_DENIED"
+    if not any(c.lower() == ap or c.lower().startswith(ap + " ") for ap in allowed):
         return False, "COMMAND_NOT_ALLOWED"
+
+    ws_real = pathlib.Path(os.path.realpath(str(workspace)))
+    if bin_name == "find":
+        for tok in parts[1:]:
+            if tok in _FIND_DENY_FLAGS:
+                return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
+            if not tok.startswith("-") and _arg_escapes_workspace(tok, ws_real):
+                return False, "PATH_OUTSIDE_WORKSPACE_FORBIDDEN"
+    elif bin_name == "tar":
+        for tok in parts[1:]:
+            flag_head = tok.split("=", 1)[0]
+            if flag_head in _TAR_DENY_FLAGS:
+                return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
+            if "=" in tok and _arg_escapes_workspace(tok.split("=", 1)[1], ws_real):
+                return False, "PATH_OUTSIDE_WORKSPACE_FORBIDDEN"
+            if not tok.startswith("-") and _arg_escapes_workspace(tok, ws_real):
+                return False, "PATH_OUTSIDE_WORKSPACE_FORBIDDEN"
+    elif bin_name == "git":
+        for tok in parts[1:]:
+            flag_head = tok.split("=", 1)[0]
+            if flag_head in _GIT_DENY_FLAGS or (tok.startswith("-C") and len(tok) > 2) or (tok.startswith("-c") and len(tok) > 2):
+                return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
+        subcmd = next((t.lower() for t in parts[1:] if not t.startswith("-")), "")
+        if subcmd and subcmd not in _GIT_SAFE_SUBCMDS:
+            return False, "COMMAND_NOT_ALLOWED"
+    elif bin_name == "grep":
+        for tok in parts[1:]:
+            if tok in ("-f", "--file") or tok.startswith("--file="):
+                return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
+            if not tok.startswith("-") and _arg_escapes_workspace(tok, ws_real):
+                return False, "PATH_OUTSIDE_WORKSPACE_FORBIDDEN"
+    elif bin_name in _FILE_ARG_CMDS:
+        for tok in parts[1:]:
+            if not tok.startswith("-") and _arg_escapes_workspace(tok, ws_real):
+                return False, "PATH_OUTSIDE_WORKSPACE_FORBIDDEN"
+            if "=" in tok and _arg_escapes_workspace(tok.split("=", 1)[1], ws_real):
+                return False, "PATH_OUTSIDE_WORKSPACE_FORBIDDEN"
     return True, "OK"
 
 
-def _run_terminal(cmd: str, workspace: pathlib.Path) -> dict:
-    ok, code = _check_local_command_policy(cmd)
+def _run_terminal(cmd: str, workspace: pathlib.Path, policy: dict | None = None) -> dict:
+    ok, code = _check_local_command_policy(cmd, policy, workspace)
     if not ok:
         return {"status": "REFUSED_POLICY", "error_code": code, "error_message": f"Node policy refused command ({code})."}
     parts = shlex.split(cmd)
@@ -145,13 +347,19 @@ def _run_terminal(cmd: str, workspace: pathlib.Path) -> dict:
 
 
 def _execute_task(cfg: dict, task: dict) -> dict:
-    ws = pathlib.Path(cfg["workspace_path"]).resolve()
+    ws = pathlib.Path(os.path.realpath(cfg["workspace_path"]))
     ws.mkdir(parents=True, exist_ok=True)
-    act = str(task.get("action_type") or "")
+    act = str(task.get("action_type") or "").strip().lower()
     payload = task.get("payload") or {}
+    policy = task.get("policy")
+    allowed_sites = list((policy or {}).get("allowed_websites") or []) if isinstance(policy, dict) else []
+
+    if CAPABILITY_STATUSES.get(act) == "NOT_IMPLEMENTED":
+        return {"status": "FAILED", "error_code": "NOT_IMPLEMENTED", "error_message": f"Action '{act}' is NOT_IMPLEMENTED."}
+
     try:
         if act == "terminal.exec":
-            return _run_terminal(str(payload.get("command") or ""), ws)
+            return _run_terminal(str(payload.get("command") or ""), ws, policy)
         if act == "fs.write":
             target = _resolve_workspace_path(ws, str(payload.get("path") or ""))
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -168,12 +376,15 @@ def _execute_task(cfg: dict, task: dict) -> dict:
             if target.exists() and target.is_file():
                 target.unlink()
             return {"status": "COMPLETED", "deleted": str(payload.get("path") or "")}
-        if act in ("browser.navigate", "browser.screenshot"):
+        if act in ("browser.navigate", "browser.open", "browser.screenshot"):
+            url = str(payload.get("url") or "")
+            ok_u, u_code = _validate_browser_url(url, allowed_sites, resolve_dns=True)
+            if not ok_u:
+                return {"status": "REFUSED_POLICY", "error_code": u_code, "error_message": f"Node URL policy refused '{url}' ({u_code})."}
             try:
                 from playwright.sync_api import sync_playwright  # type: ignore
             except ImportError:
                 return {"status": "FAILED", "error_code": "NOT_CONFIGURED", "error_message": "Playwright not installed in node venv."}
-            url = str(payload.get("url") or "")
             profile_dir = ws / ".coworker-browser-profile"
             shot_dir = ws / ".coworker-screenshots"
             shot_dir.mkdir(parents=True, exist_ok=True)
@@ -181,13 +392,45 @@ def _execute_task(cfg: dict, task: dict) -> dict:
                 ctx = p.chromium.launch_persistent_context(str(profile_dir), headless=True)
                 try:
                     page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                    blocked_redirect: list[str] = []
+
+                    def _route_guard(route):
+                        req_url = route.request.url
+                        ok_r, r_code = _check_redirect_target(req_url, allowed_sites)
+                        if not ok_r:
+                            blocked_redirect.append(r_code)
+                            route.abort()
+                        else:
+                            route.continue_()
+
+                    page.route("**/*", _route_guard)
                     page.goto(url, wait_until="domcontentloaded", timeout=20000)
+                    final_url = str(page.url or "")
+                    ok_f, f_code = _check_redirect_target(final_url, allowed_sites)
+                    if blocked_redirect or not ok_f:
+                        return {
+                            "status": "REFUSED_POLICY",
+                            "error_code": f_code if not ok_f else blocked_redirect[0],
+                            "error_message": "Redirect or final URL blocked by policy.",
+                        }
                     title = page.title()
                     text = (page.inner_text("body") or "")[:4000]
                     shot_path = shot_dir / f"{task['task_id']}.png"
-                    page.screenshot(path=str(shot_path), full_page=False)
-                    shot_hash = hashlib.sha256(shot_path.read_bytes()).hexdigest()
-                    return {"status": "COMPLETED", "url": url, "title": title, "text_excerpt": text, "screenshot_sha256": shot_hash}
+                    mask_locator = page.locator(",".join(SENSITIVE_FIELD_SELECTORS))
+                    page.screenshot(path=str(shot_path), full_page=False, mask=[mask_locator], mask_color="#111111")
+                    png_bytes = shot_path.read_bytes()
+                    shot_hash = hashlib.sha256(png_bytes).hexdigest()
+                    out = {
+                        "status": "COMPLETED",
+                        "url": final_url,
+                        "title": title,
+                        "text_excerpt": text,
+                        "screenshot_sha256": shot_hash,
+                        "masked_sensitive_fields": True,
+                    }
+                    if len(png_bytes) <= 2 * 1024 * 1024:
+                        out["screenshot_png_b64"] = base64.b64encode(png_bytes).decode("ascii")
+                    return out
                 finally:
                     ctx.close()
         return {"status": "FAILED", "error_code": "NOT_IMPLEMENTED", "error_message": f"Unsupported action '{act}'."}

@@ -5695,7 +5695,7 @@ class Database:
                         pass
             try:
                 from core.vault.vault import OriginBoundSecretVault
-                OriginBoundSecretVault().ensure_tables(conn)
+                OriginBoundSecretVault.ensure_tables(conn)
                 conn.commit()
             except Exception:
                 try:

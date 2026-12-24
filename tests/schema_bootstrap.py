@@ -78,7 +78,7 @@ def init_all_subsystem_schemas():
         pass
     try:
         from core.secret_vault import SecretVault
-        SecretVault()._ensure_table()
+        SecretVault.ensure_tables()
     except Exception:
         pass
     try:

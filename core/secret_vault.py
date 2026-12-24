@@ -13,13 +13,18 @@ import base64
 import hashlib
 import hmac
 import logging
+import secrets as _secrets
 from typing import Dict, List, Optional, Any, Tuple
 from .db import db
 
 logger = logging.getLogger("zonata.secrets")
 
+_DEV_ALLOWED_ENVS = frozenset({"development", "dev", "local", "test"})
+
+
 class SecretVaultException(Exception):
     pass
+
 
 class SecretVault:
     """
@@ -29,12 +34,30 @@ class SecretVault:
 
     def __init__(self, tenant_id: str = "tnt_primary", master_key: Optional[str] = None):
         self.tenant_id = tenant_id
-        # Derive encryption key or use fallback for sovereign offline
-        raw_key = master_key or os.environ.get("SECRET_VAULT_KEY", "sovereign_production_vault_master_key_32_chars!")
-        self._key = hashlib.sha256(raw_key.encode()).digest()
+        raw_key = str(master_key or os.environ.get("SECRET_VAULT_KEY") or "").strip()
+        if raw_key:
+            self._key = hashlib.sha256(raw_key.encode("utf-8")).digest()
+        else:
+            app_env = str(os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
+            allow_dev = str(os.environ.get("ZONATA_ALLOW_DEV_VAULT_KEY") or "").strip() == "1"
+            if allow_dev and app_env in _DEV_ALLOWED_ENVS:
+                self._key = _secrets.token_bytes(32)
+            else:
+                raise RuntimeError(
+                    f"NOT_CONFIGURED: SECRET_VAULT_KEY is required for SecretVault (APP_ENV={app_env or 'unknown'})."
+                )
         self._ensure_table()
 
+    @classmethod
+    def ensure_tables(cls) -> None:
+        """Create vault DDL tables without requiring an encryption key."""
+        cls._ensure_table_ddl()
+
     def _ensure_table(self):
+        self._ensure_table_ddl()
+
+    @staticmethod
+    def _ensure_table_ddl():
         dialect = str(getattr(db, "dialect", "sqlite")).lower()
         with db.get_connection() as conn:
             if "postgres" in dialect:

@@ -98,22 +98,27 @@ def create_branch_commit_and_pr(
             "message": "No fine-grained GitHub token configured in Settings secret store.",
         }
 
+    safe_branch = str(redact_value(branch, [token]))
+    safe_title = str(redact_value(title, [token]))
+    safe_body = str(redact_value(body, [token]))
     try:
         ref_data = _gh_request("GET", f"/repos/{repo}/git/ref/heads/{base_branch}", token)
         base_sha = ref_data["object"]["sha"]
-        _gh_request("POST", f"/repos/{repo}/git/refs", token, {"ref": f"refs/heads/{branch}", "sha": base_sha})
+        _gh_request("POST", f"/repos/{repo}/git/refs", token, {"ref": f"refs/heads/{safe_branch}", "sha": base_sha})
         for fobj in files or []:
             fpath = str(fobj.get("path") or "").lstrip("/")
-            content_b64 = base64.b64encode(str(fobj.get("content") or "").encode("utf-8")).decode("ascii")
+            safe_content = str(redact_value(str(fobj.get("content") or ""), [token]))
+            content_b64 = base64.b64encode(safe_content.encode("utf-8")).decode("ascii")
+            commit_msg = str(redact_value(f"chore(coworker): update {fpath}", [token]))
             _gh_request("PUT", f"/repos/{repo}/contents/{fpath}", token, {
-                "message": f"chore(coworker): update {fpath}",
+                "message": commit_msg,
                 "content": content_b64,
-                "branch": branch,
+                "branch": safe_branch,
             })
         pr = _gh_request("POST", f"/repos/{repo}/pulls", token, {
-            "title": title,
-            "body": body,
-            "head": branch,
+            "title": safe_title,
+            "body": safe_body,
+            "head": safe_branch,
             "base": base_branch,
         })
         return {
@@ -121,7 +126,7 @@ def create_branch_commit_and_pr(
             "status": "PR_OPENED",
             "pr_number": pr.get("number"),
             "pr_url": pr.get("html_url"),
-            "branch": branch,
+            "branch": safe_branch,
         }
     except urllib.error.HTTPError as exc:
         err = redact_value(exc.read().decode("utf-8", errors="replace")[:200], [token])
