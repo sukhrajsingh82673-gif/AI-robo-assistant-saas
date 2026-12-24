@@ -17,8 +17,8 @@
     },
     ".github/workflows/ci.yml": {
       "is_symlink": false,
-      "sha256": "6458f8f3c19c0783807ff93503e5809d54fa523b37bbf7ad678325b2c703d27d",
-      "size": 25122
+      "sha256": "4c3025fac3ec72370502f6094ca96d400da23a39619d4cf03cbbc6db91791194",
+      "size": 25289
     },
     ".github/workflows/ci_cd.yml": {
       "is_symlink": false,
@@ -7792,8 +7792,8 @@
     },
     "scripts/step3_scenario.py": {
       "is_symlink": false,
-      "sha256": "849ed1975b5a8321d2721f1b42e061fe065e8f3ccc7ff41b035c488311b2d38a",
-      "size": 17380
+      "sha256": "4eece457afaf13ed7ae51337b34be3a649123d7fc8d2d1fb51d20e8fd15738e7",
+      "size": 17378
     },
     "scripts/step4_scenario.py": {
       "is_symlink": false,

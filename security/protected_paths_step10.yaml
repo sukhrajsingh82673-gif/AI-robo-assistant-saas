@@ -479,3 +479,4 @@ remediated_step10_paths:
 - web/coworker_node_panel.js
 - tests/test_prompt06_adversarial.py
 - tests/schema_bootstrap.py
+- scripts/step3_scenario.py

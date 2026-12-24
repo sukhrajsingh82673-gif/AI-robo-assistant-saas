@@ -104,7 +104,7 @@ def main() -> int:
     db.verify_readiness()
     ensure_host_permission_tables()
     with db.get_connection() as conn:
-        OriginBoundSecretVault().ensure_tables(conn)
+        OriginBoundSecretVault.ensure_tables(conn)
 
     # Seed baseline tenant and company for scenario
     with db.get_connection() as conn:
