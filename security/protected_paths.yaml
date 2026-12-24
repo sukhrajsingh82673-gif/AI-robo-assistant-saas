@@ -500,6 +500,7 @@ remediated_step5_paths:
 - tests/test_prompt06_coworker_computer.py
 - web/assistant_coworker_workspace.js
 - web/coworker_node_panel.js
+- tests/test_prompt06_adversarial.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

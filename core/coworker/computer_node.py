@@ -1,18 +1,19 @@
-"""Prompt 06 — Persistent Co-worker Computer Node Control Plane (W1–W3).
+"""Prompt 06 — Persistent Co-worker Computer Node Control Plane (Ed25519, W1–W3).
 
 Design invariants:
   - Server NEVER executes arbitrary shell/desktop commands; tasks run strictly
     on the paired outbound-polling Co-worker Node on the owner's computer.
-  - One-time pairing codes are CSPRNG-generated, SHA-256 hashed at rest,
-    time-bounded, and strictly single-use.
-  - Per-node signing secrets are encrypted at rest via SettingsSecretVault
-    (AES-256-GCM); node API keys are SHA-256 hashed at rest.
+  - One-time pairing codes are CSPRNG-generated (>= 8 chars), SHA-256 hashed at
+    rest, time-bounded, strictly single-use, never logged, and protected by
+    brute-force lockout (5 failures / 10 min -> 15 min lockout, HTTP 429).
+  - Node identity uses **Ed25519 asymmetric cryptography**: the node generates
+    its own key pair locally and sends ONLY the base64 raw 32-byte public key.
+    No shared signing secret is generated, stored, or returned by the server.
   - Every node-authenticated request verifies X-Node-Id, X-Node-Key,
-    X-Node-Timestamp (±300s), X-Node-Nonce (persistent replay table), and
-    X-Node-Signature (HMAC-SHA256 over ``node_id:ts:nonce:sha256(body)``).
+    X-Node-Timestamp (±300s), Ed25519 X-Node-Signature BEFORE persisting
+    X-Node-Nonce (prevents unauthenticated nonce-poisoning & replay attacks).
   - Revoking a node acts as an instant kill switch: marks REVOKED, cancels
-    active/queued tasks, revokes its signing secret, and rejects all further
-    signed messages.
+    active/queued tasks, clears public_key, and rejects all further messages.
   - Every node strictly serves ONE (tenant_id, company_id).
   - All task payloads/results/errors are redacted via TelemetrySanitizer
     before persistence or EvidenceLedger recording.
@@ -20,17 +21,20 @@ Design invariants:
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import io
 import json
-import os
 import pathlib
 import secrets
 import tarfile
 import time
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from core.coworker.node_policy import _setting, evaluate_node_task_policy, redact_value
 from core.db import db, tenant_scope
@@ -40,10 +44,13 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 NODE_PKG_DIR = REPO_ROOT / "coworker_node"
 ONLINE_TTL_SECONDS = 120.0
 MAX_CLOCK_DRIFT_SECONDS = 300.0
+PAIR_MAX_FAILURES = 5
+PAIR_WINDOW_SECONDS = 600.0
+PAIR_LOCKOUT_SECONDS = 900.0
 
 
 class NodeAuthError(PermissionError):
-    """Raised on invalid, unsigned, expired, replayed, or revoked node credentials."""
+    """Raised on invalid, unsigned, expired, replayed, locked-out, or revoked node credentials."""
 
 
 def _now() -> float:
@@ -67,64 +74,76 @@ def ensure_coworker_node_schema() -> None:
             s = stmt.strip()
             if s:
                 conn.execute(s)
+        # Ensure additive columns exist on older local SQLite dev DBs
+        try:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(coworker_nodes)").fetchall()}
+            if "public_key" not in cols:
+                conn.execute("ALTER TABLE coworker_nodes ADD COLUMN public_key TEXT NOT NULL DEFAULT ''")
+        except Exception:
+            pass
         conn.commit()
 
 
-def _store_signing_secret(tenant_id: str, company_id: str, node_id: str, signing_secret: str) -> str:
-    from core.settings.secrets import settings_vault
-    from core.settings.models import ScopeType
-    ref_name = f"coworker_node_sig_{node_id}"
-    with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
-        settings_vault.put(
-            conn,
-            tenant_id=tenant_id,
-            company_id=company_id,
-            scope_type=ScopeType.COMPANY,
-            scope_id=company_id,
-            name=ref_name,
-            value=signing_secret,
-            created_by="system",
-            commit=True,
-        )
-    return ref_name
-
-
-def _load_signing_secret(tenant_id: str, company_id: str, ref_name: str) -> str:
-    if not ref_name:
-        return ""
+def _validate_public_key_b64(public_key_b64: str) -> str:
+    raw_b64 = str(public_key_b64 or "").strip()
+    if not raw_b64:
+        raise NodeAuthError("PUBLIC_KEY_REQUIRED: Node must supply its Ed25519 public_key (base64 raw 32 bytes).")
     try:
-        from core.settings.secrets import settings_vault
-        from core.settings.models import ScopeType
-        with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
-            val = settings_vault.decrypt_for_runtime(
-                conn,
-                tenant_id,
-                ScopeType.COMPANY,
-                company_id,
-                ref_name,
-            )
-        return str(val or "")
-    except Exception:
-        return ""
+        key_bytes = base64.b64decode(raw_b64, validate=True)
+        if len(key_bytes) != 32:
+            raise ValueError("Ed25519 public key must be exactly 32 raw bytes.")
+        Ed25519PublicKey.from_public_bytes(key_bytes)
+    except Exception as exc:
+        raise NodeAuthError(f"INVALID_PUBLIC_KEY: Invalid Ed25519 public key ({exc}).")
+    return raw_b64
 
 
-def _revoke_signing_secret(tenant_id: str, company_id: str, ref_name: str) -> None:
-    if not ref_name:
-        return
-    try:
-        from core.settings.secrets import settings_vault
-        from core.settings.models import ScopeType
-        with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
-            settings_vault.revoke(
-                conn,
-                tenant_id=tenant_id,
-                scope_type=ScopeType.COMPANY,
-                scope_id=company_id,
-                name=ref_name,
-                commit=True,
+def _check_pairing_lockout(client_key: str) -> None:
+    ck = _sha256(str(client_key or "unknown"))[:32]
+    now = _now()
+    with tenant_scope("__pairing__"), db.get_connection() as conn:
+        row = conn.execute(
+            "SELECT attempts, window_started_at, locked_until FROM coworker_pairing_lockouts WHERE client_key = ?",
+            (ck,),
+        ).fetchone()
+        if row and row[2] and float(row[2]) > now:
+            raise NodeAuthError("PAIRING_LOCKED_OUT: Too many failed pairing attempts; try again later.")
+
+
+def _record_pairing_failure(client_key: str) -> None:
+    ck = _sha256(str(client_key or "unknown"))[:32]
+    now = _now()
+    with tenant_scope("__pairing__"), db.get_connection() as conn:
+        row = conn.execute(
+            "SELECT attempts, window_started_at FROM coworker_pairing_lockouts WHERE client_key = ?",
+            (ck,),
+        ).fetchone()
+        if row and (now - float(row[1] or 0.0)) <= PAIR_WINDOW_SECONDS:
+            attempts = int(row[0] or 0) + 1
+            win_start = float(row[1])
+        else:
+            attempts = 1
+            win_start = now
+        locked_until = (now + PAIR_LOCKOUT_SECONDS) if attempts >= PAIR_MAX_FAILURES else None
+        if row:
+            conn.execute(
+                "UPDATE coworker_pairing_lockouts SET attempts = ?, window_started_at = ?, locked_until = ? WHERE client_key = ?",
+                (attempts, win_start, locked_until, ck),
             )
-    except Exception:
-        pass
+        else:
+            conn.execute(
+                "INSERT INTO coworker_pairing_lockouts (client_key, tenant_id, attempts, window_started_at, locked_until) "
+                "VALUES (?, '__pairing__', ?, ?, ?)",
+                (ck, attempts, win_start, locked_until),
+            )
+        conn.commit()
+
+
+def _clear_pairing_failures(client_key: str) -> None:
+    ck = _sha256(str(client_key or "unknown"))[:32]
+    with tenant_scope("__pairing__"), db.get_connection() as conn:
+        conn.execute("DELETE FROM coworker_pairing_lockouts WHERE client_key = ?", (ck,))
+        conn.commit()
 
 
 def create_pairing_code(
@@ -135,7 +154,7 @@ def create_pairing_code(
     ttl_seconds: int = 300,
     created_by: str = "owner",
 ) -> Dict[str, Any]:
-    """Generate a CSPRNG single-use expiring pairing code (SHA-256 hashed at rest)."""
+    """Generate a CSPRNG single-use expiring pairing code (>= 8 chars, SHA-256 hashed at rest)."""
     ensure_coworker_node_schema()
     ttl = max(1, min(int(ttl_seconds or 300), 3600))
     now = _now()
@@ -163,7 +182,6 @@ def create_pairing_code(
 
 
 def _find_pairing_code_across_tenants(code_hash: str) -> Optional[Dict[str, Any]]:
-    """Lookup pairing code by unique hash (PostgreSQL helper sets lookup or scans owner)."""
     with db.get_connection() as conn:
         try:
             row = conn.execute(
@@ -174,7 +192,6 @@ def _find_pairing_code_across_tenants(code_hash: str) -> Optional[Dict[str, Any]
                 return dict(row)
         except Exception:
             pass
-    # On PostgreSQL with forced RLS and no tenant context, scan tenant IDs cleanly
     if getattr(db, "dialect", "sqlite") == "postgresql":
         try:
             with db.get_connection() as conn:
@@ -217,33 +234,40 @@ def _find_node_by_id(node_id: str) -> Optional[Dict[str, Any]]:
 def pair_node(
     *,
     pairing_code: str,
+    public_key: str,
     label: str = "",
     platform: str = "linux",
     node_version: str = "0.1.0",
     workspace_path: str = "",
+    client_key: str = "default",
 ) -> Dict[str, Any]:
-    """Exchange a valid unused expiring pairing code for per-node credentials."""
+    """Exchange a valid unused expiring pairing code for a node_id bound to an Ed25519 public key."""
     ensure_coworker_node_schema()
+    _check_pairing_lockout(client_key)
     code_norm = str(pairing_code or "").strip().upper()
-    if not code_norm:
-        raise NodeAuthError("PAIRING_CODE_REQUIRED: Pairing code is required.")
+    if len(code_norm) < 8:
+        _record_pairing_failure(client_key)
+        raise NodeAuthError("PAIRING_CODE_INVALID: Pairing code must be at least 8 characters.")
+    pub_b64 = _validate_public_key_b64(public_key)
+
     code_hash = _sha256(code_norm)
     rec = _find_pairing_code_across_tenants(code_hash)
     if not rec:
+        _record_pairing_failure(client_key)
         raise NodeAuthError("PAIRING_CODE_INVALID: Pairing code not recognized.")
     now = _now()
     if rec.get("used_at") is not None:
+        _record_pairing_failure(client_key)
         raise NodeAuthError("PAIRING_CODE_USED: Pairing code has already been redeemed.")
     if float(rec.get("expires_at") or 0.0) < now:
+        _record_pairing_failure(client_key)
         raise NodeAuthError("PAIRING_CODE_EXPIRED: Pairing code has expired.")
 
     tenant_id = str(rec["tenant_id"])
     company_id = str(rec["company_id"])
     node_id = f"node_{uuid.uuid4().hex[:12]}"
     node_key = f"nk_{secrets.token_urlsafe(24)}"
-    signing_secret = secrets.token_hex(32)
     key_hash = _sha256(node_key)
-    secret_ref = _store_signing_secret(tenant_id, company_id, node_id, signing_secret)
 
     with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
         cur = conn.execute(
@@ -257,9 +281,9 @@ def pair_node(
             """
             INSERT INTO coworker_nodes (
                 node_id, tenant_id, company_id, label, platform, node_version,
-                workspace_path, status, key_hash, signing_secret_ref, free_disk_mb,
+                workspace_path, status, key_hash, public_key, signing_secret_ref, free_disk_mb,
                 current_task, last_seen_at, revoked_at, revoked_reason, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ONLINE', ?, ?, NULL, '', ?, NULL, '', ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ONLINE', ?, ?, '', NULL, '', ?, NULL, '', ?, ?)
             """,
             (
                 node_id, tenant_id, company_id,
@@ -267,17 +291,25 @@ def pair_node(
                 str(platform or "linux")[:32],
                 str(node_version or "0.1.0")[:32],
                 str(workspace_path or "")[:240],
-                key_hash, secret_ref, now, now, now,
+                key_hash, pub_b64, now, now, now,
             ),
         )
         conn.commit()
+    _clear_pairing_failures(client_key)
 
     try:
         evidence_service.record_event(
             tenant_id=tenant_id,
             company_id=company_id,
             event_type="COWORKER_NODE_PAIRED",
-            payload={"node_id": node_id, "label": label or rec.get("label") or "", "platform": platform, "node_version": node_version},
+            payload={
+                "node_id": node_id,
+                "label": label or rec.get("label") or "",
+                "platform": platform,
+                "node_version": node_version,
+                "identity_alg": "Ed25519",
+                "public_key_sha256": _sha256(pub_b64),
+            },
         )
     except Exception:
         pass
@@ -287,22 +319,22 @@ def pair_node(
         "tenant_id": tenant_id,
         "company_id": company_id,
         "node_key": node_key,
-        "signing_secret": signing_secret,
+        "identity_alg": "Ed25519",
         "status": "ONLINE",
         "paired_at": now,
     }
 
 
 def verify_node_request(headers: Dict[str, str], raw_body: bytes) -> Dict[str, Any]:
-    """Authenticate signed outbound node HTTP requests with persistent replay protection."""
+    """Authenticate signed outbound node HTTP requests via Ed25519 public key + persistent nonce."""
     ensure_coworker_node_schema()
     norm = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
     node_id = norm.get("x-node-id", "").strip()
     node_key = norm.get("x-node-key", "").strip()
     ts_raw = norm.get("x-node-timestamp", "").strip()
     nonce = norm.get("x-node-nonce", "").strip()
-    sig = norm.get("x-node-signature", "").strip()
-    if not (node_id and node_key and ts_raw and nonce and sig):
+    sig_b64 = norm.get("x-node-signature", "").strip()
+    if not (node_id and node_key and ts_raw and nonce and sig_b64):
         raise NodeAuthError("UNSIGNED_NODE_REQUEST: Missing required X-Node-* authentication headers.")
 
     try:
@@ -321,19 +353,22 @@ def verify_node_request(headers: Dict[str, str], raw_body: bytes) -> Dict[str, A
     if not hmac.compare_digest(_sha256(node_key), str(node.get("key_hash") or "")):
         raise NodeAuthError("NODE_KEY_INVALID: Node key mismatch.")
 
-    tenant_id = str(node["tenant_id"])
-    company_id = str(node["company_id"])
-    signing_secret = _load_signing_secret(tenant_id, company_id, str(node.get("signing_secret_ref") or ""))
-    if not signing_secret:
-        raise NodeAuthError("NODE_SECRET_UNAVAILABLE: Node signing secret is missing or revoked.")
+    pub_b64 = str(node.get("public_key") or "").strip()
+    if not pub_b64:
+        raise NodeAuthError("NODE_PUBLIC_KEY_MISSING: Node has no registered Ed25519 public key.")
 
+    # Verify Ed25519 signature BEFORE persisting nonce (prevents unauthenticated nonce poisoning!)
     body_hash = hashlib.sha256(raw_body or b"").hexdigest()
     msg = f"{node_id}:{ts_raw}:{nonce}:{body_hash}".encode("utf-8")
-    expected_sig = hmac.new(signing_secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(sig, expected_sig):
-        raise NodeAuthError("INVALID_NODE_SIGNATURE: HMAC-SHA256 verification failed.")
+    try:
+        pub_key = Ed25519PublicKey.from_public_bytes(base64.b64decode(pub_b64, validate=True))
+        sig_bytes = base64.b64decode(sig_b64, validate=True)
+        pub_key.verify(sig_bytes, msg)
+    except (InvalidSignature, ValueError, Exception):
+        raise NodeAuthError("INVALID_NODE_SIGNATURE: Ed25519 signature verification failed.")
 
-    # Persistent nonce replay check (works across restarts & multiple workers)
+    tenant_id = str(node["tenant_id"])
+    company_id = str(node["company_id"])
     with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
         existing = conn.execute(
             "SELECT 1 FROM coworker_node_nonces WHERE node_id = ? AND nonce = ?",
@@ -345,7 +380,6 @@ def verify_node_request(headers: Dict[str, str], raw_body: bytes) -> Dict[str, A
             "INSERT INTO coworker_node_nonces (node_id, nonce, tenant_id, seen_at) VALUES (?, ?, ?, ?)",
             (node_id, nonce, tenant_id, now),
         )
-        # Opportunistic cleanup of expired nonces (> 15 min)
         conn.execute("DELETE FROM coworker_node_nonces WHERE seen_at < ?", (now - 900.0,))
         conn.commit()
 
@@ -378,7 +412,7 @@ def record_heartbeat(node: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str,
 
 
 def revoke_node(tenant_id: str, company_id: str, node_id: str, *, reason: str = "owner_kill_switch", actor_id: str = "owner") -> Optional[Dict[str, Any]]:
-    """Instant kill switch: revoke node, cancel active tasks, revoke secret."""
+    """Instant kill switch: revoke node, clear public key, and cancel queued/active tasks."""
     ensure_coworker_node_schema()
     now = _now()
     with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
@@ -388,9 +422,8 @@ def revoke_node(tenant_id: str, company_id: str, node_id: str, *, reason: str = 
         ).fetchone()
         if not row:
             return None
-        node = dict(row)
         conn.execute(
-            "UPDATE coworker_nodes SET status = 'REVOKED', revoked_at = ?, revoked_reason = ?, current_task = '', updated_at = ? "
+            "UPDATE coworker_nodes SET status = 'REVOKED', public_key = '', revoked_at = ?, revoked_reason = ?, current_task = '', updated_at = ? "
             "WHERE node_id = ? AND tenant_id = ? AND company_id = ?",
             (now, str(reason or "")[:200], now, node_id, tenant_id, company_id),
         )
@@ -401,7 +434,6 @@ def revoke_node(tenant_id: str, company_id: str, node_id: str, *, reason: str = 
             (now, node_id, tenant_id, company_id),
         )
         conn.commit()
-    _revoke_signing_secret(tenant_id, company_id, str(node.get("signing_secret_ref") or ""))
     try:
         evidence_service.record_event(
             tenant_id=tenant_id,
@@ -681,7 +713,6 @@ def submit_task_result(node: Dict[str, Any], task_id: str, result_payload: Dict[
             """,
             (new_status, json.dumps(safe_result), err_code, err_msg, ev_hash, now, task_id, tid, cid),
         )
-        # Optional screenshot ring-buffer entry (respects coworker_screenshot_retention_days)
         if safe_result.get("screenshot_sha256"):
             days = max(1, min(int(_setting("coworker_screenshot_retention_days", tid, cid, 30) or 30), 365))
             exp = now + days * 86400.0

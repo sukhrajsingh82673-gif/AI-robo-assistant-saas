@@ -152,8 +152,9 @@ def evaluate_node_task_policy(
     if cap in cap_key_map and not bool(_setting(cap_key_map[cap], tenant_id, company_id, True)):
         return PolicyVerdict(False, "REFUSED_POLICY", "SETTING_DISABLED", f"Capability '{cap}' is disabled by setting '{cap_key_map[cap]}'.")
 
-    # 3. Human takeover triggers (always checked before execution!)
-    triggers = [t.lower() for t in (_split_csv(_setting("coworker_human_takeover_triggers", tenant_id, company_id, "")) or _DEFAULT_TAKEOVER_TRIGGERS)]
+    # 3. Human takeover triggers (always union hard reserved triggers with Settings list!)
+    configured_triggers = [t.lower() for t in _split_csv(_setting("coworker_human_takeover_triggers", tenant_id, company_id, ""))]
+    triggers = list(dict.fromkeys(list(_DEFAULT_TAKEOVER_TRIGGERS) + configured_triggers))
     if cap in ("browser", "account") or act.startswith("account."):
         scan_blob = json.dumps(body, default=str).lower()
         for trig in triggers:
@@ -209,7 +210,7 @@ def evaluate_node_task_policy(
             if allowed_sites and not any(host == s or host.endswith("." + s) for s in allowed_sites):
                 return PolicyVerdict(False, "REFUSED_POLICY", "WEBSITE_NOT_ALLOWED", f"Website '{host}' is not on coworker_allowed_websites.")
 
-    # 7. Desktop app install allow-list & Rule 11 SPDX licence gate
+    # 7. Desktop app install allow-list, Rule 11 SPDX licence gate, and mandatory approval
     if act == "desktop.install":
         app = str(body.get("app") or "").strip().lower()
         allowed_apps = [a.lower() for a in _split_csv(_setting("coworker_allowed_apps", tenant_id, company_id, "chromium,code,libreoffice,terminal"))]
@@ -218,6 +219,26 @@ def evaluate_node_task_policy(
             return PolicyVerdict(False, "REFUSED_POLICY", "LICENSE_REFUSED", f"Rule 11 refusal: app '{app}' lacks approved permissive SPDX licence (got '{lic or 'MISSING'}').")
         if allowed_apps and app not in allowed_apps:
             return PolicyVerdict(False, "REFUSED_POLICY", "APP_NOT_ALLOWED", f"App '{app}' is outside coworker_allowed_apps; owner approval required.")
+        approval_id = str(body.get("approval_id") or "").strip()
+        approved = False
+        if approval_id:
+            try:
+                from core.db import db, tenant_scope as _ts
+                with _ts(tenant_id, company_id), db.get_connection() as conn:
+                    ar = conn.execute(
+                        "SELECT status FROM approvals WHERE request_id = ? AND tenant_id = ?",
+                        (approval_id, tenant_id),
+                    ).fetchone()
+                    approved = bool(ar and str(ar[0]).upper() == "APPROVED")
+            except Exception:
+                approved = False
+        if not approved:
+            return PolicyVerdict(
+                False,
+                "REFUSED_POLICY",
+                "APP_APPROVAL_REQUIRED",
+                f"Install of '{app}' requires a recorded APPROVED owner approval_id.",
+            )
 
     # 8. GitHub hard PR-only guard (NEVER push main/master, merge, force-push, or change protection)
     if cap == "github" or act.startswith("github."):

@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS coworker_nodes (
     workspace_path TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'ONLINE',
     key_hash TEXT NOT NULL,
+    public_key TEXT NOT NULL DEFAULT '',
     signing_secret_ref TEXT NOT NULL DEFAULT '',
     free_disk_mb INTEGER,
     current_task TEXT NOT NULL DEFAULT '',
@@ -36,6 +37,14 @@ CREATE TABLE IF NOT EXISTS coworker_pairing_codes (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_cw_pair_tenant_company ON coworker_pairing_codes(tenant_id, company_id);
+
+CREATE TABLE IF NOT EXISTS coworker_pairing_lockouts (
+    client_key TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL DEFAULT '__pairing__',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    window_started_at REAL NOT NULL,
+    locked_until REAL
+);
 
 CREATE TABLE IF NOT EXISTS coworker_node_nonces (
     node_id TEXT NOT NULL,

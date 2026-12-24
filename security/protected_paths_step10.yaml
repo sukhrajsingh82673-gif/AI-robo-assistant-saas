@@ -477,3 +477,4 @@ remediated_step10_paths:
 - tests/test_prompt06_coworker_computer.py
 - web/assistant_coworker_workspace.js
 - web/coworker_node_panel.js
+- tests/test_prompt06_adversarial.py

@@ -3928,7 +3928,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         ):
             from core.coworker.node_api import handle_user_get as cw_node_get
             with db_tenant_scope(tenant_id, company_id):
-                cw_res = cw_node_get(path, tenant_id, company_id)
+                cw_res = cw_node_get(path, tenant_id, company_id, query_params=query_params)
             if cw_res:
                 payload, code, ctype = cw_res
                 if ctype == "application/gzip":
@@ -5110,7 +5110,8 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         ):
             from core.coworker.node_api import handle_node_public_post
             hdrs_map = {k: v for k, v in self.headers.items()}
-            np_res = handle_node_public_post(path, hdrs_map, body)
+            cip = (self.client_address[0] if getattr(self, "client_address", None) else "unknown")
+            np_res = handle_node_public_post(path, hdrs_map, body, client_ip=cip)
             if np_res:
                 np_data, np_code = np_res
                 self._send_json(np_data, status=np_code)

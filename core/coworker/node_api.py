@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from core.coworker.computer_node import (
     NodeAuthError,
@@ -23,25 +23,63 @@ from core.coworker.computer_node import (
 )
 from core.coworker.github_pr import GitHubPolicyError, create_branch_commit_and_pr
 from core.coworker.improvement_loop import list_proposals, run_improvement_loop
+from core.db import db
 
 RouteResult = Optional[Tuple[Any, int, Optional[str]]]
 
 
-def handle_node_public_post(path: str, headers: Dict[str, str], raw_body: bytes) -> Optional[Tuple[Dict[str, Any], int]]:
-    """Public routes authenticated strictly by pairing code or HMAC-SHA256 node signature."""
+def _resolve_verified_company_id(
+    tenant_id: str,
+    supplied_company_id: Optional[str],
+    default_company_id: Optional[str],
+) -> Optional[str]:
+    tid = str(tenant_id or "").strip()
+    if not tid:
+        return None
+    target = str(supplied_company_id or "").strip() or str(default_company_id or "").strip()
+    with db.get_connection() as conn:
+        if target:
+            row = conn.execute(
+                "SELECT company_id FROM companies WHERE company_id = ? AND tenant_id = ?",
+                (target, tid),
+            ).fetchone()
+            return str(row[0]) if row else None
+        row = conn.execute(
+            "SELECT company_id FROM companies WHERE tenant_id = ? ORDER BY created_at ASC LIMIT 1",
+            (tid,),
+        ).fetchone()
+        return str(row[0]) if row else None
+
+
+def _not_found_company() -> Tuple[Dict[str, Any], int]:
+    return ({"success": False, "code": "COMPANY_NOT_FOUND", "error": "Company not found in this tenant."}, 404)
+
+
+def handle_node_public_post(
+    path: str,
+    headers: Dict[str, str],
+    raw_body: bytes,
+    *,
+    client_ip: str = "unknown",
+) -> Optional[Tuple[Dict[str, Any], int]]:
+    """Public routes authenticated strictly by pairing code or Ed25519 node signature."""
     if path == "/api/coworker/nodes/pair":
         try:
             body = json.loads((raw_body or b"{}").decode("utf-8") or "{}")
             res = pair_node(
                 pairing_code=str(body.get("pairing_code") or ""),
+                public_key=str(body.get("public_key") or ""),
                 label=str(body.get("label") or ""),
                 platform=str(body.get("platform") or "linux"),
                 node_version=str(body.get("node_version") or "0.1.0"),
                 workspace_path=str(body.get("workspace_path") or ""),
+                client_key=client_ip,
             )
             return ({"success": True, **res}, 201)
         except NodeAuthError as exc:
-            return ({"success": False, "code": str(exc).split(":")[0], "error": str(exc)}, 401)
+            code_txt = str(exc).split(":")[0]
+            status = 429 if code_txt == "PAIRING_LOCKED_OUT" else 401
+            return ({"success": False, "code": code_txt, "error": str(exc)}, status)
         except Exception as exc:
             return ({"success": False, "error": str(exc)}, 400)
 
@@ -70,22 +108,32 @@ def handle_node_public_post(path: str, headers: Dict[str, str], raw_body: bytes)
     return None
 
 
-def handle_user_get(path: str, tenant_id: str, company_id: str) -> RouteResult:
-    if path == "/api/coworker/capabilities":
-        return (get_capabilities_status(tenant_id, company_id), 200, "application/json")
-    if path == "/api/coworker/nodes":
-        caps = get_capabilities_status(tenant_id, company_id)
-        return ({"success": True, "nodes": list_nodes(tenant_id, company_id), "node_connected": caps["node_connected"], "capabilities": caps["capabilities"]}, 200, "application/json")
-    if path == "/api/coworker/nodes/tasks":
-        items = list_tasks(tenant_id, company_id)
-        return ({"success": True, "tasks": items, "count": len(items)}, 200, "application/json")
-    if path == "/api/coworker/nodes/screenshots":
-        items = list_screenshots(tenant_id, company_id)
-        return ({"success": True, "screenshots": items, "count": len(items)}, 200, "application/json")
+def handle_user_get(
+    path: str,
+    tenant_id: str,
+    company_id: str,
+    query_params: Optional[Dict[str, List[str]]] = None,
+) -> RouteResult:
     if path == "/api/coworker/nodes/package.tar.gz":
         return (build_node_package_tarball(), 200, "application/gzip")
+    supplied = ((query_params or {}).get("company_id") or [None])[0]
+    cid = _resolve_verified_company_id(tenant_id, supplied, company_id)
+    if not cid:
+        err, st = _not_found_company()
+        return (err, st, "application/json")
+    if path == "/api/coworker/capabilities":
+        return (get_capabilities_status(tenant_id, cid), 200, "application/json")
+    if path == "/api/coworker/nodes":
+        caps = get_capabilities_status(tenant_id, cid)
+        return ({"success": True, "nodes": list_nodes(tenant_id, cid), "node_connected": caps["node_connected"], "capabilities": caps["capabilities"]}, 200, "application/json")
+    if path == "/api/coworker/nodes/tasks":
+        items = list_tasks(tenant_id, cid)
+        return ({"success": True, "tasks": items, "count": len(items)}, 200, "application/json")
+    if path == "/api/coworker/nodes/screenshots":
+        items = list_screenshots(tenant_id, cid)
+        return ({"success": True, "screenshots": items, "count": len(items)}, 200, "application/json")
     if path == "/api/improvement/proposals":
-        items = list_proposals(tenant_id, company_id)
+        items = list_proposals(tenant_id, cid)
         return ({"success": True, "proposals": items, "count": len(items)}, 200, "application/json")
     return None
 
@@ -101,12 +149,17 @@ def handle_user_post(
     role = str((auth_context or {}).get("role") or "").upper()
     req_data = req_data or {}
 
+    supplied = req_data.get("company_id")
+    cid = _resolve_verified_company_id(tenant_id, str(supplied) if supplied else None, company_id)
+    if not cid:
+        return _not_found_company()
+
     if path == "/api/coworker/nodes/pair-code":
         if role not in ("OWNER", "ADMIN", "EXECUTIVE"):
             return ({"success": False, "error": "OWNER_OR_ADMIN_REQUIRED"}, 403)
         res = create_pairing_code(
             tenant_id,
-            company_id,
+            cid,
             label=str(req_data.get("label") or ""),
             ttl_seconds=int(req_data.get("ttl_seconds") or 300),
             created_by=actor,
@@ -117,7 +170,7 @@ def handle_user_post(
         if role not in ("OWNER", "ADMIN", "EXECUTIVE"):
             return ({"success": False, "error": "OWNER_OR_ADMIN_REQUIRED"}, 403)
         node_id = path.split("/")[4]
-        res = revoke_node(tenant_id, company_id, node_id, reason=str(req_data.get("reason") or "owner_kill_switch"), actor_id=actor)
+        res = revoke_node(tenant_id, cid, node_id, reason=str(req_data.get("reason") or "owner_kill_switch"), actor_id=actor)
         if not res:
             return ({"success": False, "code": "NODE_NOT_FOUND", "error": "Node not found in this company."}, 404)
         return ({"success": True, **res}, 200)
@@ -125,7 +178,7 @@ def handle_user_post(
     if path == "/api/coworker/nodes/tasks":
         return submit_task(
             tenant_id,
-            company_id,
+            cid,
             capability=str(req_data.get("capability") or "terminal"),
             action_type=str(req_data.get("action_type") or "terminal.exec"),
             payload=req_data.get("payload") if isinstance(req_data.get("payload"), dict) else {},
@@ -138,7 +191,7 @@ def handle_user_post(
         try:
             res = create_branch_commit_and_pr(
                 tenant_id=tenant_id,
-                company_id=company_id,
+                company_id=cid,
                 repo=str(req_data.get("repo") or ""),
                 branch=str(req_data.get("branch") or ""),
                 title=str(req_data.get("title") or ""),
@@ -153,7 +206,7 @@ def handle_user_post(
     if path == "/api/improvement/run":
         res = run_improvement_loop(
             tenant_id,
-            company_id,
+            cid,
             signals=list(req_data.get("signals") or []),
             run_day=req_data.get("run_day"),
         )

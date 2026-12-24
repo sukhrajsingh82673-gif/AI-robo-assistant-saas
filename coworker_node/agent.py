@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
-"""ZONATA Co-worker Node Agent (W1 & W2).
+"""ZONATA Co-worker Node Agent (Ed25519 identity + double-enforced local policy).
 
 Runs outbound on the owner's computer — opens ZERO inbound ports.
-Reuses Python stdlib for pairing, HMAC-SHA256 signing, polling, heartbeat,
-workspace-contained file operations, and governed terminal execution
-(``shell=False``). Optional browser support uses pinned ``playwright==1.66.0``.
+Generates its own Ed25519 key pair locally (private key never leaves this PC;
+stored with 0600 permissions). Sends ONLY the public key when pairing.
+Double-enforces command allow-list, hard deny-list, shell-chaining block, and
+workspace-only file/delete containment locally on every task.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
-import hmac
 import json
 import os
 import pathlib
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -25,26 +27,47 @@ import urllib.error
 import urllib.request
 import uuid
 
-NODE_VERSION = "0.1.0"
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+    PublicFormat,
+    load_pem_private_key,
+)
+
+NODE_VERSION = "0.2.0"
 DEFAULT_CONFIG_PATH = pathlib.Path.home() / ".zonata-coworker" / "node_config.json"
+
+ALLOWED_CMD_PREFIXES = (
+    "uname", "ls", "pwd", "cat", "head", "tail", "echo", "date", "whoami",
+    "df", "free", "python3 -m pytest", "pytest", "git status", "git diff",
+    "git log", "git branch", "mkdir", "touch", "wc", "stat", "node --check",
+)
+HARD_DENY_TOKENS = (
+    "sudo ", "su ", "rm -rf /", "rm -fr /", "mkfs", "dd if=", ":(){",
+    "shutdown", "reboot", "chmod 777", "curl | sh", "curl|sh", "wget | sh",
+    "wget|sh", "eval ", "> /dev/sd", "iptables", "systemctl",
+)
+_SHELL_CHAIN_RE = re.compile(r"[;&|`$]|\$\(|\n|\r")
 
 
 def _sign_headers(cfg: dict, raw_body: bytes) -> dict:
     nid = cfg["node_id"]
     nkey = cfg["node_key"]
-    secret = cfg["signing_secret"]
+    priv = load_pem_private_key(cfg["private_key_pem"].encode("utf-8"), password=None)
     ts = str(int(time.time()))
     nonce = uuid.uuid4().hex
     body_hash = hashlib.sha256(raw_body).hexdigest()
     msg = f"{nid}:{ts}:{nonce}:{body_hash}".encode("utf-8")
-    sig = hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+    sig_b64 = base64.b64encode(priv.sign(msg)).decode("ascii")
     return {
         "Content-Type": "application/json",
         "X-Node-Id": nid,
         "X-Node-Key": nkey,
         "X-Node-Timestamp": ts,
         "X-Node-Nonce": nonce,
-        "X-Node-Signature": sig,
+        "X-Node-Signature": sig_b64,
     }
 
 
@@ -78,19 +101,35 @@ def _free_disk_mb(ws: pathlib.Path) -> int:
 
 def _resolve_workspace_path(workspace: pathlib.Path, rel: str) -> pathlib.Path:
     ws_real = workspace.resolve()
-    clean = str(rel or "").replace("\\", "/").lstrip("/")
-    if not clean or ".." in clean.split("/"):
-        raise PermissionError("Path traversal outside workspace is forbidden.")
-    target = (ws_real / clean).resolve()
+    raw = str(rel or "").replace("\\", "/").strip()
+    if not raw or raw.startswith("/") or re.match(r"^[A-Za-z]:", raw) or ".." in raw.split("/"):
+        raise PermissionError("Path outside workspace is forbidden.")
+    target = (ws_real / raw).resolve()
     if ws_real not in target.parents and target != ws_real:
         raise PermissionError("Path escapes workspace root.")
     return target
 
 
+def _check_local_command_policy(cmd: str) -> tuple[bool, str]:
+    c = str(cmd or "").strip()
+    if not c:
+        return False, "EMPTY_COMMAND"
+    if _SHELL_CHAIN_RE.search(c):
+        return False, "COMMAND_CHAIN_FORBIDDEN"
+    low = f"{c.lower()} "
+    for bad in HARD_DENY_TOKENS:
+        if bad in low:
+            return False, "HARD_DENY_COMMAND"
+    if not any(c.lower() == p or c.lower().startswith(p + " ") for p in ALLOWED_CMD_PREFIXES):
+        return False, "COMMAND_NOT_ALLOWED"
+    return True, "OK"
+
+
 def _run_terminal(cmd: str, workspace: pathlib.Path) -> dict:
+    ok, code = _check_local_command_policy(cmd)
+    if not ok:
+        return {"status": "REFUSED_POLICY", "error_code": code, "error_message": f"Node policy refused command ({code})."}
     parts = shlex.split(cmd)
-    if not parts:
-        return {"status": "REFUSED_POLICY", "error_code": "EMPTY_COMMAND"}
     if platform.system().lower() == "windows":
         if not shutil.which("wsl"):
             return {"status": "FAILED", "error_code": "NOT_CONFIGURED", "error_message": "WSL not found on Windows host."}
@@ -152,6 +191,8 @@ def _execute_task(cfg: dict, task: dict) -> dict:
                 finally:
                     ctx.close()
         return {"status": "FAILED", "error_code": "NOT_IMPLEMENTED", "error_message": f"Unsupported action '{act}'."}
+    except PermissionError as exc:
+        return {"status": "REFUSED_POLICY", "error_code": "NODE_POLICY_REFUSED", "error_message": str(exc)[:300]}
     except Exception as exc:
         return {"status": "FAILED", "error_code": type(exc).__name__, "error_message": str(exc)[:300]}
 
@@ -159,10 +200,15 @@ def _execute_task(cfg: dict, task: dict) -> dict:
 def cmd_pair(args: argparse.Namespace) -> int:
     ws = pathlib.Path(args.workspace).expanduser().resolve()
     ws.mkdir(parents=True, exist_ok=True)
+    priv = Ed25519PrivateKey.generate()
+    pub_b64 = base64.b64encode(priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).decode("ascii")
+    priv_pem = priv.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode("utf-8")
+
     status, res = _post_json(
         args.server.rstrip("/") + "/api/coworker/nodes/pair",
         {
             "pairing_code": args.code,
+            "public_key": pub_b64,
             "label": args.label or platform.node(),
             "platform": platform.system().lower(),
             "node_version": NODE_VERSION,
@@ -176,7 +222,7 @@ def cmd_pair(args: argparse.Namespace) -> int:
         "server_url": args.server.rstrip("/"),
         "node_id": res["node_id"],
         "node_key": res["node_key"],
-        "signing_secret": res["signing_secret"],
+        "private_key_pem": priv_pem,
         "workspace_path": str(ws),
     }
     DEFAULT_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -185,7 +231,7 @@ def cmd_pair(args: argparse.Namespace) -> int:
         os.chmod(DEFAULT_CONFIG_PATH, 0o600)
     except Exception:
         pass
-    print(f"Paired node {cfg['node_id']} cleanly (config saved with 0600 permissions).")
+    print(f"Paired node {cfg['node_id']} with Ed25519 identity (private key kept locally at 0600).")
     return 0
 
 

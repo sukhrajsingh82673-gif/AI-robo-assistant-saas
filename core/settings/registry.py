@@ -286,6 +286,7 @@ ENFORCED_BY: Dict[str, str] = {
     "coworker_workspace_dir": "core/coworker/computer_node.py:pair_node",
     "coworker_github_allowed_repos": "core/coworker/node_policy.py:evaluate_node_task_policy",
     "coworker_github_token_ref": "core/coworker/github_pr.py:_resolve_github_token",
+    "coworker_github_token": "core/coworker/github_pr.py:_resolve_github_token",
     "self_improvement_enabled": "core/coworker/improvement_loop.py:run_improvement_loop",
     "self_improvement_repo": "core/coworker/improvement_loop.py:run_improvement_loop",
 }

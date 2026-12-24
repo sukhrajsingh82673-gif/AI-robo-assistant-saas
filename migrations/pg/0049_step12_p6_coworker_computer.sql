@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS coworker_nodes (
     workspace_path TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'ONLINE',
     key_hash TEXT NOT NULL,
+    public_key TEXT NOT NULL DEFAULT '',
     signing_secret_ref TEXT NOT NULL DEFAULT '',
     free_disk_mb INTEGER,
     current_task TEXT NOT NULL DEFAULT '',
@@ -50,6 +51,23 @@ DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'coworker_pairing_codes' AND policyname = 'tenant_isolation_coworker_pairing_codes') THEN
         CREATE POLICY tenant_isolation_coworker_pairing_codes ON coworker_pairing_codes
+            FOR ALL USING (tenant_id = current_setting('zonata.tenant_id', true));
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS coworker_pairing_lockouts (
+    client_key TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL DEFAULT '__pairing__',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    window_started_at DOUBLE PRECISION NOT NULL,
+    locked_until DOUBLE PRECISION
+);
+ALTER TABLE coworker_pairing_lockouts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE coworker_pairing_lockouts FORCE ROW LEVEL SECURITY;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'coworker_pairing_lockouts' AND policyname = 'tenant_isolation_coworker_pairing_lockouts') THEN
+        CREATE POLICY tenant_isolation_coworker_pairing_lockouts ON coworker_pairing_lockouts
             FOR ALL USING (tenant_id = current_setting('zonata.tenant_id', true));
     END IF;
 END $$;

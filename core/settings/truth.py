@@ -142,6 +142,18 @@ BEHAVIOUR_TESTED_BY: Dict[str, str] = {
         "tests/test_prompt06_coworker_computer.py::"
         "test_07_f12_improvement_loop_honest_without_model_and_drops_empty_evidence"
     ),
+    "coworker_workspace_dir": (
+        "tests/test_prompt06_adversarial.py::"
+        "test_05_five_new_settings_canary_secret_and_improvement_loop"
+    ),
+    "coworker_github_allowed_repos": (
+        "tests/test_prompt06_adversarial.py::"
+        "test_05_five_new_settings_canary_secret_and_improvement_loop"
+    ),
+    "coworker_github_token_ref": (
+        "tests/test_prompt06_adversarial.py::"
+        "test_05_five_new_settings_canary_secret_and_improvement_loop"
+    ),
 }
 
 LABEL_BY_STATUS: Dict[str, str] = {

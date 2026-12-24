@@ -10,8 +10,8 @@ package installed and are documented as UNVERIFIED_ON_REAL_HOST in the handoff.
 
 from __future__ import annotations
 
+import base64
 import hashlib
-import hmac
 import json
 import os
 import socket
@@ -23,6 +23,9 @@ import unittest
 import urllib.error
 import urllib.request
 import uuid
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -54,18 +57,24 @@ def _wait_health(base_url: str, proc: subprocess.Popen, timeout: float = 60.0) -
     raise AssertionError(f"Server did not start in {timeout}s: {last_err}")
 
 
-def _sign_node_headers(node_id: str, node_key: str, signing_secret: str, raw_body: bytes, *, nonce: str = "", ts: int | None = None) -> dict:
+def _new_ed25519() -> tuple[Ed25519PrivateKey, str]:
+    priv = Ed25519PrivateKey.generate()
+    pub_b64 = base64.b64encode(priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).decode("ascii")
+    return priv, pub_b64
+
+
+def _sign_node_headers(node_id: str, node_key: str, priv: Ed25519PrivateKey, raw_body: bytes, *, nonce: str = "", ts: int | None = None) -> dict:
     use_nonce = nonce or uuid.uuid4().hex
     use_ts = str(int(time.time()) if ts is None else int(ts))
     body_hash = hashlib.sha256(raw_body).hexdigest()
     msg = f"{node_id}:{use_ts}:{use_nonce}:{body_hash}".encode("utf-8")
-    sig = hmac.new(signing_secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+    sig_b64 = base64.b64encode(priv.sign(msg)).decode("ascii")
     return {
         "X-Node-Id": node_id,
         "X-Node-Key": node_key,
         "X-Node-Timestamp": use_ts,
         "X-Node-Nonce": use_nonce,
-        "X-Node-Signature": sig,
+        "X-Node-Signature": sig_b64,
     }
 
 
@@ -177,14 +186,17 @@ class TestPrompt06CoworkerComputer(unittest.TestCase):
     def _pair_node(self, ctx: dict, label: str = "test-pc") -> dict:
         st_c, code_res = self._http("POST", "/api/coworker/nodes/pair-code", {"label": label, "ttl_seconds": 300}, token=ctx["token"], company_id=ctx["company_id"])
         self.assertEqual(st_c, 201, code_res)
+        priv, pub_b64 = _new_ed25519()
         st_p, pair = self._http("POST", "/api/coworker/nodes/pair", {
             "pairing_code": code_res["pairing_code"],
+            "public_key": pub_b64,
             "label": label,
             "platform": "linux",
-            "node_version": "0.1.0",
+            "node_version": "0.2.0",
             "workspace_path": "/home/owner/zonata-workspace",
         })
         self.assertEqual(st_p, 201, pair)
+        pair["priv"] = priv
         return pair
 
     # ------------------------------------------------------------------ F1
@@ -208,8 +220,10 @@ class TestPrompt06CoworkerComputer(unittest.TestCase):
 
     # ------------------------------------------------------------------ F2
     def test_02_f2_wrong_or_expired_pairing_code_refused(self) -> None:
+        _, pub_b64 = _new_ed25519()
         st_bad, bad = self._http("POST", "/api/coworker/nodes/pair", {
             "pairing_code": "INVALID-CODE-9999",
+            "public_key": pub_b64,
             "label": "rogue-pc",
             "platform": "linux",
         })
@@ -218,23 +232,23 @@ class TestPrompt06CoworkerComputer(unittest.TestCase):
         # Single-use: pair once, second exchange with same code must be refused
         st_c, code_res = self._http("POST", "/api/coworker/nodes/pair-code", {"ttl_seconds": 60}, token=self.tenant_a["token"], company_id=self.tenant_a["company_id"])
         self.assertEqual(st_c, 201, code_res)
-        st_ok, ok_res = self._http("POST", "/api/coworker/nodes/pair", {"pairing_code": code_res["pairing_code"], "label": "single-use-pc", "platform": "linux"})
+        st_ok, ok_res = self._http("POST", "/api/coworker/nodes/pair", {"pairing_code": code_res["pairing_code"], "public_key": pub_b64, "label": "single-use-pc", "platform": "linux"})
         self.assertEqual(st_ok, 201, ok_res)
-        st_dup, dup_res = self._http("POST", "/api/coworker/nodes/pair", {"pairing_code": code_res["pairing_code"], "label": "replay-pc", "platform": "linux"})
+        st_dup, dup_res = self._http("POST", "/api/coworker/nodes/pair", {"pairing_code": code_res["pairing_code"], "public_key": pub_b64, "label": "replay-pc", "platform": "linux"})
         self.assertIn(st_dup, (401, 403, 409), dup_res)
 
         # Expired code rejected
         st_ex, ex_res = self._http("POST", "/api/coworker/nodes/pair-code", {"ttl_seconds": 1}, token=self.tenant_a["token"], company_id=self.tenant_a["company_id"])
         self.assertEqual(st_ex, 201, ex_res)
         time.sleep(1.2)
-        st_late, late_res = self._http("POST", "/api/coworker/nodes/pair", {"pairing_code": ex_res["pairing_code"], "label": "late-pc", "platform": "linux"})
+        st_late, late_res = self._http("POST", "/api/coworker/nodes/pair", {"pairing_code": ex_res["pairing_code"], "public_key": pub_b64, "label": "late-pc", "platform": "linux"})
         self.assertIn(st_late, (401, 403), late_res)
 
     # ------------------------------------------------------------------ F3
     def test_03_f3_revoke_node_blocks_further_signed_messages(self) -> None:
         pair = self._pair_node(self.tenant_a, "revoke-pc")
-        hb_body = json.dumps({"free_disk_mb": 20480, "node_version": "0.1.0", "current_task": ""}).encode("utf-8")
-        hb_hdrs = _sign_node_headers(pair["node_id"], pair["node_key"], pair["signing_secret"], hb_body)
+        hb_body = json.dumps({"free_disk_mb": 20480, "node_version": "0.2.0", "current_task": ""}).encode("utf-8")
+        hb_hdrs = _sign_node_headers(pair["node_id"], pair["node_key"], pair["priv"], hb_body)
         st_hb1, r_hb1 = self._http("POST", "/api/coworker/nodes/heartbeat", headers=hb_hdrs, raw_bytes=hb_body)
         self.assertEqual(st_hb1, 200, r_hb1)
 
@@ -244,12 +258,12 @@ class TestPrompt06CoworkerComputer(unittest.TestCase):
         self.assertEqual(rv.get("status"), "REVOKED", rv)
 
         # Subsequent signed heartbeat & poll MUST be rejected
-        hb_hdrs2 = _sign_node_headers(pair["node_id"], pair["node_key"], pair["signing_secret"], hb_body)
+        hb_hdrs2 = _sign_node_headers(pair["node_id"], pair["node_key"], pair["priv"], hb_body)
         st_hb2, r_hb2 = self._http("POST", "/api/coworker/nodes/heartbeat", headers=hb_hdrs2, raw_bytes=hb_body)
         self.assertIn(st_hb2, (401, 403), r_hb2)
 
         poll_body = b"{}"
-        poll_hdrs = _sign_node_headers(pair["node_id"], pair["node_key"], pair["signing_secret"], poll_body)
+        poll_hdrs = _sign_node_headers(pair["node_id"], pair["node_key"], pair["priv"], poll_body)
         st_p, r_p = self._http("POST", "/api/coworker/nodes/poll", headers=poll_hdrs, raw_bytes=poll_body)
         self.assertIn(st_p, (401, 403), r_p)
 
@@ -263,19 +277,19 @@ class TestPrompt06CoworkerComputer(unittest.TestCase):
         self.assertIn(st_u, (401, 403), r_u)
 
         # 2. Tampered signature
-        bad_hdrs = _sign_node_headers(pair["node_id"], pair["node_key"], pair["signing_secret"], body)
-        bad_hdrs["X-Node-Signature"] = "0" * 64
+        bad_hdrs = _sign_node_headers(pair["node_id"], pair["node_key"], pair["priv"], body)
+        bad_hdrs["X-Node-Signature"] = base64.b64encode(b"\x00" * 64).decode("ascii")
         st_b, r_b = self._http("POST", "/api/coworker/nodes/heartbeat", headers=bad_hdrs, raw_bytes=body)
         self.assertIn(st_b, (401, 403), r_b)
 
         # 3. Stale timestamp (> 300s drift)
-        stale_hdrs = _sign_node_headers(pair["node_id"], pair["node_key"], pair["signing_secret"], body, ts=int(time.time()) - 900)
+        stale_hdrs = _sign_node_headers(pair["node_id"], pair["node_key"], pair["priv"], body, ts=int(time.time()) - 900)
         st_s, r_s = self._http("POST", "/api/coworker/nodes/heartbeat", headers=stale_hdrs, raw_bytes=body)
         self.assertIn(st_s, (401, 403), r_s)
 
         # 4. Valid request accepted, exact replay with same nonce rejected
         fixed_nonce = uuid.uuid4().hex
-        ok_hdrs = _sign_node_headers(pair["node_id"], pair["node_key"], pair["signing_secret"], body, nonce=fixed_nonce)
+        ok_hdrs = _sign_node_headers(pair["node_id"], pair["node_key"], pair["priv"], body, nonce=fixed_nonce)
         st_ok, r_ok = self._http("POST", "/api/coworker/nodes/heartbeat", headers=ok_hdrs, raw_bytes=body)
         self.assertEqual(st_ok, 200, r_ok)
         st_rp, r_rp = self._http("POST", "/api/coworker/nodes/heartbeat", headers=ok_hdrs, raw_bytes=body)
@@ -368,7 +382,7 @@ class TestPrompt06CoworkerComputer(unittest.TestCase):
             "output": f"export GITHUB_TOKEN={CANARY_SECRET}\ndone",
             "exit_code": 0,
         }).encode("utf-8")
-        res_hdrs = _sign_node_headers(pair["node_id"], pair["node_key"], pair["signing_secret"], res_body)
+        res_hdrs = _sign_node_headers(pair["node_id"], pair["node_key"], pair["priv"], res_body)
         st_r, r_res = self._http("POST", f"/api/coworker/nodes/tasks/{tid}/result", headers=res_hdrs, raw_bytes=res_body)
         self.assertEqual(st_r, 200, r_res)
 
@@ -410,6 +424,7 @@ class TestPrompt06CoworkerComputer(unittest.TestCase):
         expected_tables = (
             "coworker_nodes",
             "coworker_pairing_codes",
+            "coworker_pairing_lockouts",
             "coworker_node_nonces",
             "coworker_node_tasks",
             "coworker_node_screenshots",

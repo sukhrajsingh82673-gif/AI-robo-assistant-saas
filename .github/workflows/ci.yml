@@ -427,6 +427,8 @@ jobs:
           python3 -m pytest -q tests/test_prompt05_adversarial.py
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "TRUNCATE TABLE auth_rate_limits, tenant_rate_limits;"
           python3 -m pytest -q tests/test_prompt06_coworker_computer.py
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "TRUNCATE TABLE auth_rate_limits, tenant_rate_limits;"
+          python3 -m pytest -q tests/test_prompt06_adversarial.py
 
       - name: Run Capability Reality Probe against Live Service Containers
         env:

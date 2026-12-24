@@ -2001,6 +2001,12 @@ SETTINGS_DEFINITIONS = [
         "suggestion": "coworker_github_token",
     },
     {
+        "id": "coworker_github_token", "category": "coworker", "name": "Co-worker GitHub Token", "type": "token",
+        "default": "", "scope": "Company", "editable_by": "OWNER", "risk": "HIGH", "secret": True,
+        "desc": "Fine-grained GitHub token scoped to allowed repositories (write-only, never returned).",
+        "suggestion": "",
+    },
+    {
         "id": "self_improvement_enabled", "category": "coworker", "name": "Daily Improvement Loop PRs", "type": "toggle",
         "default": False, "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
         "desc": "When enabled with a repository set, DailySelfImprovement may open evidence-backed PRs (never merges).",

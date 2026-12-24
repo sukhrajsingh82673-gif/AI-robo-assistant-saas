@@ -1,3 +1,4 @@
-# Pinned Rule 11 dependencies for ZONATA Co-worker Node (optional browser/WS extras)
+# Pinned Rule 11 dependencies for ZONATA Co-worker Node
+cryptography==50.0.2
 playwright==1.66.0
 websockets==15.0.1
