@@ -46,15 +46,14 @@ class VaultNotConfiguredError(RuntimeError):
 
 def _resolve_vault_master_key(master_key: Optional[str], env_var: str) -> bytes:
     """Resolve vault root key fail-closed (no hardcoded fallback anywhere)."""
+    from core.runtime_env import environment_label, is_dev_flag_allowed
     raw_key = str(master_key or os.environ.get(env_var) or "").strip()
     if raw_key:
         return hashlib.sha256(raw_key.encode("utf-8")).digest()
-    app_env = str(os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
-    allow_dev = str(os.environ.get("ZONATA_ALLOW_DEV_VAULT_KEY") or "").strip() == "1"
-    if allow_dev and app_env in _DEV_ALLOWED_ENVS:
+    if is_dev_flag_allowed("ZONATA_ALLOW_DEV_VAULT_KEY"):
         return _secrets.token_bytes(32)
     raise VaultNotConfiguredError(
-        f"NOT_CONFIGURED: {env_var} is required for OriginBoundSecretVault (APP_ENV={app_env or 'unknown'})."
+        f"NOT_CONFIGURED: {env_var} is required for OriginBoundSecretVault (environment={environment_label()})."
     )
 
 

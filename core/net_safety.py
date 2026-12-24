@@ -98,8 +98,8 @@ def resolve_and_validate_target(
     except ValueError:
         return "INVALID_URL", None
 
-    app_env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
-    is_staging_or_prod = app_env in ("staging", "production", "prod")
+    from core.runtime_env import has_explicit_non_dev_env
+    is_staging_or_prod = has_explicit_non_dev_env()
     loopback_ok = bool(allow_loopback) or _is_test_mock_origin_allowed(url_str) or (
         allow_non_staging_test_loopback
         and os.environ.get("ZONATA_TEST_MODE") == "1"

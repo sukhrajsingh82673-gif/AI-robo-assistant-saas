@@ -48,7 +48,8 @@ class TestStep8EBenchmarkProgram:
 
     # 2. Benchmark Vault Encryption, ACLs, and Tamper Detection
     def test_02_vault_encryption_acls_and_tamper_detection(self):
-        vault = BenchmarkVault()
+        import secrets
+        vault = BenchmarkVault(master_encryption_key=secrets.token_bytes(32))
 
         # Setup roles
         vault.assign_role("author-alice", "BENCHMARK_AUTHOR")

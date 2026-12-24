@@ -1592,8 +1592,8 @@
     },
     "core/coworker_governance.py": {
       "is_symlink": false,
-      "sha256": "5f79465c67f2f2931ee45ddbed330f2cc5f5ecd5d0059b3de5ea9ba3d6a4163b",
-      "size": 6171
+      "sha256": "7b0b9216ea049097c9d357ca1cf0fa4237f62ee985312ca3873f4087b9b96fb6",
+      "size": 6006
     },
     "core/credential_broker.py": {
       "is_symlink": false,
@@ -2437,8 +2437,8 @@
     },
     "core/llm_runtime.py": {
       "is_symlink": false,
-      "sha256": "4aa68abf96a9b41f12f4523236f35b3175d6321d9d852ad69ad8ca54551374f7",
-      "size": 78981
+      "sha256": "04fa71fc40fc806e772dbea62c47e9508fdfa6336cb038781ef6a7aa2a84c5a9",
+      "size": 78804
     },
     "core/mcp/__init__.py": {
       "is_symlink": false,
@@ -2907,8 +2907,8 @@
     },
     "core/secret_vault.py": {
       "is_symlink": false,
-      "sha256": "ca9c2241c57c1bf353f8a10552682149e342b3a325ed418fc67fbb00ddaf957b",
-      "size": 14658
+      "sha256": "3c67f2cfe5437ec659398aa474da85a26620c3a7c1f9bb8769f6ccf4e7e85a40",
+      "size": 14546
     },
     "core/secrets.py": {
       "is_symlink": false,
@@ -2972,8 +2972,8 @@
     },
     "core/settings/api_v2.py": {
       "is_symlink": false,
-      "sha256": "e3e3aa0babb0b4cfa72d628b6f80f7106587f4903cab0765377a087e1ee3fa38",
-      "size": 25428
+      "sha256": "862c07390e3d7c06c65d248d1d1c7cf87175404fec6c6e326b13d3bd5f51e62d",
+      "size": 25773
     },
     "core/settings/approvals.py": {
       "is_symlink": false,
@@ -3022,8 +3022,8 @@
     },
     "core/settings/secrets.py": {
       "is_symlink": false,
-      "sha256": "f8ce0ddfae864b05614cc5c5a7d428eccfd9cd625cb0a0ab26a3a89884511f8f",
-      "size": 17145
+      "sha256": "eff34a0c79dc02bf59c0469c1374c084de24016988ed6e3fb81418f4918daa01",
+      "size": 17442
     },
     "core/settings/sections.py": {
       "is_symlink": false,
@@ -3452,8 +3452,8 @@
     },
     "core/vault/vault.py": {
       "is_symlink": false,
-      "sha256": "f9b05f13cef38ae311a228e5a12768794a4560a5807801fa1729e40073e38c7c",
-      "size": 20496
+      "sha256": "bf99d045af778b38b6b6492dd74425b50fde4f5126fe082881028bcc914130a7",
+      "size": 20392
     },
     "core/vault_client.py": {
       "is_symlink": false,
@@ -9597,8 +9597,8 @@
     },
     "web/ura_settings.js": {
       "is_symlink": false,
-      "sha256": "9716279cdb18b0db8e09707301598d3fbf732f2feb5d913e257b5ce353354b7e",
-      "size": 82352
+      "sha256": "b5f84c344faf77ab1e7abcf46475c9d8031c8f90e40524fd8fe5146683a7289d",
+      "size": 83177
     },
     "web/ura_shell.js": {
       "is_symlink": false,

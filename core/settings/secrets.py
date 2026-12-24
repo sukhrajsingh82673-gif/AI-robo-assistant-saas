@@ -21,6 +21,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.runtime_env import environment_label, is_dev_environment, is_dev_flag_allowed
 from core.settings.errors import SecretsUnavailable, ValidationError
 from core.settings.models import ScopeType, SecretRef
 
@@ -39,10 +40,8 @@ MAX_SECRET_LENGTH = 8192
 
 
 def _is_production() -> bool:
-    env = str(os.environ.get("ZONATA_ENV", "")).strip().lower()
-    if env in PRODUCTION_ENV_VALUES:
-        return True
-    return str(os.environ.get("ZONATA_PUBLIC_GA_MODE", "0")) == "1"
+    """Fail-closed: anything not explicitly dev/test (incl. staging or unknown) is non-dev."""
+    return not is_dev_environment()
 
 
 def _decode_key(raw: str) -> Optional[bytes]:
@@ -138,36 +137,39 @@ class KeyRing:
     def load(cls, allow_generate: bool = True) -> "KeyRing":
         raw = os.environ.get(MASTER_KEY_ENV, "")
         key = _decode_key(raw)
-        production = _is_production()
+        non_dev = _is_production()
+        allow_auto_key = is_dev_flag_allowed("ZONATA_ALLOW_DEV_VAULT_KEY")
 
-        if production:
-            # Production may only use an explicit environment key.  A file is
-            # an operator convenience for local development, not a production
-            # secret store.
+        if non_dev:
+            # Staging, production, and unknown environments may ONLY use an explicit
+            # ZONATA_SETTINGS_MASTER_KEY environment variable. Never read/generate a key file.
             if key is None:
                 raise SecretsUnavailable(
-                    "Secret writes are disabled: production requires "
-                    "ZONATA_SETTINGS_MASTER_KEY to be a valid 32-byte key."
+                    f"NOT_CONFIGURED: {MASTER_KEY_ENV} is required (environment={environment_label()})."
                 )
             source = "env"
         elif key is None:
             key_file = os.environ.get(KEY_FILE_ENV, DEFAULT_KEY_FILE)
             key = _read_key_file(key_file)
             source = f"file:{key_file}"
-            if key is None and allow_generate:
+            if key is None and allow_generate and allow_auto_key:
                 if os.path.exists(key_file):
                     raise SecretsUnavailable(
                         f"Master key file {key_file!r} exists but is not a valid 32-byte key."
                     )
                 key = _write_key_file(key_file)
                 source = f"generated:{key_file}"
+            elif key is None and os.path.exists(key_file):
+                raise SecretsUnavailable(
+                    f"Master key file {key_file!r} exists but is not a valid 32-byte key."
+                )
         else:
             source = "env"
 
         if key is None:
             raise SecretsUnavailable(
-                "Secret writes are disabled: set ZONATA_SETTINGS_MASTER_KEY "
-                "to a 32-byte key (64 hex characters or base64)."
+                f"NOT_CONFIGURED: set {MASTER_KEY_ENV} to a 32-byte key "
+                f"(or ZONATA_ALLOW_DEV_VAULT_KEY=1 in an explicit dev environment)."
             )
 
         previous: List[MasterKey] = []

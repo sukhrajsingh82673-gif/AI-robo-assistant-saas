@@ -894,6 +894,180 @@ class TestPrompt06Adversarial(unittest.TestCase):
         )
         self.assertTrue(v_ok.allowed, f"Valid bound approval should pass policy; got {v_ok}")
 
+    # 19. Item 1 (PR #67 re-check): Strict flag allow-list + tar checkpoint canary
+    def test_19_terminal_flag_allowlist_and_tar_canary_exec(self) -> None:
+        tok, cid = self.tenant_a["token"], self.tenant_a["company_id"]
+        sys.path.insert(0, os.path.join(ROOT, "coworker_node"))
+        import agent as cw_agent
+
+        ws = pathlib.Path(self._tmp.name) / "ws_tar_canary"
+        ws.mkdir(exist_ok=True)
+        hello = ws / "hello.txt"
+        hello.write_text("SAFE_CONTENT", encoding="utf-8")
+        canary = ws / "CANARY_TAR_EXEC"
+        if canary.exists():
+            canary.unlink()
+
+        pol = {
+            "allowed_command_prefixes": [
+                "tar", "cat", "head", "tail", "ls", "pwd", "wc", "stat",
+                "echo", "date", "whoami", "uname", "df", "free", "mkdir",
+                "touch", "grep", "find", "gzip", "git status", "git diff",
+                "git log", "git branch",
+            ],
+            "denied_command_prefixes": ["mkfs"],
+            "allowed_websites": [],
+        }
+        dangerous_tar_cmds = (
+            'tar --checkpoint=1 --checkpoint-action=exec="touch CANARY_TAR_EXEC" -cf out.tar hello.txt',
+            "tar -I sh -cf out.tar hello.txt",
+            "tar -Ish -cf out.tar hello.txt",
+            "tar --use-compress-program=sh -cf out.tar hello.txt",
+            "tar --info-script=sh -cf out.tar hello.txt",
+            "tar -F sh -cf out.tar hello.txt",
+            "tar --rsh-command=sh -cf out.tar hello.txt",
+            "tar --to-command=sh -xf out.tar",
+            "tar -P -cf out.tar hello.txt",
+            "tar --absolute-names -cf out.tar hello.txt",
+            "tar --transform=s/a/b/ -cf out.tar hello.txt",
+            "tar --files-from=hello.txt -cf out.tar",
+        )
+        for cmd in dangerous_tar_cmds:
+            # Server must refuse with DANGEROUS_ARGUMENT_FORBIDDEN
+            st_s, r_s = self._http("POST", "/api/coworker/nodes/tasks", {
+                "capability": "terminal", "action_type": "terminal.exec",
+                "payload": {"command": cmd},
+            }, token=tok, company_id=cid)
+            self.assertEqual(st_s, 403, f"Server must refuse '{cmd}'; got {st_s}: {r_s}")
+            self.assertEqual(r_s.get("code"), "DANGEROUS_ARGUMENT_FORBIDDEN", f"Server wrong code for '{cmd}': {r_s}")
+            # Node must refuse with DANGEROUS_ARGUMENT_FORBIDDEN and never create canary
+            r_n = cw_agent._execute_task(
+                {"workspace_path": str(ws)},
+                {"task_id": "t_tar", "action_type": "terminal.exec", "payload": {"command": cmd}, "policy": pol},
+            )
+            self.assertEqual(r_n.get("status"), "REFUSED_POLICY", f"Node must refuse '{cmd}'; got {r_n}")
+            self.assertEqual(r_n.get("error_code"), "DANGEROUS_ARGUMENT_FORBIDDEN", f"Node wrong code for '{cmd}': {r_n}")
+            self.assertFalse(canary.exists(), f"CANARY FILE WAS CREATED by '{cmd}'!")
+
+        # GTFOBins commands must NOT be allowed by default
+        for bad_cmd in (
+            "sed -e 1p hello.txt",
+            "awk BEGIN{print} hello.txt",
+            "sort --compress-program=sh hello.txt",
+            "xargs echo",
+            "env",
+            "rsync -e sh hello.txt copy.txt",
+            "zip -T --unzip-command=sh a.zip hello.txt",
+            "find . -delete",
+            "git --exec-path=. status",
+        ):
+            st_g, r_g = self._http("POST", "/api/coworker/nodes/tasks", {
+                "capability": "terminal", "action_type": "terminal.exec",
+                "payload": {"command": bad_cmd},
+            }, token=tok, company_id=cid)
+            self.assertEqual(st_g, 403, f"Server allowed GTFOBins command '{bad_cmd}': {st_g} {r_g}")
+            r_gn = cw_agent._execute_task(
+                {"workspace_path": str(ws)},
+                {"task_id": "t_gtfo", "action_type": "terminal.exec", "payload": {"command": bad_cmd}, "policy": pol},
+            )
+            self.assertEqual(r_gn.get("status"), "REFUSED_POLICY", f"Node allowed GTFOBins command '{bad_cmd}': {r_gn}")
+
+        # Normal in-workspace tar & cat MUST still work
+        r_ok_tar = cw_agent._execute_task(
+            {"workspace_path": str(ws)},
+            {"task_id": "t_tar_ok", "action_type": "terminal.exec", "payload": {"command": "tar -cf out.tar hello.txt"}, "policy": pol},
+        )
+        self.assertEqual(r_ok_tar.get("status"), "COMPLETED", f"Normal tar failed: {r_ok_tar}")
+        self.assertTrue((ws / "out.tar").exists(), "Expected out.tar to be created inside workspace")
+        r_ok_cat = cw_agent._execute_task(
+            {"workspace_path": str(ws)},
+            {"task_id": "t_cat_ok", "action_type": "terminal.exec", "payload": {"command": "cat hello.txt"}, "policy": pol},
+        )
+        self.assertEqual(r_ok_cat.get("status"), "COMPLETED", r_ok_cat)
+        self.assertIn("SAFE_CONTENT", str(r_ok_cat.get("output") or ""))
+
+    # 20. Item 2 (PR #67 re-check): SettingsSecretVault fails closed + shared is_dev_environment + OpenRouter env path
+    def test_20_settings_secret_vault_fails_closed_and_openrouter_env_path(self) -> None:
+        from unittest.mock import patch
+        from core.runtime_env import is_dev_environment
+        from core.settings.errors import SecretsUnavailable
+        from core.settings.secrets import KeyRing
+
+        with tempfile.TemporaryDirectory() as key_dir:
+            key_file = os.path.join(key_dir, "should_not_exist.key")
+            cases = (
+                ("staging", ""),
+                ("", "staging"),
+                ("production", ""),
+                ("", "production"),
+                ("", ""),
+                ("unknown_env", ""),
+                ("staging", "development"),  # conflict must fail closed
+            )
+            for app_env, zonata_env in cases:
+                for allow_dev in ("0", "1"):
+                    env = {
+                        k: v for k, v in os.environ.items()
+                        if k not in ("ZONATA_SETTINGS_MASTER_KEY", "ZONATA_ENV", "APP_ENV", "ZONATA_ALLOW_DEV_VAULT_KEY", "ZONATA_PUBLIC_GA_MODE", "ZONATA_PRODUCTION", "ZONATA_STRICT_AUTH")
+                    }
+                    env["ZONATA_SETTINGS_KEY_FILE"] = key_file
+                    env["APP_ENV"] = app_env
+                    env["ZONATA_ENV"] = zonata_env
+                    env["ZONATA_ALLOW_DEV_VAULT_KEY"] = allow_dev
+                    with patch.dict(os.environ, env, clear=True):
+                        self.assertFalse(is_dev_environment(), f"Expected non-dev for APP_ENV={app_env!r} ZONATA_ENV={zonata_env!r}")
+                        with self.assertRaises(SecretsUnavailable, msg=f"Must fail closed for APP_ENV={app_env!r} ZONATA_ENV={zonata_env!r} dev={allow_dev}") as ctx:
+                            KeyRing.load()
+                        self.assertIn("NOT_CONFIGURED", str(ctx.exception))
+                        self.assertFalse(os.path.exists(key_file), f"Key file was auto-generated for APP_ENV={app_env!r} ZONATA_ENV={zonata_env!r} dev={allow_dev}!")
+
+            # Explicit development + explicit dev flag allows auto-key (0600)
+            dev_env = {
+                k: v for k, v in os.environ.items()
+                if k not in ("ZONATA_SETTINGS_MASTER_KEY", "ZONATA_ENV", "APP_ENV", "ZONATA_PUBLIC_GA_MODE", "ZONATA_PRODUCTION", "ZONATA_STRICT_AUTH")
+            }
+            dev_env["ZONATA_SETTINGS_KEY_FILE"] = key_file
+            dev_env["APP_ENV"] = "development"
+            dev_env["ZONATA_ALLOW_DEV_VAULT_KEY"] = "1"
+            with patch.dict(os.environ, dev_env, clear=True):
+                self.assertTrue(is_dev_environment())
+                ring = KeyRing.load()
+                self.assertIsNotNone(ring.current.key)
+                self.assertTrue(os.path.exists(key_file))
+                self.assertEqual(os.stat(key_file).st_mode & 0o077, 0)
+
+        # OpenRouter env var path still works when SettingsSecretVault is NOT_CONFIGURED
+        from core.llm_runtime import LLMRuntime
+        or_env = {
+            k: v for k, v in os.environ.items()
+            if k not in ("ZONATA_SETTINGS_MASTER_KEY", "ZONATA_ENV", "APP_ENV", "ZONATA_ALLOW_DEV_VAULT_KEY")
+        }
+        or_env["APP_ENV"] = "staging"
+        or_env["ZONATA_LLM_PROVIDER"] = "openrouter_free"
+        or_env["OPENROUTER_API_KEY"] = "sk-or-v1-env-fallback-path-test-key"
+        with patch.dict(os.environ, or_env, clear=True):
+            cfg = LLMRuntime().resolve_config(tenant_id=self.tenant_a["tenant_id"], company_id=self.tenant_a["company_id"])
+            self.assertEqual(cfg.get("api_key"), "sk-or-v1-env-fallback-path-test-key")
+
+    # 21. Item 3 (PR #67 re-check): BenchmarkVault fails closed without key
+    def test_21_benchmark_vault_fails_closed(self) -> None:
+        from unittest.mock import patch
+        from core.benchmarks.vault import BenchmarkVault
+
+        for env_name in ("staging", "production", ""):
+            clean = {
+                k: v for k, v in os.environ.items()
+                if k not in ("BENCHMARK_VAULT_KEY", "APP_ENV", "ZONATA_ENV", "ZONATA_ALLOW_DEV_VAULT_KEY")
+            }
+            clean["APP_ENV"] = env_name
+            with patch.dict(os.environ, clean, clear=True):
+                with self.assertRaises(RuntimeError, msg=f"BenchmarkVault must fail closed for APP_ENV={env_name!r}") as ctx:
+                    BenchmarkVault()
+                self.assertIn("NOT_CONFIGURED", str(ctx.exception))
+
+        v = BenchmarkVault(master_encryption_key=b"test-explicit-benchmark-key-32b!")
+        self.assertIsNotNone(v)
+
 
 if __name__ == "__main__":
     unittest.main()

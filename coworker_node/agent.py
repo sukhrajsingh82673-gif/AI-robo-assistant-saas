@@ -64,15 +64,64 @@ _INTERPRETER_BINS = frozenset({
 _FILE_ARG_CMDS = frozenset({
     "cat", "head", "tail", "ls", "wc", "stat", "mkdir", "touch", "find", "grep", "tar", "gzip",
 })
-_FIND_DENY_FLAGS = frozenset({"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fls", "-fprintf"})
-_TAR_DENY_FLAGS = frozenset({
-    "--to-command", "-P", "--absolute-names", "-C", "--directory", "--transform",
-    "-I", "--use-compress-program",
-})
-_GIT_DENY_FLAGS = frozenset({
-    "-C", "-c", "--git-dir", "--work-tree", "--exec-path", "--upload-pack", "--receive-pack",
-})
-_GIT_SAFE_SUBCMDS = frozenset({"status", "diff", "log", "branch", "show"})
+# Explicit safe-flag ALLOW-LIST per command (mirrors core/coworker/node_policy.py).
+# Any flag starting with '-' not listed here is refused with DANGEROUS_ARGUMENT_FORBIDDEN.
+SAFE_SHORT_FLAGS = {
+    "cat": "nbsETv",
+    "head": "ncqv",
+    "tail": "ncqv",
+    "ls": "alhdRSrt1",
+    "pwd": "",
+    "wc": "lwcLm",
+    "stat": "ct",
+    "echo": "n",
+    "date": "uR",
+    "whoami": "",
+    "uname": "asnrvmpio",
+    "df": "hkmT",
+    "free": "hmgkb",
+    "mkdir": "p",
+    "touch": "",
+    "grep": "inrRvclLwxEFHhoqsm",
+    "tar": "cxtzjJvf",
+    "gzip": "dkvlt123456789",
+}
+SAFE_LONG_FLAGS = {
+    "cat": frozenset(),
+    "head": frozenset({"--lines", "--bytes"}),
+    "tail": frozenset({"--lines", "--bytes"}),
+    "ls": frozenset(),
+    "pwd": frozenset(),
+    "wc": frozenset(),
+    "stat": frozenset({"--format"}),
+    "echo": frozenset(),
+    "date": frozenset({"--utc"}),
+    "whoami": frozenset(),
+    "uname": frozenset(),
+    "df": frozenset(),
+    "free": frozenset(),
+    "mkdir": frozenset(),
+    "touch": frozenset(),
+    "grep": frozenset(),
+    "find": frozenset({"-maxdepth", "-mindepth", "-name", "-iname", "-type", "-size", "-empty", "-print"}),
+    "tar": frozenset(),
+    "gzip": frozenset({"--decompress", "--keep", "--list", "--test", "--verbose"}),
+}
+SAFE_VALUE_FLAGS = {
+    "head": frozenset({"-n", "-c", "--lines", "--bytes"}),
+    "tail": frozenset({"-n", "-c", "--lines", "--bytes"}),
+    "stat": frozenset({"-c", "--format"}),
+    "grep": frozenset({"-m"}),
+    "find": frozenset({"-maxdepth", "-mindepth", "-name", "-iname", "-type", "-size"}),
+    "tar": frozenset({"-f"}),
+}
+_GIT_SAFE_SUBCMDS = {
+    "status": frozenset({"-s", "--short", "-b", "--branch", "--porcelain"}),
+    "diff": frozenset({"--stat", "--name-only", "--name-status", "--cached", "--staged"}),
+    "log": frozenset({"-n", "--oneline", "--stat", "--max-count"}),
+    "branch": frozenset({"-a", "-r", "-v", "--list"}),
+    "show": frozenset({"--stat", "--name-only", "--name-status"}),
+}
 _SHELL_META_RE = re.compile(r"[;&|><`$\n\r~]|\$\(")
 _METADATA_HOSTS = frozenset({"metadata.google.internal", "169.254.169.254"})
 
@@ -289,41 +338,92 @@ def _check_local_command_policy(
         return False, "COMMAND_NOT_ALLOWED"
 
     ws_real = pathlib.Path(os.path.realpath(str(workspace)))
-    if bin_name == "find":
-        for tok in parts[1:]:
-            if tok in _FIND_DENY_FLAGS:
-                return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
-            if not tok.startswith("-") and _arg_escapes_workspace(tok, ws_real):
-                return False, "PATH_OUTSIDE_WORKSPACE_FORBIDDEN"
-    elif bin_name == "tar":
-        for tok in parts[1:]:
-            flag_head = tok.split("=", 1)[0]
-            if flag_head in _TAR_DENY_FLAGS:
-                return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
-            if "=" in tok and _arg_escapes_workspace(tok.split("=", 1)[1], ws_real):
-                return False, "PATH_OUTSIDE_WORKSPACE_FORBIDDEN"
-            if not tok.startswith("-") and _arg_escapes_workspace(tok, ws_real):
-                return False, "PATH_OUTSIDE_WORKSPACE_FORBIDDEN"
-    elif bin_name == "git":
-        for tok in parts[1:]:
-            flag_head = tok.split("=", 1)[0]
-            if flag_head in _GIT_DENY_FLAGS or (tok.startswith("-C") and len(tok) > 2) or (tok.startswith("-c") and len(tok) > 2):
-                return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
-        subcmd = next((t.lower() for t in parts[1:] if not t.startswith("-")), "")
-        if subcmd and subcmd not in _GIT_SAFE_SUBCMDS:
+    args = parts[1:]
+    if bin_name == "git":
+        if not args or args[0].startswith("-"):
+            return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
+        subcmd = args[0].lower()
+        allowed_git_flags = _GIT_SAFE_SUBCMDS.get(subcmd)
+        if allowed_git_flags is None:
             return False, "COMMAND_NOT_ALLOWED"
-    elif bin_name == "grep":
-        for tok in parts[1:]:
-            if tok in ("-f", "--file") or tok.startswith("--file="):
+        i = 1
+        while i < len(args):
+            tok = args[i]
+            if tok.startswith("-"):
+                head = tok.split("=", 1)[0]
+                if head not in allowed_git_flags:
+                    return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
+                if head in ("-n", "--max-count") and "=" not in tok:
+                    i += 1
+                    if i >= len(args) or not args[i].isdigit():
+                        return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
+            elif _arg_escapes_workspace(tok, ws_real):
+                return False, "PATH_OUTSIDE_WORKSPACE_FORBIDDEN"
+            i += 1
+        return True, "OK"
+
+    if bin_name == "find":
+        allowed_find = SAFE_LONG_FLAGS["find"]
+        val_find = SAFE_VALUE_FLAGS["find"]
+        i = 0
+        while i < len(args):
+            tok = args[i]
+            if tok.startswith("-"):
+                if tok not in allowed_find:
+                    return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
+                if tok in val_find:
+                    i += 1
+                    if i >= len(args):
+                        return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
+                    if tok in ("-maxdepth", "-mindepth") and not args[i].isdigit():
+                        return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
+            elif _arg_escapes_workspace(tok, ws_real):
+                return False, "PATH_OUTSIDE_WORKSPACE_FORBIDDEN"
+            i += 1
+        return True, "OK"
+
+    if bin_name not in SAFE_SHORT_FLAGS:
+        return False, "COMMAND_NOT_ALLOWED"
+
+    short_ok = set(SAFE_SHORT_FLAGS[bin_name])
+    long_ok = SAFE_LONG_FLAGS[bin_name]
+    val_flags = SAFE_VALUE_FLAGS.get(bin_name, frozenset())
+    is_file_cmd = bin_name in _FILE_ARG_CMDS
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "--" or tok.startswith("--"):
+            head = tok.split("=", 1)[0]
+            if head not in long_ok:
                 return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
-            if not tok.startswith("-") and _arg_escapes_workspace(tok, ws_real):
+            if "=" in tok and is_file_cmd and _arg_escapes_workspace(tok.split("=", 1)[1], ws_real):
                 return False, "PATH_OUTSIDE_WORKSPACE_FORBIDDEN"
-    elif bin_name in _FILE_ARG_CMDS:
-        for tok in parts[1:]:
-            if not tok.startswith("-") and _arg_escapes_workspace(tok, ws_real):
-                return False, "PATH_OUTSIDE_WORKSPACE_FORBIDDEN"
-            if "=" in tok and _arg_escapes_workspace(tok.split("=", 1)[1], ws_real):
-                return False, "PATH_OUTSIDE_WORKSPACE_FORBIDDEN"
+            if head in val_flags and "=" not in tok:
+                i += 1
+                if i >= len(args):
+                    return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
+        elif tok.startswith("-") and len(tok) > 1:
+            if bin_name in ("head", "tail") and tok[1:].isdigit():
+                i += 1
+                continue
+            chars = tok[1:]
+            if not all(ch in short_ok for ch in chars):
+                return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
+            if bin_name == "tar" and "f" in chars:
+                if not chars.endswith("f"):
+                    return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
+                i += 1
+                if i >= len(args) or _arg_escapes_workspace(args[i], ws_real):
+                    return False, "PATH_OUTSIDE_WORKSPACE_FORBIDDEN"
+            elif len(chars) == 1 and f"-{chars}" in val_flags:
+                i += 1
+                if i >= len(args):
+                    return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
+            elif len(chars) > 1 and any(f"-{ch}" in val_flags for ch in chars[:-1]):
+                return False, "DANGEROUS_ARGUMENT_FORBIDDEN"
+        elif is_file_cmd and _arg_escapes_workspace(tok, ws_real):
+            return False, "PATH_OUTSIDE_WORKSPACE_FORBIDDEN"
+        i += 1
     return True, "OK"
 
 

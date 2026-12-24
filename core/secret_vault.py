@@ -38,13 +38,12 @@ class SecretVault:
         if raw_key:
             self._key = hashlib.sha256(raw_key.encode("utf-8")).digest()
         else:
-            app_env = str(os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
-            allow_dev = str(os.environ.get("ZONATA_ALLOW_DEV_VAULT_KEY") or "").strip() == "1"
-            if allow_dev and app_env in _DEV_ALLOWED_ENVS:
+            from core.runtime_env import environment_label, is_dev_flag_allowed
+            if is_dev_flag_allowed("ZONATA_ALLOW_DEV_VAULT_KEY"):
                 self._key = _secrets.token_bytes(32)
             else:
                 raise RuntimeError(
-                    f"NOT_CONFIGURED: SECRET_VAULT_KEY is required for SecretVault (APP_ENV={app_env or 'unknown'})."
+                    f"NOT_CONFIGURED: SECRET_VAULT_KEY is required for SecretVault (environment={environment_label()})."
                 )
         self._ensure_table()
 
