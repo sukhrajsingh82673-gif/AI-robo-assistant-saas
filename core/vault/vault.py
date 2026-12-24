@@ -16,6 +16,7 @@ import hmac
 import json
 import logging
 import os
+import secrets as _secrets
 import time
 import uuid
 from typing import Dict, List, Optional, Tuple, Any
@@ -36,14 +37,34 @@ from .origin import OriginValidator
 logger = logging.getLogger("zonata.vault")
 
 
+_DEV_ALLOWED_ENVS = frozenset({"development", "dev", "local", "test"})
+
+
+class VaultNotConfiguredError(RuntimeError):
+    """Raised when vault master key is missing and dev fallback is not permitted."""
+
+
+def _resolve_vault_master_key(master_key: Optional[str], env_var: str) -> bytes:
+    """Resolve vault root key fail-closed (no hardcoded fallback anywhere)."""
+    raw_key = str(master_key or os.environ.get(env_var) or "").strip()
+    if raw_key:
+        return hashlib.sha256(raw_key.encode("utf-8")).digest()
+    app_env = str(os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
+    allow_dev = str(os.environ.get("ZONATA_ALLOW_DEV_VAULT_KEY") or "").strip() == "1"
+    if allow_dev and app_env in _DEV_ALLOWED_ENVS:
+        return _secrets.token_bytes(32)
+    raise VaultNotConfiguredError(
+        f"NOT_CONFIGURED: {env_var} is required for OriginBoundSecretVault (APP_ENV={app_env or 'unknown'})."
+    )
+
+
 class OriginBoundSecretVault:
     """
     Sovereign credential vault with origin-binding and zero-leakage guarantees.
     """
 
     def __init__(self, master_key: Optional[str] = None):
-        raw_key = master_key or os.environ.get("KMS_MASTER_KEY", "sovereign_production_vault_master_key_32_chars!")
-        self._root_key = hashlib.sha256(raw_key.encode("utf-8")).digest()
+        self._root_key = _resolve_vault_master_key(master_key, "KMS_MASTER_KEY")
 
     def _derive_tenant_key(self, tenant_id: str) -> bytes:
         """Derives per-tenant cryptographic subkey from root key."""
@@ -79,7 +100,8 @@ class OriginBoundSecretVault:
         plain_bytes = bytes([b ^ stream_key[i % len(stream_key)] for i, b in enumerate(cipher_bytes)])
         return plain_bytes.decode("utf-8")
 
-    def ensure_tables(self, conn) -> None:
+    @classmethod
+    def ensure_tables(cls, conn) -> None:
         """Ensures vault tables exist across SQLite and PostgreSQL."""
         if db.is_postgresql():
             import pathlib

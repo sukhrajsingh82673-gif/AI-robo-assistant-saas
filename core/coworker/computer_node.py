@@ -36,7 +36,14 @@ from typing import Any, Dict, List, Optional, Tuple
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from core.coworker.node_policy import _setting, evaluate_node_task_policy, redact_value
+from core.coworker.node_policy import (
+    ACTION_TO_CAPABILITY,
+    NOT_IMPLEMENTED_ACTIONS,
+    _setting,
+    evaluate_node_task_policy,
+    get_effective_node_policy,
+    redact_value,
+)
 from core.db import db, tenant_scope
 from core.evidence_service import evidence_service
 
@@ -479,7 +486,7 @@ def get_active_node(tenant_id: str, company_id: str, preferred_node_id: str = ""
 
 
 def get_capabilities_status(tenant_id: str, company_id: str) -> Dict[str, Any]:
-    """Return honest capability statuses reflecting live node connectivity & settings."""
+    """Return honest capability statuses reflecting live node connectivity, settings, & built actions."""
     nodes = list_nodes(tenant_id, company_id)
     online_nodes = [n for n in nodes if n.get("online")]
     connected = bool(online_nodes)
@@ -487,7 +494,7 @@ def get_capabilities_status(tenant_id: str, company_id: str) -> Dict[str, Any]:
     caps = []
     for cap, setting_key, label in (
         ("browser", "coworker_cap_browser", "Browser control (persistent co-worker profile)"),
-        ("terminal", "coworker_cap_terminal", "Governed Linux terminal (WSL on Windows)"),
+        ("terminal", "coworker_cap_terminal", "Governed Linux terminal (policy-level confinement, not OS sandbox)"),
         ("desktop", "coworker_cap_desktop", "Desktop apps & workspace files"),
         ("github", "coworker_cap_github", "GitHub PR-only workflow (no push to main / merge)"),
     ):
@@ -499,14 +506,38 @@ def get_capabilities_status(tenant_id: str, company_id: str) -> Dict[str, Any]:
             from core.coworker.github_pr import _resolve_github_token
             has_tok = bool(_resolve_github_token(tenant_id, company_id))
             status = "CONFIGURED" if has_tok else ("BLOCKED_NO_NODE" if not connected else "NOT_CONFIGURED")
-            detail = "Fine-grained token configured (PR-only)." if has_tok else "No GitHub token stored in Settings secret store."
+            detail = "Fine-grained token configured (PR-only; github.commit/push on node are NOT_IMPLEMENTED)." if has_tok else "No GitHub token stored in Settings secret store."
+        elif cap == "terminal":
+            if not connected:
+                status = "BLOCKED_NO_NODE"
+                detail = "No computer connected — connect one in Settings → Co-worker. (When connected, terminal is PARTIAL: policy-level confinement only, NOT an OS sandbox.)"
+            else:
+                status = "PARTIAL"
+                detail = f"Policy-level confinement only — NOT an OS sandbox (container/WSL sandbox required). Ready on '{active['label']}' ({active['platform']})."
         elif not connected:
             status = "BLOCKED_NO_NODE"
             detail = "No computer connected — connect one in Settings → Co-worker."
+        elif cap == "browser":
+            status = "UNVERIFIED_ON_REAL_HOST"
+            detail = f"navigate/screenshot wired on '{active['label']}'; Playwright unverified here; click/type/upload/download/account.* are NOT_IMPLEMENTED."
         else:
-            status = "ONLINE"
-            detail = f"Ready on node '{active['label']}' ({active['platform']})."
+            status = "PARTIAL"
+            detail = f"fs.* ready on '{active['label']}'; desktop.open/install/uninstall are NOT_IMPLEMENTED."
         caps.append({"capability": cap, "label": label, "enabled": enabled, "status": status, "detail": detail})
+    action_statuses: Dict[str, str] = {}
+    for act in sorted(ACTION_TO_CAPABILITY.keys()):
+        if act in NOT_IMPLEMENTED_ACTIONS:
+            action_statuses[act] = "NOT_IMPLEMENTED"
+        elif act == "terminal.exec":
+            action_statuses[act] = "PARTIAL"
+        elif act in ("browser.navigate", "browser.open", "browser.screenshot"):
+            action_statuses[act] = "UNVERIFIED_ON_REAL_HOST"
+        elif act in ("fs.read", "fs.write", "fs.list", "fs.delete"):
+            action_statuses[act] = "PARTIAL" if not connected else "ONLINE"
+        elif act == "github.pr":
+            action_statuses[act] = "CONFIGURED"
+        else:
+            action_statuses[act] = "REFUSED_POLICY"
     return {
         "success": True,
         "node_connected": connected,
@@ -514,6 +545,7 @@ def get_capabilities_status(tenant_id: str, company_id: str) -> Dict[str, Any]:
         "total_nodes": len(nodes),
         "active_node": active,
         "capabilities": caps,
+        "action_statuses": action_statuses,
     }
 
 
@@ -540,6 +572,7 @@ def submit_task(
         action_type=action_type,
         payload=payload or {},
         scope=scope,
+        node_id=node_id,
     )
     ev_hash = _sha256(json.dumps({
         "task_id": task_id, "capability": capability, "action_type": action_type,
@@ -605,6 +638,34 @@ def submit_task(
             "evidence_sha256": ev_hash,
         }, 202)
 
+    # Refuse to dispatch unimplemented node actions (never silently queue!)
+    if str(action_type or "").strip().lower() in NOT_IMPLEMENTED_ACTIONS:
+        with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO coworker_node_tasks (
+                    task_id, tenant_id, company_id, node_id, capability, scope, action_type,
+                    payload_json, status, autonomy_tier, approval_id, result_json,
+                    error_code, error_message, evidence_sha256, created_by, created_at, updated_at
+                ) VALUES (?, ?, ?, '', ?, ?, ?, ?, 'NOT_IMPLEMENTED', ?, '', '{}', 'NOT_IMPLEMENTED', ?, ?, ?, ?, ?)
+                """,
+                (
+                    task_id, tenant_id, company_id, capability, scope, action_type,
+                    json.dumps(safe_payload), verdict.autonomy_tier,
+                    f"Action '{action_type}' is NOT_IMPLEMENTED on the co-worker node.",
+                    ev_hash, created_by, now, now,
+                ),
+            )
+            conn.commit()
+        return ({
+            "success": False,
+            "task_id": task_id,
+            "status": "NOT_IMPLEMENTED",
+            "code": "NOT_IMPLEMENTED",
+            "error": f"Action '{action_type}' is NOT_IMPLEMENTED on the co-worker node and will not be dispatched.",
+            "evidence_sha256": ev_hash,
+        }, 501)
+
     active = get_active_node(tenant_id, company_id, node_id)
     if not active:
         with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
@@ -660,6 +721,7 @@ def submit_task(
 def poll_tasks(node: Dict[str, Any], *, max_items: int = 5) -> List[Dict[str, Any]]:
     tid, cid, nid = node["tenant_id"], node["company_id"], node["node_id"]
     now = _now()
+    eff_policy = get_effective_node_policy(tid, cid)
     with tenant_scope(tid, cid), db.get_connection() as conn:
         rows = conn.execute(
             "SELECT task_id, capability, scope, action_type, payload_json, autonomy_tier, created_at "
@@ -672,6 +734,7 @@ def poll_tasks(node: Dict[str, Any], *, max_items: int = 5) -> List[Dict[str, An
         for r in rows:
             d = dict(r)
             d["payload"] = json.loads(d.pop("payload_json", "{}") or "{}")
+            d["policy"] = eff_policy
             conn.execute(
                 "UPDATE coworker_node_tasks SET status = 'DISPATCHED', updated_at = ? WHERE task_id = ? AND tenant_id = ?",
                 (now, d["task_id"], tid),
@@ -686,15 +749,66 @@ def poll_tasks(node: Dict[str, Any], *, max_items: int = 5) -> List[Dict[str, An
 
 
 def submit_task_result(node: Dict[str, Any], task_id: str, result_payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Record redacted node task result, screenshot ring buffer metadata, and evidence."""
+    """Record redacted node task result, store screenshot PNG in Records → Evidence, and log evidence."""
     tid, cid, nid = node["tenant_id"], node["company_id"], node["node_id"]
     now = _now()
-    safe_result = redact_value(result_payload or {})
+    raw_result = dict(result_payload or {})
+    png_b64 = raw_result.pop("screenshot_png_b64", None)
+    safe_result = redact_value(raw_result)
     new_status = str(safe_result.get("status") or "COMPLETED").upper()
-    if new_status not in ("COMPLETED", "FAILED", "HUMAN_TAKEOVER", "REFUSED_POLICY"):
+    if new_status not in ("COMPLETED", "FAILED", "HUMAN_TAKEOVER", "REFUSED_POLICY", "NOT_IMPLEMENTED", "PARTIAL"):
         new_status = "COMPLETED"
     err_code = str(safe_result.get("error_code") or "")[:64]
     err_msg = str(safe_result.get("error_message") or "")[:300]
+
+    # Store screenshot bytes in Records → Evidence folder with SHA-256 verification & retention
+    record_doc_id = str(safe_result.get("record_doc_id") or "")[:80]
+    evidence_status = ""
+    shot_sha = str(safe_result.get("screenshot_sha256") or "").strip().lower()
+    if shot_sha:
+        days = max(1, min(int(_setting("coworker_screenshot_retention_days", tid, cid, 30) or 30), 365))
+        if png_b64:
+            try:
+                png_bytes = base64.b64decode(str(png_b64), validate=True)
+                if len(png_bytes) > 4 * 1024 * 1024:
+                    return {"success": False, "code": "SCREENSHOT_TOO_LARGE", "error": "Screenshot exceeds 4 MB limit."}
+                if not png_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+                    return {"success": False, "code": "INVALID_SCREENSHOT_FORMAT", "error": "Screenshot must be a valid PNG."}
+                actual_sha = hashlib.sha256(png_bytes).hexdigest()
+                if not hmac.compare_digest(actual_sha, shot_sha):
+                    return {"success": False, "code": "SCREENSHOT_HASH_MISMATCH", "error": "Screenshot SHA-256 does not match uploaded PNG."}
+                from core.records_workspace import RecordFolderService
+                with tenant_scope(tid, cid):
+                    rsvc = RecordFolderService(tid, company_id=cid)
+                    doc = rsvc.create_document(
+                        company_id=cid,
+                        folder_name="Evidence",
+                        record_type="evidence",
+                        title=f"Browser Screenshot ({task_id})",
+                        filename=f"screenshot-{task_id}.png",
+                        raw_bytes=png_bytes,
+                        mime="image/png",
+                        metadata={
+                            "action_id": task_id,
+                            "hash_ref": actual_sha,
+                            "node_id": nid,
+                            "url": str(safe_result.get("url") or "")[:300],
+                            "retention_days": days,
+                            "masked_sensitive_fields": bool(safe_result.get("masked_sensitive_fields", False)),
+                        },
+                        created_by=f"node:{nid}",
+                    )
+                    record_doc_id = str((doc or {}).get("id") or (doc or {}).get("document_id") or "")
+                    evidence_status = "STORED" if record_doc_id else "PARTIAL"
+            except Exception as exc:
+                evidence_status = "PARTIAL"
+                safe_result["evidence_error"] = str(exc)[:200]
+        else:
+            evidence_status = "PARTIAL"
+        safe_result["record_doc_id"] = record_doc_id
+        safe_result["evidence_status"] = evidence_status
+        safe_result["retention_days"] = days
+
     ev_hash = _sha256(json.dumps({"task_id": task_id, "status": new_status, "result": safe_result, "at": now}, sort_keys=True, default=str))
 
     with tenant_scope(tid, cid), db.get_connection() as conn:
@@ -713,7 +827,7 @@ def submit_task_result(node: Dict[str, Any], task_id: str, result_payload: Dict[
             """,
             (new_status, json.dumps(safe_result), err_code, err_msg, ev_hash, now, task_id, tid, cid),
         )
-        if safe_result.get("screenshot_sha256"):
+        if shot_sha:
             days = max(1, min(int(_setting("coworker_screenshot_retention_days", tid, cid, 30) or 30), 365))
             exp = now + days * 86400.0
             conn.execute("DELETE FROM coworker_node_screenshots WHERE tenant_id = ? AND company_id = ? AND expires_at < ?", (tid, cid, now))
@@ -727,8 +841,8 @@ def submit_task_result(node: Dict[str, Any], task_id: str, result_payload: Dict[
                 (
                     f"shot_{uuid.uuid4().hex[:12]}", tid, cid, nid, task_id,
                     str(safe_result.get("url") or "")[:300],
-                    str(safe_result.get("record_doc_id") or "")[:80],
-                    str(safe_result.get("screenshot_sha256") or "")[:128],
+                    record_doc_id[:80],
+                    shot_sha[:128],
                     exp, now,
                 ),
             )
@@ -741,7 +855,11 @@ def submit_task_result(node: Dict[str, Any], task_id: str, result_payload: Dict[
         )
     except Exception:
         pass
-    return {"success": True, "task_id": task_id, "status": new_status, "evidence_sha256": ev_hash}
+    out = {"success": True, "task_id": task_id, "status": new_status, "evidence_sha256": ev_hash}
+    if shot_sha:
+        out["record_doc_id"] = record_doc_id
+        out["evidence_status"] = evidence_status
+    return out
 
 
 def list_tasks(tenant_id: str, company_id: str, *, limit: int = 50) -> List[Dict[str, Any]]:

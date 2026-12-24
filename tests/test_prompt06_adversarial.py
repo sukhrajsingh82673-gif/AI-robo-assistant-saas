@@ -297,8 +297,8 @@ class TestPrompt06Adversarial(unittest.TestCase):
             st, r = self._http("POST", pp, body, token=tok_a)
             self.assertEqual(st, 404, f"POST {pp} expected 404, got {st}: {r}")
 
-    # 9. Pairing brute-force lockout (5 bad attempts -> 429) — runs last so 127.0.0.1 isn't locked before earlier tests
-    def test_09_pairing_bruteforce_lockout(self) -> None:
+    # 99. Pairing brute-force lockout (5 bad attempts -> 429) — runs last so 127.0.0.1 isn't locked before earlier tests
+    def test_99_pairing_bruteforce_lockout(self) -> None:
         _, pub_b64 = _new_ed25519_pair()
         statuses = []
         for i in range(7):
@@ -416,6 +416,483 @@ class TestPrompt06Adversarial(unittest.TestCase):
             saved_cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
             self.assertIn("private_key_pem", saved_cfg, "Node must store Ed25519 private key locally!")
             self.assertNotIn("signing_secret", saved_cfg)
+
+    # 10. Item 1: Browser URL policy for ALL actions + redirects + allowed sites (server & node)
+    def test_10_browser_url_policy_all_actions_and_redirects(self) -> None:
+        tok, cid = self.tenant_a["token"], self.tenant_a["company_id"]
+        browser_actions = (
+            "browser.navigate", "browser.open", "browser.screenshot",
+            "browser.click", "browser.type", "browser.upload",
+            "browser.download", "account.signup", "account.signin",
+        )
+        bad_urls = (
+            "file:///etc/passwd",
+            "data:text/html,<script>alert(1)</script>",
+            "javascript:alert(1)",
+            "chrome://settings",
+            "about:blank",
+            "ftp://example.com/file",
+            "http://127.0.0.1/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.0.0.1/admin",
+        )
+        for act in browser_actions:
+            for url in bad_urls:
+                st, res = self._http("POST", "/api/coworker/nodes/tasks", {
+                    "capability": "browser",
+                    "action_type": act,
+                    "payload": {"url": url},
+                }, token=tok, company_id=cid)
+                self.assertEqual(st, 403, f"Server must refuse {act} url={url}; got {st}: {res}")
+
+        # Configure allowed site and verify disallowed vs allowed
+        st_set, rs = self._http("POST", "/api/settings/v2/values/bulk", {
+            "company_id": cid,
+            "changes": [{"key": "coworker_allowed_websites", "value": "example.com", "scope_type": "company", "expected_version": 0}],
+        }, token=tok, company_id=cid)
+        self.assertEqual(st_set, 200, rs)
+        try:
+            st_dis, r_dis = self._http("POST", "/api/coworker/nodes/tasks", {
+                "capability": "browser", "action_type": "browser.screenshot",
+                "payload": {"url": "https://notallowed.example.org/"},
+            }, token=tok, company_id=cid)
+            self.assertEqual(st_dis, 403, r_dis)
+
+            st_ok, r_ok = self._http("POST", "/api/coworker/nodes/tasks", {
+                "capability": "browser", "action_type": "browser.navigate",
+                "payload": {"url": "https://example.com/"},
+            }, token=tok, company_id=cid)
+            self.assertNotEqual(st_ok, 403, f"Allowed site refused: {st_ok} {r_ok}")
+        finally:
+            self._http("POST", "/api/settings/v2/values/bulk", {
+                "company_id": cid,
+                "changes": [{"key": "coworker_allowed_websites", "value": "", "scope_type": "company", "expected_version": 1}],
+            }, token=tok, company_id=cid)
+
+        # Node-side URL & redirect validation
+        sys.path.insert(0, os.path.join(ROOT, "coworker_node"))
+        import agent as cw_agent
+        self.assertTrue(hasattr(cw_agent, "_validate_browser_url"), "agent.py must expose _validate_browser_url")
+        for url in ("file:///etc/passwd", "http://127.0.0.1/", "http://169.254.169.254/", "https://evil.org/"):
+            ok, code = cw_agent._validate_browser_url(url, ["example.com"])
+            self.assertFalse(ok, f"Node allowed unsafe URL {url} ({code})")
+        ok_good, _ = cw_agent._validate_browser_url("https://example.com/page", ["example.com"], resolve_dns=False)
+        self.assertTrue(ok_good, "Node refused allowed site https://example.com/page")
+
+        # Redirect to disallowed host must be refused by node browser.screenshot handler
+        ws = pathlib.Path(self._tmp.name) / "ws_url_test"
+        ws.mkdir(exist_ok=True)
+        res_file = cw_agent._execute_task(
+            {"workspace_path": str(ws)},
+            {"task_id": "t_url_1", "action_type": "browser.screenshot",
+             "payload": {"url": "file:///etc/passwd"},
+             "policy": {"allowed_websites": ["example.com"], "allowed_command_prefixes": ["echo"], "denied_command_prefixes": []}},
+        )
+        self.assertEqual(res_file.get("status"), "REFUSED_POLICY", res_file)
+
+        # Redirect validator helper blocks redirect target to private/disallowed host
+        self.assertTrue(hasattr(cw_agent, "_check_redirect_target"), "agent.py must validate redirect targets")
+        ok_rd, _ = cw_agent._check_redirect_target("http://127.0.0.1/secret", ["example.com"])
+        self.assertFalse(ok_rd)
+        ok_rd2, _ = cw_agent._check_redirect_target("https://evil.org/", ["example.com"])
+        self.assertFalse(ok_rd2)
+
+    # 11. Items 2 & 3: Terminal confinement + symlink escape + single allow-list from server
+    def test_11_terminal_confinement_and_single_allowlist(self) -> None:
+        tok, cid = self.tenant_a["token"], self.tenant_a["company_id"]
+        pair, priv = self._pair_ed25519(self.tenant_a, "term-conf-pc")
+
+        # Outside paths, dangerous flags, and bare python3/node refused by server
+        bad_cmds = (
+            "cat /etc/passwd",
+            "cat ../x",
+            "find / -exec id ;",
+            "find . -exec id {} +",
+            "tar -xf /tmp/a.tar",
+            "tar -xf a.tar -C /tmp",
+            "tar --to-command=sh -xf a.tar",
+            "git -C / status",
+            "git -c core.pager=sh status",
+            'python3 -c "open(\'/etc/passwd\')"',
+            'node -e "process.exit(0)"',
+            "ls | cat",
+            "echo hi > out.txt",
+            "cat ~/.ssh/id_rsa",
+            "echo $HOME",
+            "echo $(id)",
+        )
+        for cmd in bad_cmds:
+            st, res = self._http("POST", "/api/coworker/nodes/tasks", {
+                "capability": "terminal", "action_type": "terminal.exec",
+                "payload": {"command": cmd},
+            }, token=tok, company_id=cid)
+            self.assertEqual(st, 403, f"Server must refuse '{cmd}'; got {st}: {res}")
+
+        # Node-side confinement including symlink inside workspace pointing outside
+        sys.path.insert(0, os.path.join(ROOT, "coworker_node"))
+        import agent as cw_agent
+        self.assertFalse(hasattr(cw_agent, "ALLOWED_CMD_PREFIXES"), "Hardcoded ALLOWED_CMD_PREFIXES must be removed as authority from agent.py")
+        ws = pathlib.Path(self._tmp.name) / "ws_confine"
+        ws.mkdir(exist_ok=True)
+        outside = pathlib.Path(self._tmp.name) / "outside_secret.txt"
+        outside.write_text("TOP_SECRET_OUTSIDE", encoding="utf-8")
+        sym = ws / "escape_link.txt"
+        if sym.exists() or sym.is_symlink():
+            sym.unlink()
+        sym.symlink_to(outside)
+        inside = ws / "hello.txt"
+        inside.write_text("HELLO_INSIDE", encoding="utf-8")
+
+        pol = {
+            "allowed_command_prefixes": ["cat", "echo", "find", "tar", "git status", "uname"],
+            "denied_command_prefixes": ["mkfs"],
+            "allowed_websites": [],
+        }
+        for cmd in (
+            f"cat {outside}",
+            "cat ../outside_secret.txt",
+            "cat escape_link.txt",
+            "find / -exec id",
+            "tar -xf /tmp/a.tar",
+            "git -C / status",
+            'python3 -c "open(\'/etc/passwd\')"',
+        ):
+            r = cw_agent._execute_task(
+                {"workspace_path": str(ws)},
+                {"task_id": "t_cf", "action_type": "terminal.exec", "payload": {"command": cmd}, "policy": pol},
+            )
+            self.assertEqual(r.get("status"), "REFUSED_POLICY", f"Node must refuse '{cmd}'; got {r}")
+
+        # Missing policy fails closed on node
+        r_nopol = cw_agent._execute_task(
+            {"workspace_path": str(ws)},
+            {"task_id": "t_np", "action_type": "terminal.exec", "payload": {"command": "echo hi"}},
+        )
+        self.assertEqual(r_nopol.get("status"), "REFUSED_POLICY", r_nopol)
+
+        # Single allow-list: changing policy changes node behaviour immediately
+        r_ok = cw_agent._execute_task(
+            {"workspace_path": str(ws)},
+            {"task_id": "t_ok", "action_type": "terminal.exec", "payload": {"command": "cat hello.txt"}, "policy": pol},
+        )
+        self.assertEqual(r_ok.get("status"), "COMPLETED", r_ok)
+        self.assertIn("HELLO_INSIDE", str(r_ok.get("output") or ""))
+
+        pol_echo_only = {"allowed_command_prefixes": ["echo"], "denied_command_prefixes": [], "allowed_websites": []}
+        r_changed = cw_agent._execute_task(
+            {"workspace_path": str(ws)},
+            {"task_id": "t_ch", "action_type": "terminal.exec", "payload": {"command": "cat hello.txt"}, "policy": pol_echo_only},
+        )
+        self.assertEqual(r_changed.get("status"), "REFUSED_POLICY", r_changed)
+
+        # Server delivers owner's allow-list & deny-list in polled task
+        st_q, rq = self._http("POST", "/api/coworker/nodes/tasks", {
+            "capability": "terminal", "action_type": "terminal.exec",
+            "payload": {"command": "echo single-list"},
+        }, token=tok, company_id=cid)
+        self.assertEqual(st_q, 201, rq)
+        poll_body = json.dumps({"max_items": 5}).encode("utf-8")
+        st_pl, r_pl = self._http("POST", "/api/coworker/nodes/poll", headers=_sign_ed25519(pair["node_id"], pair["node_key"], priv, poll_body), raw_bytes=poll_body)
+        self.assertEqual(st_pl, 200, r_pl)
+        task_row = next((t for t in (r_pl.get("tasks") or []) if t.get("task_id") == rq["task_id"]), None)
+        self.assertIsNotNone(task_row, r_pl)
+        self.assertIn("policy", task_row, f"Polled task missing server policy: {task_row}")
+        self.assertIn("allowed_command_prefixes", task_row["policy"])
+        self.assertIn("denied_command_prefixes", task_row["policy"])
+
+        # Capability status honestly notes terminal is PARTIAL (policy-level, not OS sandbox)
+        st_cap, r_cap = self._http("GET", "/api/coworker/capabilities", token=tok, company_id=cid)
+        self.assertEqual(st_cap, 200, r_cap)
+        term_cap = next((c for c in r_cap.get("capabilities", []) if c["capability"] == "terminal"), {})
+        self.assertEqual(term_cap.get("status"), "PARTIAL", term_cap)
+        self.assertIn("sandbox", str(term_cap.get("detail") or "").lower(), term_cap)
+
+    # 12. Item 4: Honest NOT_IMPLEMENTED statuses & server refuses dispatch
+    def test_12_honest_not_implemented_capabilities_and_no_dispatch(self) -> None:
+        tok, cid = self.tenant_a["token"], self.tenant_a["company_id"]
+        not_impl = (
+            ("browser", "browser.click", {"url": "https://example.com"}),
+            ("browser", "browser.type", {"url": "https://example.com", "text": "x"}),
+            ("browser", "browser.upload", {"url": "https://example.com", "path": "a.txt"}),
+            ("browser", "browser.download", {"url": "https://example.com"}),
+            ("browser", "account.signup", {"url": "https://example.com/signup"}),
+            ("browser", "account.signin", {"url": "https://example.com/login"}),
+            ("desktop", "desktop.open", {"app": "chromium"}),
+            ("desktop", "desktop.uninstall", {"app": "chromium"}),
+            ("github", "github.commit", {"repo": "acme/allowed", "branch": "feat/ok"}),
+            ("github", "github.push", {"repo": "acme/allowed", "branch": "feat/ok"}),
+        )
+        st_cap, r_cap = self._http("GET", "/api/coworker/capabilities", token=tok, company_id=cid)
+        self.assertEqual(st_cap, 200, r_cap)
+        action_statuses = r_cap.get("action_statuses") or {}
+        for _, act, _ in not_impl:
+            self.assertEqual(action_statuses.get(act), "NOT_IMPLEMENTED", f"{act} missing NOT_IMPLEMENTED in capabilities: {action_statuses}")
+        self.assertEqual(action_statuses.get("desktop.install"), "NOT_IMPLEMENTED")
+
+        # Server refuses to dispatch each NOT_IMPLEMENTED action with 501
+        for cap, act, pl in not_impl:
+            st, res = self._http("POST", "/api/coworker/nodes/tasks", {
+                "capability": cap, "action_type": act, "payload": pl,
+            }, token=tok, company_id=cid)
+            self.assertEqual(st, 501, f"Server dispatched unbuilt {act}: {st} {res}")
+            self.assertEqual(res.get("status"), "NOT_IMPLEMENTED", res)
+
+    # 13. Item 5: Screenshot masking + Records Evidence storage + retention + PARTIAL fallback
+    def test_13_screenshot_masking_and_records_evidence_storage(self) -> None:
+        tok, cid = self.tenant_a["token"], self.tenant_a["company_id"]
+        pair, priv = self._pair_ed25519(self.tenant_a, "shot-pc")
+
+        # Check node agent defines sensitive-field selectors
+        sys.path.insert(0, os.path.join(ROOT, "coworker_node"))
+        import agent as cw_agent
+        self.assertTrue(hasattr(cw_agent, "SENSITIVE_FIELD_SELECTORS"), "agent.py must define SENSITIVE_FIELD_SELECTORS")
+        sel_blob = " ".join(cw_agent.SENSITIVE_FIELD_SELECTORS).lower()
+        self.assertIn("password", sel_blob)
+        self.assertIn("sensitive", sel_blob)
+
+        # Queue a safe task for the fake node
+        st_q, rq = self._http("POST", "/api/coworker/nodes/tasks", {
+            "capability": "browser", "action_type": "browser.screenshot",
+            "payload": {"url": "https://example.com/"},
+        }, token=tok, company_id=cid)
+        self.assertEqual(st_q, 201, rq)
+        tid = rq["task_id"]
+
+        # Valid 1x1 PNG bytes
+        png_bytes = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        )
+        png_sha = hashlib.sha256(png_bytes).hexdigest()
+        res_body = json.dumps({
+            "status": "COMPLETED",
+            "url": "https://example.com/",
+            "screenshot_sha256": png_sha,
+            "screenshot_png_b64": base64.b64encode(png_bytes).decode("ascii"),
+            "masked_sensitive_fields": True,
+        }).encode("utf-8")
+        st_r, r_r = self._http("POST", f"/api/coworker/nodes/tasks/{tid}/result", headers=_sign_ed25519(pair["node_id"], pair["node_key"], priv, res_body), raw_bytes=res_body)
+        self.assertEqual(st_r, 200, r_r)
+        self.assertTrue(r_r.get("record_doc_id"), f"Screenshot was not stored in Records Evidence: {r_r}")
+
+        # Verify screenshot metadata recorded & base64 stripped from task result_json
+        _, shots = self._http("GET", "/api/coworker/nodes/screenshots", token=tok, company_id=cid)
+        shot_row = next((s for s in (shots.get("screenshots") or []) if s.get("task_id") == tid), None)
+        self.assertIsNotNone(shot_row, shots)
+        self.assertEqual(shot_row.get("content_sha256"), png_sha)
+        self.assertEqual(shot_row.get("record_doc_id"), r_r["record_doc_id"])
+        self.assertGreater(float(shot_row.get("expires_at", 0)) - float(shot_row.get("created_at", 0)), 86400.0)
+
+        _, tasks = self._http("GET", "/api/coworker/nodes/tasks", token=tok, company_id=cid)
+        t_row = next((t for t in (tasks.get("tasks") or []) if t.get("task_id") == tid), {})
+        self.assertNotIn("screenshot_png_b64", json.dumps(t_row))
+
+        # Metadata-only screenshot (no PNG bytes) must report PARTIAL
+        st_q2, rq2 = self._http("POST", "/api/coworker/nodes/tasks", {
+            "capability": "browser", "action_type": "browser.screenshot",
+            "payload": {"url": "https://example.com/"},
+        }, token=tok, company_id=cid)
+        self.assertEqual(st_q2, 201, rq2)
+        res_meta = json.dumps({
+            "status": "COMPLETED", "url": "https://example.com/",
+            "screenshot_sha256": png_sha,
+        }).encode("utf-8")
+        st_m, r_m = self._http("POST", f"/api/coworker/nodes/tasks/{rq2['task_id']}/result", headers=_sign_ed25519(pair["node_id"], pair["node_key"], priv, res_meta), raw_bytes=res_meta)
+        self.assertEqual(st_m, 200, r_m)
+        self.assertEqual(r_m.get("evidence_status"), "PARTIAL", r_m)
+
+    # 14. Item 6: Vaults fail closed without key + repo grep for hardcoded fallbacks
+    def test_14_vault_fail_closed_and_repo_key_fallback_grep(self) -> None:
+        from unittest.mock import patch
+        from core.vault.vault import OriginBoundSecretVault
+        from core.secret_vault import SecretVault
+
+        for env_name in ("production", "staging", ""):
+            for allow_dev in ("0", "1"):
+                clean = {
+                    k: v for k, v in os.environ.items()
+                    if k not in ("KMS_MASTER_KEY", "SECRET_VAULT_KEY", "ZONATA_ENV", "APP_ENV", "ZONATA_ALLOW_DEV_VAULT_KEY")
+                }
+                clean["APP_ENV"] = env_name
+                clean["ZONATA_ALLOW_DEV_VAULT_KEY"] = allow_dev
+                with patch.dict(os.environ, clean, clear=True):
+                    with self.assertRaises(RuntimeError, msg=f"OriginBoundSecretVault must fail closed env={env_name!r} dev={allow_dev}") as ctx1:
+                        OriginBoundSecretVault()
+                    self.assertIn("NOT_CONFIGURED", str(ctx1.exception))
+                    with self.assertRaises(RuntimeError, msg=f"SecretVault must fail closed env={env_name!r} dev={allow_dev}") as ctx2:
+                        SecretVault(tenant_id=self.tenant_a["tenant_id"])
+                    self.assertIn("NOT_CONFIGURED", str(ctx2.exception))
+
+        # Explicit dev env + explicit flag succeeds with ephemeral key
+        dev_env = {
+            k: v for k, v in os.environ.items()
+            if k not in ("KMS_MASTER_KEY", "SECRET_VAULT_KEY", "ZONATA_ENV")
+        }
+        dev_env["APP_ENV"] = "development"
+        dev_env["ZONATA_ALLOW_DEV_VAULT_KEY"] = "1"
+        with patch.dict(os.environ, dev_env, clear=True):
+            v1 = OriginBoundSecretVault()
+            v2 = SecretVault(tenant_id=self.tenant_a["tenant_id"])
+            self.assertIsNotNone(v1)
+            self.assertIsNotNone(v2)
+
+        # Repo grep for hardcoded key-like fallbacks
+        import re as _re
+        pat = _re.compile(r"sovereign_production_vault_master_key|default_zonata_secret|master_key\s*=\s*.*or\s*[\"'][A-Za-z0-9_!@#$%^&*-]{16,}[\"']|VAULT_KEY[\"']\s*,\s*[\"'][A-Za-z0-9_!@#$%^&*-]{16,}[\"']")
+        hits = []
+        for target in (pathlib.Path(ROOT, "core/vault"), pathlib.Path(ROOT, "core/secret_vault.py"), pathlib.Path(ROOT, "core/coworker"), pathlib.Path(ROOT, "coworker_node")):
+            files = [target] if target.is_file() else list(target.rglob("*.py"))
+            for fp in files:
+                txt = fp.read_text(encoding="utf-8", errors="ignore")
+                if pat.search(txt):
+                    hits.append(str(fp.relative_to(ROOT)))
+        self.assertEqual(hits, [], f"Hardcoded key-like fallback found in: {hits}")
+
+    # 15. Item 7: Kill switch fails closed on exception and when active
+    def test_15_kill_switch_fails_closed(self) -> None:
+        from unittest.mock import patch
+        from core.coworker.node_policy import evaluate_node_task_policy
+        from core.killswitch_matrix import KillSwitchMatrix, KillSwitchLevel
+
+        with patch.object(KillSwitchMatrix, "is_activated", side_effect=RuntimeError("db down")):
+            with self.assertLogs("zonata.coworker.policy", level="ERROR"):
+                verdict = evaluate_node_task_policy(
+                    tenant_id=self.tenant_a["tenant_id"],
+                    company_id=self.tenant_a["company_id"],
+                    capability="terminal",
+                    action_type="terminal.exec",
+                    payload={"command": "echo hi"},
+                )
+        self.assertFalse(verdict.allowed, f"Kill switch error must fail closed: {verdict}")
+        self.assertEqual(verdict.status, "KILL_SWITCH", verdict)
+        self.assertEqual(verdict.code, "KILL_SWITCH_CHECK_FAILED", verdict)
+
+        ks = KillSwitchMatrix(tenant_id=self.tenant_a["tenant_id"])
+        sw_id = ks.activate(KillSwitchLevel.COMPANY, self.tenant_a["company_id"], "adv test halt")
+        try:
+            verdict2 = evaluate_node_task_policy(
+                tenant_id=self.tenant_a["tenant_id"],
+                company_id=self.tenant_a["company_id"],
+                capability="terminal",
+                action_type="terminal.exec",
+                payload={"command": "echo hi"},
+            )
+            self.assertFalse(verdict2.allowed, verdict2)
+            self.assertEqual(verdict2.code, "KILL_SWITCH_ACTIVE", verdict2)
+        finally:
+            ks.deactivate(sw_id)
+
+    # 16. Item 8: Capability & action mismatch denied
+    def test_16_capability_action_mismatch_denied(self) -> None:
+        tok, cid = self.tenant_a["token"], self.tenant_a["company_id"]
+        for cap, act, pl in (
+            ("browser", "terminal.exec", {"command": "echo hi"}),
+            ("terminal", "browser.navigate", {"url": "https://example.com"}),
+            ("terminal", "unknown.bogus", {}),
+        ):
+            st, res = self._http("POST", "/api/coworker/nodes/tasks", {
+                "capability": cap, "action_type": act, "payload": pl,
+            }, token=tok, company_id=cid)
+            self.assertEqual(st, 403, f"Expected 403 for {cap}/{act}, got {st}: {res}")
+
+    # 17. Item 9: Improvement loop redacts secrets in title, body, branch, and commit message
+    def test_17_improvement_loop_redacts_secrets(self) -> None:
+        from unittest.mock import patch
+        from core.coworker import improvement_loop as imp_mod
+        from core.coworker import github_pr as gh_mod
+
+        canary_test = "ghp_CANARYtitleSECRET1234567890"
+        canary_err = "sk-CANARYerrorSECRET1234567890abcdef"
+        captured = {}
+
+        def fake_pr(**kwargs):
+            captured.update(kwargs)
+            return {"success": True, "status": "PR_OPENED", "pr_url": "https://github.com/acme/allowed/pull/99"}
+
+        with patch.object(imp_mod, "_has_model", return_value=True), \
+             patch.object(imp_mod, "_setting", side_effect=lambda k, t, c, d: True if k == "self_improvement_enabled" else ("acme/allowed" if k == "self_improvement_repo" else d)), \
+             patch.object(gh_mod, "create_branch_commit_and_pr", side_effect=fake_pr):
+            res = imp_mod.run_improvement_loop(
+                self.tenant_a["tenant_id"],
+                self.tenant_a["company_id"],
+                signals=[{
+                    "source": "pytest",
+                    "summary": f"Failure in test_{canary_test}",
+                    "error_message": f"Auth failed with {canary_err}",
+                    "evidence_ref": "ci:run:123",
+                    "target_path": "docs/notes.md",
+                }],
+            )
+        blob = json.dumps({"res": res, "captured": captured}, default=str)
+        self.assertNotIn(canary_test, blob, f"Canary leaked in improvement loop: {blob}")
+        self.assertNotIn(canary_err, blob, f"Canary leaked in improvement loop: {blob}")
+        self.assertTrue(captured.get("title"), "Expected PR creation to be invoked")
+
+    # 18. Item 11: Desktop-install approval bound to tenant, company, node, package, version, expiry
+    def test_18_desktop_install_approval_binding(self) -> None:
+        from core.coworker.node_policy import evaluate_node_task_policy
+        from core.db import db, tenant_scope as _ts
+
+        tid_a, cid_a = self.tenant_a["tenant_id"], self.tenant_a["company_id"]
+        tid_b, cid_b = self.tenant_b["tenant_id"], self.tenant_b["company_id"]
+        now = time.time()
+
+        # On SQLite, pytest's session DB is separate from the api_server subprocess DB;
+        # seed matching tenant/company rows cleanly so FK constraints pass.
+        if getattr(db, "dialect", "sqlite") != "postgresql":
+            with db.get_connection() as conn:
+                for tid, cid in ((tid_a, cid_a), (tid_b, cid_b)):
+                    conn.execute("INSERT OR IGNORE INTO tenants (tenant_id, name, created_at) VALUES (?, ?, ?)", (tid, tid, now))
+                    conn.execute("INSERT OR IGNORE INTO companies (company_id, tenant_id, name, industry, company_type, created_at) VALUES (?, ?, ?, 'TECH', 'NEW', ?)", (cid, tid, cid, now))
+                conn.commit()
+
+        def _insert_approval(req_id, tid, cid, node_id, app, version, expires_at, status="APPROVED"):
+            desc = json.dumps({
+                "action_type": "desktop.install",
+                "node_id": node_id,
+                "app": app,
+                "version": version,
+                "expires_at": expires_at,
+            })
+            with _ts(tid, cid), db.get_connection() as conn:
+                conn.execute(
+                    "INSERT INTO approvals (request_id, tenant_id, company_id, agent_id, action_desc, reason, risk_level, consequence, status, requested_at, decided_at) "
+                    "VALUES (?, ?, ?, 'owner', ?, 'test', 'HIGH', 'install app', ?, ?, ?)",
+                    (req_id, tid, cid, desc, status, now - 10, now - 5),
+                )
+                conn.commit()
+
+        # Verify against evaluate_node_task_policy directly (and note HTTP submit_task also refuses dispatch with 501)
+        _insert_approval("apr_wrong_pkg", tid_a, cid_a, "node_1", "code", "1.99.0", now + 3600)
+        _insert_approval("apr_wrong_ver", tid_a, cid_a, "node_1", "chromium", "1.0.0", now + 3600)
+        _insert_approval("apr_wrong_node", tid_a, cid_a, "node_other", "chromium", "130.0.0", now + 3600)
+        _insert_approval("apr_wrong_tenant", tid_b, cid_b, "node_1", "chromium", "130.0.0", now + 3600)
+        _insert_approval("apr_expired", tid_a, cid_a, "node_1", "chromium", "130.0.0", now - 60)
+        _insert_approval("apr_valid", tid_a, cid_a, "node_1", "chromium", "130.0.0", now + 3600)
+
+        for label, apr_id in (
+            ("missing", ""),
+            ("wrong_pkg", "apr_wrong_pkg"),
+            ("wrong_ver", "apr_wrong_ver"),
+            ("wrong_node", "apr_wrong_node"),
+            ("wrong_tenant", "apr_wrong_tenant"),
+            ("expired", "apr_expired"),
+        ):
+            v = evaluate_node_task_policy(
+                tenant_id=tid_a, company_id=cid_a,
+                capability="desktop", action_type="desktop.install",
+                payload={"app": "chromium", "version": "130.0.0", "license_spdx": "MIT", "approval_id": apr_id},
+                node_id="node_1",
+            )
+            self.assertFalse(v.allowed, f"Approval case '{label}' must be refused; got {v}")
+
+        # Exact matching non-expired approval passes policy
+        v_ok = evaluate_node_task_policy(
+            tenant_id=tid_a, company_id=cid_a,
+            capability="desktop", action_type="desktop.install",
+            payload={"app": "chromium", "version": "130.0.0", "license_spdx": "MIT", "approval_id": "apr_valid"},
+            node_id="node_1",
+        )
+        self.assertTrue(v_ok.allowed, f"Valid bound approval should pass policy; got {v_ok}")
 
 
 if __name__ == "__main__":

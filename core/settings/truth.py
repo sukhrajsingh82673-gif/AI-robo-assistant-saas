@@ -154,6 +154,22 @@ BEHAVIOUR_TESTED_BY: Dict[str, str] = {
         "tests/test_prompt06_adversarial.py::"
         "test_05_five_new_settings_canary_secret_and_improvement_loop"
     ),
+    "coworker_github_token": (
+        "tests/test_prompt06_adversarial.py::"
+        "test_05_five_new_settings_canary_secret_and_improvement_loop"
+    ),
+    "coworker_allowed_websites": (
+        "tests/test_prompt06_adversarial.py::"
+        "test_10_browser_url_policy_all_actions_and_redirects"
+    ),
+    "coworker_screenshot_retention_days": (
+        "tests/test_prompt06_adversarial.py::"
+        "test_13_screenshot_masking_and_records_evidence_storage"
+    ),
+    "coworker_allowed_apps": (
+        "tests/test_prompt06_adversarial.py::"
+        "test_18_desktop_install_approval_binding"
+    ),
 }
 
 LABEL_BY_STATUS: Dict[str, str] = {

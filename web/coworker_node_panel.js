@@ -46,8 +46,8 @@
     var s = String(status || 'UNKNOWN').toUpperCase();
     var cls = 'ura-pill';
     if (s === 'ONLINE' || s === 'COMPLETED' || s === 'CONFIGURED' || s === 'PR_OPENED') cls += ' ura-pill-ok';
-    else if (s === 'BLOCKED_NO_NODE' || s === 'NOT_CONFIGURED' || s === 'OFFLINE' || s === 'QUEUED') cls += ' ura-pill-warn';
-    else if (s === 'REVOKED' || s === 'REFUSED_POLICY' || s === 'KILL_SWITCH' || s === 'FAILED') cls += ' ura-pill-err';
+    else if (s === 'BLOCKED_NO_NODE' || s === 'NOT_CONFIGURED' || s === 'OFFLINE' || s === 'QUEUED' || s === 'PARTIAL' || s === 'UNVERIFIED_ON_REAL_HOST') cls += ' ura-pill-warn';
+    else if (s === 'REVOKED' || s === 'REFUSED_POLICY' || s === 'KILL_SWITCH' || s === 'FAILED' || s === 'NOT_IMPLEMENTED') cls += ' ura-pill-err';
     return '<span class="' + cls + '">' + esc(s.replace(/_/g, ' ')) + '</span>';
   }
 
@@ -82,6 +82,7 @@
       var impRes = results[2].data || {};
       var nodes = nodesRes.nodes || [];
       var caps = nodesRes.capabilities || [];
+      var actionStatuses = nodesRes.action_statuses || {};
       var tasks = tasksRes.tasks || [];
       var proposals = impRes.proposals || [];
       var connected = !!nodesRes.node_connected;
@@ -138,6 +139,10 @@
         html += statusPill(c.status);
         html += '</div>';
       });
+      var notImplActs = Object.keys(actionStatuses).filter(function (k) { return actionStatuses[k] === 'NOT_IMPLEMENTED'; });
+      if (notImplActs.length) {
+        html += '<div style="margin-top:8px;font-size:12px;color:var(--ura-text-muted);"><strong>Not implemented yet (refused at dispatch):</strong> ' + esc(notImplActs.join(', ')) + '</div>';
+      }
       html += '</div></div>';
 
       // Recent tasks
@@ -229,7 +234,7 @@
         return;
       }
 
-      html += '<p style="margin:6px 0 12px;font-size:13px;color:var(--ura-text-muted);">Connected node: <strong>' + esc(active.label) + '</strong> (' + esc(active.platform) + ')</p>';
+      html += '<p style="margin:6px 0 12px;font-size:13px;color:var(--ura-text-muted);">Connected node: <strong>' + esc(active.label) + '</strong> (' + esc(active.platform) + ') · <strong>PARTIAL</strong>: policy-level confinement only, not an OS sandbox.</p>';
       html += '<form data-cw-term-form style="display:flex;gap:8px;flex-wrap:wrap;">';
       html += '<input type="text" data-cw-term-input placeholder="Enter allow-listed command (e.g. uname -a)" style="flex:1;min-width:200px;padding:8px 12px;border-radius:10px;border:1px solid var(--ura-border);font-family:var(--ura-font-mono);" />';
       html += '<button type="submit" class="ura-btn ura-btn-primary">Queue command</button></form>';

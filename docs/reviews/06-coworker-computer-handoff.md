@@ -8,7 +8,7 @@
 - `core/coworker/fleet/node_registry.py` and `node_security_protocol.py` were pure in-memory dicts; `node_security_protocol.py` fell back to hardcoded `"default_zonata_secret"` (removed; now fails closed).
 - `web/apple_governed_terminal.js` had 0 `fetch` calls and rendered hardcoded fake `Container #419` / `LIVE TELEMETRY` / `18ms` execution logs; `web/assistant_coworker_workspace.js:835` unconditionally mounted it.
 - `api_server.py:_internal_tick()` called non-existent `self._read_body_bytes()`, silently dropping POST body parameters.
-- `core/settings/secrets.py` (`SettingsSecretVault`) provides real AES-256-GCM encryption and write-only metadata; reused for per-node signing secrets and GitHub token lookup.
+- `core/settings/secrets.py` (`SettingsSecretVault`) provides real AES-256-GCM encryption and write-only metadata; it holds **both** the OpenRouter API key (`ai_openrouter_api_key`) and the Co-worker GitHub token (`coworker_github_token`, referenced by `coworker_github_token_ref`). Neither uses legacy `core/vault/vault.py` or `core/secret_vault.py`, both of which now fail closed (`NOT_CONFIGURED`) without an explicit master key.
 - `core/path_safety.py` and `core/telemetry/sanitizer.py` reused for workspace containment and automatic secret redaction.
 - `playwright` was not installed on this Termux host; `THIRD_PARTY_LICENSES.md` drifted (`1.65.2` vs `1.66.0` in `requirements/browser.txt`) and omitted `websockets==15.0.1`.
 
@@ -41,10 +41,10 @@
 | F4 | Unsigned or replayed message | **PASS** | `test_04_f4_unsigned_wrong_sig_stale_ts_and_replayed_nonce_rejected` (unsigned, tampered sig, stale ts, duplicate nonce all rejected) |
 | F5 | Policy test: command outside allow-list; delete outside workspace | **PASS** | `test_05_f5_policy_blocks_disallowed_cmd_outside_delete_github_main_and_takeover` (cmd, `/etc/passwd`, traversal, GitHub `main`/merge refused 403; CAPTCHA → `HUMAN_TAKEOVER`) |
 | F6 | **(owner)** pair the real PC | `UNVERIFIED_ON_REAL_HOST` | Run commands in `coworker_node/README.md` step 1 |
-| F7 | **(owner)** open website, read, screenshot | `UNVERIFIED_ON_REAL_HOST` | Run commands in `coworker_node/README.md` step 2 |
-| F8 | **(owner)** run `uname -a`, create workspace file | `UNVERIFIED_ON_REAL_HOST` | Run commands in `coworker_node/README.md` step 3 |
-| F9 | **(owner)** sign up on test site → `human_takeover` | `UNVERIFIED_ON_REAL_HOST` | Run commands in `coworker_node/README.md` step 4 |
-| F10 | **(owner)** create repo/branch/commit/PR; `main` refused | `UNVERIFIED_ON_REAL_HOST` | Run commands in `coworker_node/README.md` step 5 |
+| F7 | **(owner)** open website, read, screenshot | `UNVERIFIED_ON_REAL_HOST` | Server stores masked PNG in Records → Evidence with SHA-256 & retention (metadata-only returns `PARTIAL`); Playwright runtime unverified here — run commands in `coworker_node/README.md` step 2 |
+| F8 | **(owner)** run `uname -a`, create workspace file | `PARTIAL` | Policy-level confinement only (NOT an OS sandbox; container/WSL sandbox required). Bare `python3`/`node` removed from default allow-list. Run commands in `coworker_node/README.md` step 3 |
+| F9 | **(owner)** sign up on test site → `human_takeover` | `NOT_IMPLEMENTED` | Unbuilt on node agent (`account.signup`, `account.signin`, `browser.click`/`type`/`upload`/`download`, `desktop.open`/`install`/`uninstall`, node `github.commit`/`push` all return `501 NOT_IMPLEMENTED`; takeover triggers still return `202 HUMAN_TAKEOVER`) |
+| F10 | **(owner)** create repo/branch/commit/PR; `main` refused | `UNVERIFIED_ON_REAL_HOST` | Run commands in `coworker_node/README.md` step 5 (token stored in `SettingsSecretVault`, same store as OpenRouter key `ai_openrouter_api_key`) |
 | F11 | Secrets in logs | **PASS** | `test_06_f11_secrets_redacted_in_task_results_logs_and_api` (canary `ghp_...` absent from API & server logs) |
 | F12 | Improvement loop | **PASS** | `test_07_f12_improvement_loop_honest_without_model_and_drops_empty_evidence` (`NOT_CONFIGURED` without model; empty evidence dropped) |
 | F13 | Full regression and preservation check | **PASS (local)** | See local verification results below; PG16 forced RLS test `test_08_pg16_0049_tables_and_forced_rls` wired in `.github/workflows/ci.yml` |

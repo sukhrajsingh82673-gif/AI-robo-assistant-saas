@@ -21,10 +21,13 @@ else:
     os.environ["ZONATA_DB_DIALECT"] = "sqlite"
 os.environ["ZONATA_TEST_MODE"] = "1"
 
-# Test-only webhook secrets. Production ships with no default secret and
-# rejects unverifiable webhooks; the suite must supply its own.
+# Test-only webhook & vault keys. Production ships with no default secret and
+# fails closed (NOT_CONFIGURED) when unset; the suite supplies ephemeral ones.
+import secrets as _secrets
 os.environ.setdefault("STRIPE_WEBHOOK_SECRET", "whsec_zonata_tests_only")
 os.environ.setdefault("RAZORPAY_WEBHOOK_SECRET", "rzp_zonata_tests_only")
+os.environ.setdefault("KMS_MASTER_KEY", _secrets.token_hex(32))
+os.environ.setdefault("SECRET_VAULT_KEY", _secrets.token_hex(32))
 
 from core.db import configure_isolated_test_db, db
 from tests.schema_bootstrap import init_all_subsystem_schemas, seed_baseline_tenant_scope

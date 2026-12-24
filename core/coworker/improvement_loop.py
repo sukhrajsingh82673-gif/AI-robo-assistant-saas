@@ -91,28 +91,36 @@ def run_improvement_loop(
 
     top = evidenced[0]
     safe_ev = redact_value(evidenced[:10])
-    title = str(top.get("summary") or "Evidence-based reliability improvement")[:120]
-    target_path = str(top.get("target_path") or "")
+    safe_top = redact_value(top)
+    title = str(redact_value(str(safe_top.get("summary") or "Evidence-based reliability improvement")))[:120]
+    target_path = str(redact_value(str(safe_top.get("target_path") or "")))
     requires_fix_lane = int(any(target_path.startswith(p) for p in ("core/", "web/", "security/", "migrations/", "api_server.py")))
     ev_hash = hashlib.sha256(json.dumps(safe_ev, sort_keys=True, default=str).encode("utf-8")).hexdigest()
     proposal_id = f"sip_{uuid.uuid4().hex[:12]}"
-    branch_name = f"coworker/improve-{day}-{proposal_id[-6:]}"
+    branch_name = str(redact_value(f"coworker/improve-{day}-{proposal_id[-6:]}"))
     status = "PROPOSED"
     pr_url = ""
-    summary = f"Evidence-backed proposal from {len(evidenced)} signal(s). Requires fix lane: {bool(requires_fix_lane)}."
+    err_detail = str(redact_value(str(safe_top.get("error_message") or "")))[:200]
+    summary = str(redact_value(
+        f"Evidence-backed proposal from {len(evidenced)} signal(s). Requires fix lane: {bool(requires_fix_lane)}."
+        + (f" Detail: {err_detail}" if err_detail else "")
+    ))
 
     if si_enabled and si_repo and not requires_fix_lane:
         from core.coworker.github_pr import create_branch_commit_and_pr
+        pr_title = str(redact_value(f"[Co-worker] {title}"))
+        pr_body = str(redact_value(f"{summary}\n\nEvidence SHA-256: `{ev_hash}`\n\nCI and the owner decide merge."))
+        pr_file_content = str(redact_value(f"# {title}\n\n{summary}\n\nEvidence: `{ev_hash}`\n"))
         gh_res = create_branch_commit_and_pr(
             tenant_id=tenant_id,
             company_id=company_id,
             repo=si_repo,
             branch=branch_name,
-            title=f"[Co-worker] {title}",
-            body=f"{summary}\n\nEvidence SHA-256: `{ev_hash}`\n\nCI and the owner decide merge.",
+            title=pr_title,
+            body=pr_body,
             files=[{
                 "path": f"docs/reports/improvement-{day}.md",
-                "content": f"# {title}\n\n{summary}\n\nEvidence: `{ev_hash}`\n",
+                "content": pr_file_content,
             }],
         )
         if gh_res.get("success"):

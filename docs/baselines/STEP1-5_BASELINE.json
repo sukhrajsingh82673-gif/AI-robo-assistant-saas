@@ -17,8 +17,8 @@
     },
     ".github/workflows/ci.yml": {
       "is_symlink": false,
-      "sha256": "6458f8f3c19c0783807ff93503e5809d54fa523b37bbf7ad678325b2c703d27d",
-      "size": 25122
+      "sha256": "4c3025fac3ec72370502f6094ca96d400da23a39619d4cf03cbbc6db91791194",
+      "size": 25289
     },
     ".github/workflows/ci_cd.yml": {
       "is_symlink": false,
@@ -1677,8 +1677,8 @@
     },
     "core/db.py": {
       "is_symlink": false,
-      "sha256": "f94b66b443266e928f809fff70220ecbcf62fa6d7c2d8f827faaf9d8254b434c",
-      "size": 233336
+      "sha256": "ddd13c57f174d52b1a97e6faa6a34e46c88d8caeb55abf8cb12832ca5dce6330",
+      "size": 233334
     },
     "core/db_security.py": {
       "is_symlink": false,
@@ -2907,8 +2907,8 @@
     },
     "core/secret_vault.py": {
       "is_symlink": false,
-      "sha256": "56f0b9d74a662cfa3f395a1ad8351072a1d5c82f8cee55ea4ae368c5166b2eaf",
-      "size": 13868
+      "sha256": "ca9c2241c57c1bf353f8a10552682149e342b3a325ed418fc67fbb00ddaf957b",
+      "size": 14658
     },
     "core/secrets.py": {
       "is_symlink": false,
@@ -2987,8 +2987,8 @@
     },
     "core/settings/definitions.py": {
       "is_symlink": false,
-      "sha256": "9d8c679b9cd29527f3b36f3720ebd27e5cbabfad019753a4f3b2ac7f1a9e8e4f",
-      "size": 140460
+      "sha256": "4a8694baa3f77e0e216c731ad92e4d7d7382c2d19e4bd767e8daedf75235efa4",
+      "size": 140586
     },
     "core/settings/errors.py": {
       "is_symlink": false,
@@ -3452,8 +3452,8 @@
     },
     "core/vault/vault.py": {
       "is_symlink": false,
-      "sha256": "9ab896be39b2dcdbc7af1d9b53b12a0fa561033845c97fadf7f82557f3d31978",
-      "size": 19616
+      "sha256": "f9b05f13cef38ae311a228e5a12768794a4560a5807801fa1729e40073e38c7c",
+      "size": 20496
     },
     "core/vault_client.py": {
       "is_symlink": false,
@@ -7792,8 +7792,8 @@
     },
     "scripts/step3_scenario.py": {
       "is_symlink": false,
-      "sha256": "849ed1975b5a8321d2721f1b42e061fe065e8f3ccc7ff41b035c488311b2d38a",
-      "size": 17380
+      "sha256": "4eece457afaf13ed7ae51337b34be3a649123d7fc8d2d1fb51d20e8fd15738e7",
+      "size": 17378
     },
     "scripts/step4_scenario.py": {
       "is_symlink": false,
@@ -8192,8 +8192,8 @@
     },
     "tests/conftest.py": {
       "is_symlink": false,
-      "sha256": "ce9512ec78218888dcaa33ba6c0f547ec0ec5652b56b70fcc42754b55d57b8c5",
-      "size": 5404
+      "sha256": "10a23110ce0d0a3799ac29b54e454297a092a41fd707ea25737ff5c7d8eb0b00",
+      "size": 5581
     },
     "tests/e2e/test_user_journeys.spec.ts": {
       "is_symlink": false,
@@ -8207,8 +8207,8 @@
     },
     "tests/schema_bootstrap.py": {
       "is_symlink": false,
-      "sha256": "d61196bcc75eb3d84c7b6539a258cbe1da580b32d9f059b44d9da915437e8e80",
-      "size": 6806
+      "sha256": "079bff97242b301ea2e3de68f80153d7590bab1687dcf0eeb7f8530081680649",
+      "size": 6804
     },
     "tests/settings_v2_ui_test.js": {
       "is_symlink": false,

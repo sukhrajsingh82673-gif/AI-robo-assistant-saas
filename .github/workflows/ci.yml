@@ -206,7 +206,7 @@ jobs:
           ZONATA_CAPABILITY_REPORT_PATH="${RUNNER_TEMP:-/tmp}/ci_capability_status.md" python3 scripts/step1_scenario.py
           python3 scripts/run_evals.py
           python3 scripts/step2_scenario.py
-          python3 scripts/step3_scenario.py
+          KMS_MASTER_KEY="$(openssl rand -hex 32)" SECRET_VAULT_KEY="$(openssl rand -hex 32)" python3 scripts/step3_scenario.py
           python3 scripts/step5_scenario.py
           python3 scripts/release_readiness.py
           python3 scripts/step9_scenario.py
@@ -397,7 +397,7 @@ jobs:
           from core.settings.service import settings_v2_service
           settings_v2_service.ensure_schema()
           from core.secret_vault import SecretVault
-          SecretVault("tnt_bootstrap")
+          SecretVault.ensure_tables()
           print("Prompt 02, 03 & 04 PostgreSQL schema ready")
           PY
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0018_always_on_baseline.sql
@@ -518,7 +518,7 @@ jobs:
           APP_ENV: staging
           ZONATA_TEST_MODE: "1"
         run: |
-          python3 scripts/step3_scenario.py
+          KMS_MASTER_KEY="$(openssl rand -hex 32)" SECRET_VAULT_KEY="$(openssl rand -hex 32)" python3 scripts/step3_scenario.py
 
       - name: Run Step 5 Trust Layer Qualification Scenario on PostgreSQL 16 & Live Containers
         env:
