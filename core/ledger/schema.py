@@ -47,6 +47,9 @@ def ensure_ledger_tables(conn: Optional[Any] = None) -> None:
             if sql_path.exists():
                 conn.executescript(sql_path.read_text(encoding="utf-8"))
         else:
+            if not db.pg_tables_ready(conn, "folios"):
+                from core.folios.schema import ensure_folio_tables
+                ensure_folio_tables()
             sql_path = root_dir / "migrations" / "pg" / migration_file
             if sql_path.exists():
                 conn.execute(sql_path.read_text(encoding="utf-8"))
@@ -62,6 +65,11 @@ def ensure_ledger_tables(conn: Optional[Any] = None) -> None:
             if sql_path.exists():
                 connection.executescript(sql_path.read_text(encoding="utf-8"))
         else:
+            if not db.pg_tables_ready(connection, "folios"):
+                from core.folios.schema import ensure_folio_tables
+                ensure_folio_tables()
             sql_path = root_dir / "migrations" / "pg" / migration_file
             if sql_path.exists():
                 connection.execute(sql_path.read_text(encoding="utf-8"))
+                if hasattr(connection, "commit"):
+                    connection.commit()

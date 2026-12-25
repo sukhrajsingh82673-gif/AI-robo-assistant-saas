@@ -103,6 +103,8 @@ def ensure_folio_tables(conn=None) -> None:
         if db.dialect == DatabaseDialect.SQLITE:
             connection.executescript(SQLITE_FOLIO_SCHEMA_DDL)
         else:
+            if db.pg_tables_ready(connection, "folios", "folio_entries"):
+                return
             import os
             mig_path = os.path.join(
                 os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
@@ -111,3 +113,5 @@ def ensure_folio_tables(conn=None) -> None:
             if os.path.exists(mig_path):
                 with open(mig_path, "r", encoding="utf-8") as f:
                     connection.execute(f.read())
+                if hasattr(connection, "commit"):
+                    connection.commit()

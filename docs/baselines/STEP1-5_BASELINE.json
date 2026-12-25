@@ -2097,8 +2097,8 @@
     },
     "core/folios/schema.py": {
       "is_symlink": false,
-      "sha256": "3c5ae1d8b40c802fc64cadf3e89385eca791d15edb3ed1d96925a4a7483bdc61",
-      "size": 3966
+      "sha256": "61a1273cd62e19029b3d041b0430de375da78219bdf9427005594b06a32591ba",
+      "size": 4153
     },
     "core/framework_router.py": {
       "is_symlink": false,
@@ -2397,8 +2397,8 @@
     },
     "core/ledger/schema.py": {
       "is_symlink": false,
-      "sha256": "e0abf859238a55343c98628e852245da2721f45e5f38030f88e728fbd3a5caa4",
-      "size": 2413
+      "sha256": "fdcfa4bbaa0ae2e26e1950cb8a9b25710e52dcafa9bf743d677c7ea76f1cec3e",
+      "size": 2829
     },
     "core/lint/__init__.py": {
       "is_symlink": false,

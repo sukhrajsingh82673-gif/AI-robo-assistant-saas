@@ -526,3 +526,5 @@ remediated_step10_paths:
 - tests/test_clean_production_mode.py
 - tests/test_requirements_lock_consistency.py
 - tests/test_prompt08_pre_staging_fixes.py
+- core/folios/schema.py
+- core/ledger/schema.py
