@@ -528,3 +528,4 @@ remediated_step10_paths:
 - tests/test_prompt08_pre_staging_fixes.py
 - core/folios/schema.py
 - core/ledger/schema.py
+- core/multimodal_capability_runtime.py

@@ -433,7 +433,10 @@ class MultimodalCapabilityRegistry:
                     (self.tenant_id, "System Primary", now)
                 )
             except Exception:
-                pass
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
             for c in caps:
                 conn.execute(
                     """

@@ -65,6 +65,14 @@ from core.control_kernel import UniversalControlKernel
 from core.tool_fabric import CapabilityRegistry
 from core.workforce import DynamicAgentFactory
 from core.db import db, DatabaseDialect, tenant_scope as db_tenant_scope
+if db.dialect == DatabaseDialect.POSTGRESQL:
+    try:
+        with db.get_connection() as _boot_conn:
+            _pg_core_ready = db.pg_tables_ready(_boot_conn, "tenants", "users", "companies")
+        if not _pg_core_ready:
+            db._init_db()
+    except Exception as _boot_exc:
+        print(f"[!] Early PG bootstrap skipped/warning: {type(_boot_exc).__name__}: {_boot_exc}", flush=True)
 from core.auth import TenantManager, UserManager, AuthorizationEnforcer, UserRole, AuthExceptions, TokenRevocationStore
 from core.departments import DepartmentControlUnit
 from core.approvals import ApprovalPipeline

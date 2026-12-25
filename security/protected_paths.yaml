@@ -548,6 +548,7 @@ remediated_step5_paths:
 - tests/test_requirements_lock_consistency.py
 - tests/test_prompt08_pre_staging_fixes.py
 - core/folios/schema.py
+- core/multimodal_capability_runtime.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true
