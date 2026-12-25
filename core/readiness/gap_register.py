@@ -817,6 +817,23 @@ def _parse_prompt03_truth_gaps(root: str) -> List[GapRow]:
             target_date="2026-12-31",
         ),
         GapRow(
+            item="auth:register_ignores_company_name",
+            category="onboarding_defect",
+            source="evidence/prove-it/local-dry-run/LOCAL_DRY_RUN_PROVE_IT.md",
+            status="PARTIAL",
+            clearing_action=(
+                "Medium severity: fix POST /api/auth/register so supplied company_name is preserved "
+                "instead of creating '<user_name> Enterprise', with a failing-first HTTP test."
+            ),
+            owner="builder",
+            blocking=False,
+            blocking_reason=(
+                "Registration succeeded but ignored supplied company_name during the Prompt 07 local dry-run "
+                "(created 's1hotel Owner Enterprise' instead of 'Emerald Bay Hotel')."
+            ),
+            target_date="2026-12-31",
+        ),
+        GapRow(
             item="docker_staging:test_11_production_refuses_unintended_sqlite_fallback",
             category="ci_hygiene",
             source=".github/workflows/docker_staging_qualification.yml",

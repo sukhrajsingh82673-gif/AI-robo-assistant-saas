@@ -500,3 +500,15 @@ remediated_step10_paths:
 - evidence/prove-it/s3_food_exporter/summary.json
 - scripts/prove_it_scenarios.py
 - tests/test_prompt07_prove_it.py
+- evidence/prove-it/local-dry-run/LOCAL_DRY_RUN_PROVE_IT.md
+- evidence/prove-it/local-dry-run/cross_tenant.json
+- evidence/prove-it/local-dry-run/run1_PROVE_IT.md
+- evidence/prove-it/local-dry-run/run2_PROVE_IT.md
+- evidence/prove-it/local-dry-run/s1_hotel/steps.json
+- evidence/prove-it/local-dry-run/s1_hotel/summary.json
+- evidence/prove-it/local-dry-run/s1_hotel_rerun/steps.json
+- evidence/prove-it/local-dry-run/s1_hotel_rerun/summary.json
+- evidence/prove-it/local-dry-run/s2_hospital/steps.json
+- evidence/prove-it/local-dry-run/s2_hospital/summary.json
+- evidence/prove-it/local-dry-run/s3_food_exporter/steps.json
+- evidence/prove-it/local-dry-run/s3_food_exporter/summary.json
