@@ -233,11 +233,20 @@ class TestCleanProductionMode(unittest.TestCase):
         self.assertIn("SQLite path reconfiguration is prohibited in production mode", str(ctx5.exception))
 
         # 5. Non-production (staging/test) behaves correctly with SQLite
-        os.environ["APP_ENV"] = "staging"
-        os.environ.pop("DATABASE_URL", None)
-        os.environ.pop("ZONATA_ALLOW_SQLITE_IN_PRODUCTION", None)
-        staging_db = Database()
-        self.assertEqual(staging_db.get_dialect(), DatabaseDialect.SQLITE)
+        # Clear ZONATA_DB_DIALECT alongside DATABASE_URL because core/neon_env.py
+        # writes ZONATA_DB_DIALECT=postgresql when a PostgreSQL DATABASE_URL is present.
+        prev_dialect = os.environ.pop("ZONATA_DB_DIALECT", None)
+        try:
+            os.environ["APP_ENV"] = "staging"
+            os.environ.pop("DATABASE_URL", None)
+            os.environ.pop("ZONATA_ALLOW_SQLITE_IN_PRODUCTION", None)
+            staging_db = Database()
+            self.assertEqual(staging_db.get_dialect(), DatabaseDialect.SQLITE)
+        finally:
+            if prev_dialect is not None:
+                os.environ["ZONATA_DB_DIALECT"] = prev_dialect
+            else:
+                os.environ.pop("ZONATA_DB_DIALECT", None)
 
         # 6. Production with valid PostgreSQL DATABASE_URL succeeds in configuring PostgreSQL dialect
         os.environ["APP_ENV"] = "production"
