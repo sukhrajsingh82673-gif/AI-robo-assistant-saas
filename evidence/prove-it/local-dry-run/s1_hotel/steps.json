@@ -1,0 +1,435 @@
+[
+  {
+    "step": 1,
+    "name": "Sign up & 1-company limit",
+    "status": "PASS",
+    "method": "POST",
+    "path": "/api/v1/companies",
+    "http_status": 409,
+    "request_id": "req_f47a5e4769",
+    "latency_ms": 551.1,
+    "note": "reg=201 (1722.7ms); second_company=409 (ONE_COMPANY_PER_LOGIN)",
+    "response_excerpt": {
+      "register_company_id": "comp_tnt_88a58d7d",
+      "second_company_code": "ONE_COMPANY_PER_LOGIN",
+      "second_company_error": "This login already owns a company. One login can own exactly one company."
+    }
+  },
+  {
+    "step": 2,
+    "name": "AI CEO study, strategy & build",
+    "status": "PASS",
+    "method": "POST",
+    "path": "/api/org/build",
+    "http_status": 200,
+    "request_id": "req_502f9126ab",
+    "latency_ms": 938.0,
+    "note": "build_state=NO_MODEL; built=True; tailored=False; llm_configured=False (honest NO_MODEL / NOT_CONFIGURED without OpenRouter key)",
+    "response_excerpt": {
+      "build_status": {
+        "success": true,
+        "built": true,
+        "tailored": false,
+        "status": "NO_MODEL",
+        "build_mode": "TEMPLATE_ONLY",
+        "version": 1,
+        "disclosure": "TEMPLATE_ONLY \u2014 not designed by AI CEO (no language model configured). Every SOP and KPI is marked not tailored.",
+        "queue_id": "",
+        "error": "",
+        "updated_at": 1798168088.3910935
+      },
+      "mode": null
+    }
+  },
+  {
+    "step": 3,
+    "name": "Organisation (depts, roles, SOPs, KPIs, regulatory)",
+    "status": "PASS",
+    "method": "GET",
+    "path": "/api/org/overview",
+    "http_status": 200,
+    "request_id": "req_f4e8a78c3b",
+    "latency_ms": 134.9,
+    "note": "depts=6, roles=8, sops=5, kpis=24, reg=6, archetype=hospitality",
+    "response_excerpt": {
+      "dept_names": [
+        "Executive Office",
+        "Finance & Audit",
+        "Food & Beverage",
+        "Hotel Operations",
+        "People & Training",
+        "Revenue & Reservations"
+      ],
+      "reg_count": 6,
+      "sample_role": {
+        "position_id": "pos_43f0f77cce08",
+        "employee_id": "emp_94e86886d5d9",
+        "manager_employee_id": "",
+        "department_id": "dept_181e18a5a7cd",
+        "department_name": "Executive Office",
+        "title": "Chief Executive Officer",
+        "grade": "G1",
+        "identity_type": "AI_EMPLOYEE",
+        "lifecycle_state": "ACTIVE",
+        "human_required": false,
+        "job_description": "Chief Executive Officer \u2014 Executive Office",
+        "decision_rights": "Owner reserved for legal/hiring/spend above limit",
+        "spending_limit_usd": 5000.0,
+        "escalation_path": "Owner (Reserved Decisions)",
+        "allowed_tools": [
+          "ceo_chat",
+          "reporting",
+          "records"
+        ],
+        "training_plan": "Chief Executive Officer \u2014 Agent Certification (Hotel & Resort)",
+        "review_schedule": "MONTHLY",
+        "kras": [
+          {
+            "kra_id": "kra_06af00f35b25",
+            "name": "Chief Executive Officer Delivery & Execution",
+            "weight_percentage": 40.0,
+            "accountability_statement": "Execute core Chief Executive Officer responsibilities reliably: Leads hotel strategy, revenue targets, and owner pack reporting.",
+            "kpis": [
+              {
+                "kpi_id": "kpi_06c2fa8d54c0",
+                "code": "REVPAR_D5D9",
+                "name": "Revenue Per Available Room (RevPAR)",
+                "unit": "CURRENCY",
+                "polarity": "HIGHER_IS_BETTER",
+                "formula": "total_room_revenue / total_available_rooms",
+                "data_source_feed": "folio_i55_ledger",
+                "target_value": 120.0,
+                "threshold_warning": 96.0,
+                "threshold_critical": 60.0,
+                "cadence": "MONTHLY",
+                "owner_employee_id": "emp_94e86886d5d9",
+                "is_tailored": false,
+                "measured_value": null,
+                "display_value": "no data yet"
+              }
+            ]
+          },
+          {
+            "kra_id": "kra_384917f4aeff",
+            "name": "Quality, SOP & Compliance Adherence",
+            "weight_percentage": 35.0,
+            "accountability_statement": "Follow documented SOP steps with full evidence trail and zero skipped controls.",
+            "kpis": [
+              {
+                "kpi_id": "kpi_4833dbb8430f",
+                "code": "OCC_RATE_D5D9",
+                "name": "Room Occupancy Rate",
+                "unit": "PERCENT",
+                "polarity": "HIGHER_IS_BETTER",
+                "formula": "(total_rooms_sold / total_available_rooms) * 100",
+                "data_source_feed": "folio_i55_ledger",
+                "target_value": 75.0,
+                "threshold_warning": 60.0,
+                "threshold_critical": 37.5,
+                "cadence": "MONTHLY",
+                "owner_employee_id": "emp_94e86886d5d9",
+                "is_tailored": false,
+                "measured_value": null,
+                "display_value": "no data yet"
+              }
+            ]
+          },
+          {
+            "kra_id": "kra_d495c7bde44b",
+            "name": "Continuous Improvement & Reporting",
+            "weight_percentage": 25.0,
+            "accountability_statement": "Track measured KPIs honestly ('no data yet' when unmeasured) and flag exceptions early.",
+            "kpis": [
+              {
+                "kpi_id": "kpi_299e944458ee",
+                "code": "DIRECT_BOOK_RATIO_D5D9",
+                "name": "Direct Booking Ratio",
+                "unit": "PERCENT",
+                "polarity": "HIGHER_IS_BETTER",
+                "formula": "(direct_bookings / total_bookings) * 100",
+                "data_source_feed": "reservations_feed",
+                "target_value": 45.0,
+                "threshold_warning": 36.0,
+                "threshold_critical": 22.5,
+                "cadence": "MONTHLY",
+                "owner_employee_id": "emp_94e86886d5d9",
+                "is_tailored": false,
+                "measured_value": null,
+                "display_value": "no data yet"
+              }
+            ]
+          }
+        ],
+        "kpis": [
+          {
+            "kpi_id": "kpi_06c2fa8d54c0",
+            "code": "REVPAR_D5D9",
+            "name": "Revenue Per Available Room (RevPAR)",
+            "unit": "CURRENCY",
+            "polarity": "HIGHER_IS_BETTER",
+            "formula": "total_room_revenue / total_available_rooms",
+            "data_source_feed": "folio_i55_ledger",
+            "target_value": 120.0,
+            "threshold_warning": 96.0,
+            "threshold_critical": 60.0,
+            "cadence": "MONTHLY",
+            "owner_employee_id": "emp_94e86886d5d9",
+            "is_tailored": false,
+            "measured_value": null,
+            "display_value": "no data yet"
+          },
+          {
+            "kpi_id": "kpi_4833dbb8430f",
+            "code": "OCC_RATE_D5D9",
+            "name": "Room Occupancy Rate",
+            "unit": "PERCENT",
+            "polarity": "HIGHER_IS_BETTER",
+            "formula": "(total_rooms_sold / total_available_rooms) * 100",
+            "data_source_feed": "folio_i55_ledger",
+            "target_value": 75.0,
+            "threshold_warning": 60.0,
+            "threshold_critical": 37.5,
+            "cadence": "MONTHLY",
+            "owner_employee_id": "emp_94e86886d5d9",
+            "is_tailored": false,
+            "measured_value": null,
+            "display_value": "no data yet"
+          },
+          {
+            "kpi_id": "kpi_299e944458ee",
+            "code": "DIRECT_BOOK_RATIO_D5D9",
+            "name": "Direct Booking Ratio",
+            "unit": "PERCENT",
+            "polarity": "HIGHER_IS_BETTER",
+            "formula": "(direct_bookings / total_bookings) * 100",
+            "data_source_feed": "reservations_feed",
+            "target_value": 45.0,
+            "threshold_warning": 36.0,
+            "threshold_critical": 22.5,
+            "cadence": "MONTHLY",
+            "owner_employee_id": "emp_94e86886d5d9",
+            "is_tailored": false,
+            "measured_value": null,
+            "display_value": "no data yet"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": 4,
+    "name": "Records tree, upload licence & v2",
+    "status": "PASS",
+    "method": "POST",
+    "path": "/api/records/documents",
+    "http_status": 201,
+    "request_id": "req_133661f584",
+    "latency_ms": 199.0,
+    "note": "folders=200; doc_id=rdoc_68afc93381e8; v2_http=201; v2_ok=True; r2_s3=LOCAL_DEV_STORAGE",
+    "response_excerpt": {
+      "folder_count": 16,
+      "doc_id": "rdoc_68afc93381e8",
+      "v2_ok": true
+    }
+  },
+  {
+    "step": 5,
+    "name": "Mission delegation & report",
+    "status": "PASS",
+    "method": "POST",
+    "path": "/api/ceo/missions/delegate",
+    "http_status": 201,
+    "request_id": "req_b93b2fe288",
+    "latency_ms": 168.6,
+    "note": "subtasks=0; mode=ok",
+    "response_excerpt": {
+      "success": true,
+      "mission_id": "wmsn_d718d5f620c2",
+      "delegated_tasks": [
+        {
+          "task_id": "wtsk_80e734436ac1",
+          "assignee_employee_id": "emp_0067d7e19e6b",
+          "assignee_title": "F&B Manager",
+          "department": "Food & Beverage",
+          "status": "VERIFIED",
+          "evidence_sha256": "5b146f52c13758d0edd89bbfdc5b44f0b840ae6c33b543dac903c16f4cf3ecbd"
+        },
+        {
+          "task_id": "wtsk_833827ee02c0",
+          "assignee_employee_id": "emp_c789aeec57ed",
+          "assignee_title": "Front Office Manager",
+          "department": "Hotel Operations",
+          "status": "VERIFIED",
+          "evidence_sha256": "eb7ef76b109fef32874024233a77ebbee964e20971a442ee4b54ca73de10d2e6"
+        },
+        {
+          "task_id": "wtsk_fdfc8c671d26",
+          "assignee_employee_id": "emp_0d8398861719",
+          "assignee_title": "HR & Training Manager",
+          "department": "People & Training",
+          "status": "VERIFIED",
+          "evidence_sha256": "ec3e0ea3f8a4a61f7084a8d84a2f1b7f4f9ca10ff7366c66c39dcb26e4acae87"
+        }
+      ],
+      "upward_report": {
+        "mission_id": "wmsn_d718d5f620c2",
+        "title": "Weekly readiness check for Emerald Bay Hotel",
+        "objective": "Prepare a compliance and operations checklist for Emerald Bay Hotel.",
+        "completed_count": 3,
+        "total_tasks": 3,
+        "evidence_hashes": [
+          "5b146f52c13758d0edd89bbfdc5b44f0b840ae6c33b543dac903c16f4cf3ecbd",
+          "eb7ef76b109fef32874024233a77ebbee964e20971a442ee4b54ca73de10d2e6",
+          "ec3e0ea3f8a4a61f7084a8d84a2f1b7f4f9ca10ff7366c66c39dcb26e4acae87"
+        ],
+        "generated_at": 1798168090.140687
+      }
+    }
+  },
+  {
+    "step": 6,
+    "name": "Co-worker node task + human_takeover",
+    "status": "PASS",
+    "method": "POST",
+    "path": "/api/coworker/nodes/tasks",
+    "http_status": 201,
+    "request_id": "",
+    "latency_ms": 0.0,
+    "note": "pair_rc=0; terminal_uname=COMPLETED (PARTIAL policy-level, not OS sandbox); takeover=HUMAN_TAKEOVER; playwright_real_pc=UNVERIFIED_ON_REAL_HOST; account_signup_action=NOT_IMPLEMENTED",
+    "response_excerpt": {
+      "pair_rc": 0,
+      "uname_status": "COMPLETED",
+      "takeover_status": "HUMAN_TAKEOVER",
+      "takeover_http": 202
+    }
+  },
+  {
+    "step": 7,
+    "name": "Capability gap (O6 Rule 11 licence gate)",
+    "status": "PASS",
+    "method": "POST",
+    "path": "/api/org/capability-gaps",
+    "http_status": 422,
+    "request_id": "req_8b8d8e420e",
+    "latency_ms": 93.5,
+    "note": "create=201; unlicensed_resolve=422 (REFUSED_UNLICENSED)",
+    "response_excerpt": {
+      "gap_id": "gap_49ca8f553f98",
+      "resolve_status": "REFUSED_UNLICENSED"
+    }
+  },
+  {
+    "step": 8,
+    "name": "Settings change enforces runtime behaviour",
+    "status": "PASS",
+    "method": "POST",
+    "path": "/api/settings/v2/values/bulk",
+    "http_status": 403,
+    "request_id": "req_c72a1de286",
+    "latency_ms": 101.3,
+    "note": "save=200; after_disable_terminal=403 (SETTING_DISABLED)",
+    "response_excerpt": {
+      "blocked_code": "SETTING_DISABLED",
+      "blocked_error": "Capability 'terminal' is disabled by setting 'coworker_cap_terminal'."
+    }
+  },
+  {
+    "step": 9,
+    "name": "Daily tick (x2) & improvement loop",
+    "status": "PASS",
+    "method": "POST",
+    "path": "/internal/tick",
+    "http_status": 200,
+    "request_id": "req_e224d3aac1",
+    "latency_ms": 212.3,
+    "note": "tick1=200; tick2=200; improvement_status=NOT_CONFIGURED",
+    "response_excerpt": {
+      "tick1": "OK",
+      "improvement": {
+        "success": true,
+        "day": "2026-12-25",
+        "status": "NOT_CONFIGURED",
+        "model_status": "NOT_CONFIGURED",
+        "proposed": 0,
+        "dropped_no_evidence": 0,
+        "reason": "No language model configured; improvement loop will not fabricate proposals."
+      }
+    }
+  },
+  {
+    "step": 10,
+    "name": "Owner Cockpit view",
+    "status": "PASS",
+    "method": "GET",
+    "path": "/api/cockpit",
+    "http_status": 200,
+    "request_id": "req_dd07b1eb58",
+    "latency_ms": 148.2,
+    "note": "keys=['cockpit', 'live_llm', 'models', 'status']",
+    "response_excerpt": {
+      "has_decisions": false,
+      "keys": [
+        "cockpit",
+        "live_llm",
+        "models",
+        "status"
+      ]
+    }
+  },
+  {
+    "step": 11,
+    "name": "Export ZIP & typed-name delete",
+    "status": "PARTIAL",
+    "method": "POST",
+    "path": "/api/v1/companies/comp_tnt_88a58d7d/delete/purge",
+    "http_status": 409,
+    "request_id": "req_f8f513cf95",
+    "latency_ms": 113.6,
+    "note": "company_name='s1hotel Owner Enterprise'; export=202, zip_files=20, req=200, confirm_name=200, confirm_id=409 (TWO_STEP_NOT_ENROLLED), purge=409 [DEFECT: register ignored company_name='Emerald Bay Hotel']",
+    "response_excerpt": {
+      "zip_entries": [
+        "README.txt",
+        "SHA256SUMS",
+        "company-export.json",
+        "manifest.json",
+        "tables/a2a_agents.json",
+        "tables/a2a_artifacts.json",
+        "tables/a2a_messages.json",
+        "tables/a2a_published_agents.json",
+        "tables/a2a_security_events.json",
+        "tables/a2a_skills.json"
+      ],
+      "confirm_name_code": null,
+      "confirm_id_code": "TWO_STEP_NOT_ENROLLED",
+      "purge": {
+        "error": "The deletion is not waiting for its recovery window",
+        "code": "STEP_OUT_OF_ORDER",
+        "detail": {
+          "status": "AWAITING_IDENTITY"
+        }
+      }
+    }
+  },
+  {
+    "step": 12,
+    "name": "Free-tier checks (storage meter, LLM status)",
+    "status": "PASS",
+    "method": "GET",
+    "path": "/api/records/storage-usage",
+    "http_status": 200,
+    "request_id": "req_612c22840e",
+    "latency_ms": 138.3,
+    "note": "storage_bytes=22424; llm_provider=NOT_CONFIGURED; openrouter_live=NOT_CONFIGURED; r2_s3=NOT_CONFIGURED; email=NOT_CONFIGURED; render_sleep_cold_start=NOT_RUN (local server)",
+    "response_excerpt": {
+      "storage": {
+        "used_bytes": 22424,
+        "limit_bytes": 536870912000,
+        "percent_used": 0.0,
+        "provider": "sandbox_storage",
+        "provider_status": "SANDBOX",
+        "max_upload_bytes": 41943040
+      },
+      "llm_status": "NOT_CONFIGURED"
+    }
+  }
+]
