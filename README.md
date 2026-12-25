@@ -2,65 +2,43 @@
 
 [![CI](https://github.com/sukhrajsingh82673-gif/AI-robo-assistant-saas/actions/workflows/ci.yml/badge.svg)](https://github.com/sukhrajsingh82673-gif/AI-robo-assistant-saas/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/sukhrajsingh82673-gif/AI-robo-assistant-saas/actions/workflows/codeql.yml/badge.svg)](https://github.com/sukhrajsingh82673-gif/AI-robo-assistant-saas/actions/workflows/codeql.yml)
-[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/sukhrajsingh82673-gif/AI-robo-assistant-saas/badge)](https://securityscorecards.dev/viewer/?uri=github.com/sukhrajsingh82673-gif/AI-robo-assistant-saas)
 [![Security Policy](https://img.shields.io/badge/security-policy-blue)](SECURITY.md)
-![Python](https://img.shields.io/badge/python-3.11%2B-blue)
+![Python](https://img.shields.io/badge/python-3.12-blue)
 ![Node](https://img.shields.io/badge/node-20%2B-green)
 ![OpenAPI](https://img.shields.io/badge/OpenAPI-3.1.0-brightgreen)
-![Release Status](https://img.shields.io/badge/release-restricted%20pilot%20GO-yellow)
+![Status](https://img.shields.io/badge/status-beta%20%7C%20NOT__READY-orange)
 
-**A governed AI workforce, enterprise operations, and developer platform.** Define a company; ZONATA provisions an executive hierarchy (AI CEO, C-suite roles, departments, and outcome-owning AI employees), orchestrates work across 10 functional departments and 88 UN ISIC Rev. 4 industry divisions, filters every side effect through policy/authority/budget gates, and seals outcomes into a cryptographic evidence ledger.
+**ZONATA** is a multi-tenant AI company operating system (codename URA / RoboAssistant). Define a company and ZONATA scaffolds an executive hierarchy (AI CEO, departments, roles, SOPs, KRAs/KPIs, and workflows), routes model calls through a single LLM gateway with data-class controls, pairs an optional owner-controlled co-worker computer node, and records governed actions in an append-only evidence ledger.
 
-> **Release status:** Restricted production pilot — **GO**. Public GA — **NO-GO** until the owner actions in [`RELEASE_BLOCKER_LEDGER.md`](docs/reports/RELEASE_BLOCKER_LEDGER.md) are completed.
+> **Status:** Beta — launch gate **`NOT_READY`** (`go_emitted: false`, 104 open blockers in [`docs/reports/STEP11_P7_LAUNCH_GATE.json`](docs/reports/STEP11_P7_LAUNCH_GATE.json)).
+> As recorded in [`docs/reports/PROVE_IT.md`](docs/reports/PROVE_IT.md), the Render staging deployment (`https://zonata-staging.onrender.com`) was last observed serving `fa6ffcb` on branch `ui-redesign`, behind `main`; live staging scenario runs (S1–S3) are `NOT_RUN` until staging is redeployed from `main`.
 
-> **Verification & Honesty Contract:** This README describes strictly what is implemented and verified in the repository. Unconfigured live third-party credentials (such as commercial billing gateways or customer ERPs) explicitly report `NOT_CONFIGURED` or `NOT_IMPLEMENTED`, and live PostgreSQL 16 / container contracts require CI or Docker environments rather than lightweight local SQLite runs. Authoritative evidence lives in [`docs/reports/`](docs/reports/).
-
----
-
-## Platform Architecture
-
-```
-                         ┌─────────────────────────────────────┐
-                         │             HUMAN OWNER             │
-                         │  Approvals · Kill Switches · Grants │
-                         └──────────────────┬──────────────────┘
-                                            │
-                         ┌──────────────────▼──────────────────┐
-                         │        EDGE GATEWAY & AUTH          │
-                         │  Rate Limits · Entitlements · Flags │
-                         └──────────────────┬──────────────────┘
-                                            │
-       ┌────────────────────────────────────▼────────────────────────────────────┐
-       │                   AI CEO & MULTI-DEPARTMENT ENGINE                      │
-       │  Strategy · Decision Arena · 10 Departments · 88 ISIC Divisions · 30 Geo│
-       └────────────────────────────────────┬────────────────────────────────────┘
-                                            │
-       ┌────────────────────────────────────▼────────────────────────────────────┐
-       │         ACTION GATEWAY & DURABLE EXECUTION RUNTIMES                     │
-       │  Policy · Authority · Budgets · LangGraph · Temporal · ADK · MCP        │
-       └────────────────────────────────────┬────────────────────────────────────┘
-                                            │
-       ┌────────────────────────────────────▼────────────────────────────────────┐
-       │    SOVEREIGN BACKBONE, BILLING, PUBLIC API & MARKETPLACE SANDBOX        │
-       │  Double-Entry Ledger · Merkle Evidence · SHA-256 Metering · Webhooks    │
-       └─────────────────────────────────────────────────────────────────────────┘
-```
+> **Honesty Contract:** Status labels in this repository distinguish verified behavior from gaps:
+> `LIVE_VERIFIED`, `PARTIAL`, `SANDBOX`, `NOT_CONFIGURED`, `NOT_IMPLEMENTED`, `UNVERIFIED_ON_REAL_HOST`, `BROKEN`, and `LOCAL_DRY_RUN`.
+> Missing external credentials (LLM keys, SMTP/Resend, S3, ClamAV, billing providers) report `NOT_CONFIGURED`; unbuilt paths report `NOT_IMPLEMENTED`.
 
 ---
 
-## Capability Overview (Steps 1–9)
+## Architecture Overview
 
-| Milestone | Scope & Implemented Capabilities | Report & Spec |
-| :--- | :--- | :--- |
-| **Step 1 — Backbone** | Sovereign SQLite/PostgreSQL 16 storage, multi-tenant RLS, double-entry minor-unit ledger, Merkle folio export packs, capability truth probe | [`STEP1_REPORT.md`](docs/reports/STEP1_REPORT.md) |
-| **Step 2 — Intelligence** | AI CEO brain, Action Gateway, authority/delegation, org hierarchy, work kernel, SOP executor, 5-layer verification pyramid, KPI/Kaizen loop | [`STEP2_REPORT.md`](docs/reports/STEP2_REPORT.md) |
-| **Step 3 — Hands** | Host pairing & permissions, desktop control, origin-bound credential vault, browser engine, anti-evasion AST linters, remote takeover, terminal & sandboxed skill import | [`STEP3_REPORT.md`](docs/reports/STEP3_REPORT.md) |
-| **Step 4 — Runtimes** | Runtime ports, LangGraph adapter & encrypted checkpointer, Temporal durable workflows, Google ADK local coordinator, governed MCP runtime | [`STEP4_REPORT.md`](docs/reports/STEP4_REPORT.md) |
-| **Step 5 — Trust & Security** | Secrets management, RBAC & dual-control ownership transfer, DB RLS audit, CycloneDX SBOM supply-chain checks, SIEM audit stream, DR drills, crypto-agility | [`STEP5_REPORT.md`](docs/reports/STEP5_REPORT.md) |
-| **Step 6 — Evolution** | Failure intelligence taxonomy, owner help escalation, playbook store, canary optimizer, open-source agent intake sandbox, clean-room replication, human-merge GitHub guard | [`STEP6_REPORT.md`](docs/reports/STEP6_REPORT.md) |
-| **Step 7 — Department Depth** | 10 functional domains (Finance, Sales/CRM, Support, Marketing, HR fairness/payroll, Operations, Supply Chain/Sanctions, R&D, Legal/Security, BI Semantic Layer) + 7 Temporal workflows | [`STEP7_REPORT.md`](docs/reports/STEP7_REPORT.md) |
-| **Step 8 — Global Industry Factory** | Declarative `zonata.industry-pack/v1` factory, 88 ISIC Rev. 4 T1 divisions, 16 T2 overlays, 30 jurisdiction packs, EN 16931 e-invoicing, multi-entity consolidation, blinded benchmark engine | [`STEP8_REPORT.md`](docs/reports/STEP8_REPORT.md) |
-| **Step 9 — Product Readiness** | Edge Gateway, OpenFeature flags, Entitlements, BillingPort & SHA-256 metering with hard cost caps & legal hold protection, OpenAPI 3.1.0 Public API v1, Standard Webhooks + SSRF defense, Python & TS SDKs, Consoles + Dead-Control Detector, Onboarding & EU Data Act switching, Mobile PWA + WCAG 2.2 AA gates, Out-of-band Status & Dual-Control Support Grants, Marketplace Sandboxing, Canary Rollback & SLOs | [`STEP9_REPORT.md`](docs/reports/STEP9_REPORT.md) |
+```
+Human Owner (approvals, kill switches, reserved decisions)
+        │
+        ▼
+Edge Gateway & Auth (api_server.py, session/CSRF, rate limits, tenant scoping)
+        │
+        ├── Settings Control Centre (single registry, scope caps, presets, enforcement report)
+        ├── LLM Gateway (OpenRouter / configurable providers, data_class TEST vs REAL firewall)
+        ├── AI CEO & Organisation Builder (departments, roles, SOPs, KRAs/KPIs, workflows)
+        ├── Records Workspace (company-scoped folder tree, exports, deletion workflow)
+        └── Co-worker Node Protocol (Ed25519-signed tasks, URL policy, terminal flag allow-list)
+        │
+        ▼
+Governance & Backbone (Constitution, PolicyEngine, Action Gateway, Approvals, Evidence Ledger, Kill Switch)
+        │
+        ▼
+Storage (SQLite for local dev/CI unit mode · PostgreSQL 16 with RLS in CI qualification & staging)
+```
 
 ---
 
@@ -68,63 +46,102 @@
 
 | Surface | Local Dev (SQLite) | GitHub Actions CI | Notes |
 | :--- | :--- | :--- | :--- |
-| **Core Unit, Security & Qualification Suites** | **Verified** (~2,843 tests across 250 files) | **Verified** | Run with `ZONATA_DB_DIALECT=sqlite ZONATA_TEST_MODE=1` |
-| **AST Security & License Linters** | **Verified** | **Verified** | `anti_evasion_linter.py`, `anti_bypass_linter.py`, `gitleaks` |
-| **PostgreSQL 16 + Live Service Containers** | Requires local Postgres/Docker | **Verified in CI** | Tests live Postgres 16 RLS, SeaweedFS S3, Mailpit, ClamAV, Tika |
-| **Billing / SaaS / Live LLM Providers** | `NOT_CONFIGURED` / `Sandbox` | `Sandbox` fixtures | Real external credentials supplied only by deployment owner |
-| **Marketplace Paid Listings** | `NOT_IMPLEMENTED` | `NOT_IMPLEMENTED` | Capability-sandboxed free extensions operational; paid rails gated honestly |
+| **Core & Feature Suites** | Runs in isolated SQLite mode (`307` `tests/test_*.py` files) | Verified on `main` (PR #68 full suite: `3113 passed, 35 skipped`) | Always run with `ZONATA_DB_DIALECT=sqlite ZONATA_TEST_MODE=1` |
+| **PostgreSQL 16 + Forced RLS** | Requires local Postgres 16 / Docker | Verified in CI (PR #68 PG16 jobs: `8/8` + `17/17`, 0 skipped) | Tests migrations, RLS policies, and cross-tenant isolation |
+| **Co-worker Browser Runtime** | `UNVERIFIED_ON_REAL_HOST` on Termux (no Playwright) | Server/policy tests run; browser runtime unverified on live host | Terminal confinement is policy-level (`PARTIAL`), not an OS sandbox |
+| **External Providers (LLM, S3, SMTP, ClamAV, Billing)** | `NOT_CONFIGURED` unless env vars are set | Sandbox / mocked fixtures | Credentials supplied only by the deployment owner |
+| **Staging End-to-End (S1–S3)** | `LOCAL_DRY_RUN` archived under `evidence/prove-it/local-dry-run/` | `NOT_RUN` on staging | Blocked until staging deploys `main` |
 
 ---
 
-## Quick Start
+## Setup & Commands
 
-### 1. Local Development Setup
+Requirements: **Python 3.12** (CI and `Dockerfile` target; Python 3.13 and later are not supported until the dependency pins change, because `numpy` then builds from source), `pip`, and **Node.js 20+** (frontend syntax checks and JSDOM UI tests).
 
-Requirements: Python 3.11+ (tested on 3.11 and 3.14), `pip`, and Node.js 20+ (optional, for frontend syntax checks and TypeScript SDK).
+### 1. Local Setup
 
 ```bash
 git clone https://github.com/sukhrajsingh82673-gif/AI-robo-assistant-saas.git
 cd AI-robo-assistant-saas
 
-python3 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-
-# Seed development database and start local API + web workspace on :8080
-./run_local.sh
+npm ci
 ```
 
-Run an isolated API instance against a disposable SQLite file:
+Start the API and web UI locally on `http://localhost:8080`:
 
 ```bash
-ZONATA_DB_PATH=/tmp/zonata-dev.db APP_ENV=development python3 api_server.py 8101
+python3 api_server.py 8080
+curl -s http://127.0.0.1:8080/health
+```
+
+For an isolated disposable SQLite database (already gitignored via `storage/runtime*.db` in `.gitignore`):
+
+```bash
+ZONATA_DB_PATH=storage/runtime-dev.db APP_ENV=development python3 api_server.py 8101
 curl -s http://127.0.0.1:8101/health
 ```
 
-### 2. Running Verification Tests & Linters
+### 2. Test & Verification Commands
+
+> **Note:** The full pytest suite takes about **55 minutes in CI**, so run targeted tests locally.
 
 ```bash
-# Run full pytest suite (SQLite isolated test mode)
-env -u DATABASE_URL -u DATABASE_URL_UNPOOLED ZONATA_DB_DIALECT=sqlite ZONATA_TEST_MODE=1 python3 -m pytest -q
+# Targeted preservation & fix-lane checks
+python3 -m pytest -q tests/test_preservation_step10.py tests/test_step10b_fix_lane.py
 
-# Run security AST linters & bytecode check
-python3 -m compileall -q .
+# UI smoke & frontend/bytecode build checks
+npm run build
+npm run test:ui
+
+# Generated report freshness check
+python3 scripts/check_generated_reports_fresh.py
+
+# AST security linters
 python3 scripts/anti_evasion_linter.py
 python3 scripts/anti_bypass_linter.py
 
-# Run Step 9 Release Readiness & End-to-End Qualification Scenario
-python3 scripts/release_readiness.py
-python3 scripts/step9_scenario.py
+# Full pytest suite (isolated SQLite mode; ~55 min in CI — prefer targeted tests locally)
+env -u DATABASE_URL -u DATABASE_URL_UNPOOLED ZONATA_DB_DIALECT=sqlite ZONATA_TEST_MODE=1 python3 -m pytest -q
 ```
 
-### 3. Production Container Stack
+---
 
-Copy `production.env.example` to `.env`, configure strong secrets and `DATABASE_URL`, and validate the compose stack:
+## Environment Variables
 
-```bash
-cp production.env.example .env
-docker compose -f docker-compose.prod.yml config --quiet
-```
+Variable names and purposes only — **never** commit or paste values. Full templates live in `render.yaml`, `.env.production.example`, and `production.env.example`. Environment classification (`APP_ENV` and `ZONATA_ENV`) is handled by [`core/runtime_env.py`](core/runtime_env.py) and fails closed: anything not explicitly dev/test is treated as non-dev.
+
+| Variable | Purpose |
+| :--- | :--- |
+| `APP_ENV` | Runtime mode (`development`, `test`, `staging`, `production`); non-dev enforces strict checks |
+| `ZONATA_ENV` | Secondary runtime mode checked alongside `APP_ENV` (conflicts fail closed) |
+| `PORT` | HTTP port bound by `api_server.py` |
+| `DATABASE_URL` | PostgreSQL 16 connection string (empty/unset for local SQLite mode) |
+| `ZONATA_DB_DIALECT` | Database dialect override (`sqlite` or `postgres`) |
+| `ZONATA_DB_PATH` | SQLite database file path for local development or tests |
+| `ZONATA_TEST_MODE` | Enables isolated test-mode fixtures (`1` only in dev/CI tests) |
+| `DATABASE_MIN_POOL_SIZE` / `DATABASE_MAX_POOL_SIZE` | PostgreSQL connection pool bounds (`render.yaml`) |
+| `ZONATA_AUTH_SECRET` | Primary signing secret for auth sessions/tokens |
+| `JWT_SECRET` / `SESSION_SECRET` | JWT and session signing secrets (configured on staging/production) |
+| `METRICS_AUTH_TOKEN` | Bearer token protecting metrics endpoint when `ZONATA_PROTECT_METRICS` is enabled |
+| `ZONATA_SETTINGS_MASTER_KEY` | Master encryption key for `SettingsSecretVault` (fails closed without it in non-dev) |
+| `KMS_MASTER_KEY` | Master key reference for KMS-backed envelope encryption |
+| `SECRET_VAULT_KEY` | Master key for `core/secret_vault.py` |
+| `BENCHMARK_VAULT_KEY` | Master key for `core/benchmarks/vault.py` (fails closed without it in non-dev) |
+| `ZONATA_ALLOW_DEV_VAULT_KEY` | Explicit dev-only opt-in (`1`) to permit ephemeral dev vault keys; ignored in staging/production |
+| `OPENROUTER_API_KEY` | API key for OpenRouter LLM gateway calls (free/TEST tiers require `data_class = TEST`) |
+| `INTERNAL_TICK_TOKEN` | Shared token authenticating internal scheduled tick requests |
+| `ZONATA_STRICT_AUTH` | Forces strict auth enforcement and non-dev behavior when set to `1` |
+| `ZONATA_DISABLE_DEMO_SEED` | Disables seeding of demo records at startup |
+| `ZONATA_CLEAN_STARTUP` | Template/deploy config flag for clean startup (currently not read in Python code) |
+| `ZONATA_ALLOW_HOST_SHELL` | Controls whether host shell execution is allowed (`0` in staging/production) |
+| `ZONATA_EMBEDDED_WORKER` | Enables or disables the embedded background worker loop |
+| `ZONATA_PROTECT_METRICS` | Requires `METRICS_AUTH_TOKEN` on metrics endpoints |
+| `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | Object storage configuration for evidence and backups (Compose maps `S3_SECRET_KEY` to `AWS_SECRET_ACCESS_KEY`; Python reads `S3_SECRET_ACCESS_KEY`) |
+| `SMTP_HOST` / `RESEND_API_KEY` | Outbound email provider settings (`NOT_CONFIGURED` if absent) |
+| `CLAMAV_HOST` / `CLAMAV_PORT` | ClamAV daemon host and port for antivirus scanning |
 
 ---
 
@@ -132,53 +149,35 @@ docker compose -f docker-compose.prod.yml config --quiet
 
 | Path | Description |
 | :--- | :--- |
-| `api_server.py`, `cli.py` | HTTP API server and management CLI |
-| `core/` | Domain engine: governance, billing, edge gateway, entitlements, flags, webhooks, public API, consoles, onboarding, EU Data Act compliance, marketplace sandbox, release/SLO engineering, industry/jurisdiction engines, security & execution ports |
-| `agent_factory/` | Agent capability compiler, signer, isolated runtime pipeline |
-| `sdk/python/`, `sdk/typescript/` | Official client SDKs (`zonata-sdk`, `@zonata/sdk`) and Standard Webhooks verifiers |
-| `web/`, `web/pwa/` | Web shell, consoles, Progressive Web App manifest & service worker |
-| `migrations/pg/`, `migrations/rollback/` | PostgreSQL 16 schemas, RLS policies, and additive migration rollbacks |
-| `packs/`, `evals/` | Declarative UN ISIC Rev. 4 industry packs and golden benchmark evaluations |
-| `scripts/` | Scenario runners, linters, release readiness checks, DB seeding, and DR drills |
-| `security/` | Protected paths policies (`protected_paths*.yaml`) and security manifests |
-| `docs/` | Architecture specs, ADRs (`ADR_0001`–`ADR_0057`), baselines, compliance reports, WCAG 2.2 AA VPAT, CRA runbook — start at [`docs/README.md`](docs/README.md) |
-| `openapi_v4.json` – `openapi_v9_public.json` | Versioned OpenAPI specifications (including OpenAPI 3.1.0 Public API v1) |
-| `tests/` | Comprehensive unit, contract, preservation, security, chaos, and scenario test suite (250 test files) |
+| `api_server.py`, `cli.py` | Unified HTTP API server and CLI |
+| `core/` | Domain engine: auth, governance, settings control centre, LLM gateway, org builder, co-worker policy, runtime env, records, billing, compliance |
+| `coworker_node/` | Owner-side co-worker computer daemon (Ed25519 identity, policy enforcement) |
+| `web/` | Web shell, workspace views, design tokens (`web/ura_ui.css`), icon set (`web/icons.js`), PWA |
+| `migrations/` | Additive PostgreSQL 16 schemas, RLS policies, and rollback SQL |
+| `packs/`, `evals/` | Declarative industry packs and golden evaluations |
+| `scripts/` | Linters, preservation/fix-lane checkers, baseline resealing, scenario runners |
+| `security/` | Protected-path policies (`protected_paths*.yaml`), incident records, and unsigned/signed fix requests (`fix_requests/`) |
+| `docs/` | Specs, ADRs, baselines, reports, and Prompt 01–07 handoffs/reviews — see [`docs/README.md`](docs/README.md) |
+| `evidence/` | Archived dry-run and qualification evidence (e.g. `evidence/prove-it/local-dry-run/`) |
+| `tests/` | Unit, integration, preservation, PG16 RLS, UI, and adversarial tests (`307` `test_*.py` files) |
 
-> **Repository hygiene:** Historical Step 1–5 files are retained because the preservation contract is cryptographic. Cleanup is additive and must pass the preservation and git-diff gates; deleting a baseline file is treated as a security violation.
-
----
-
-## Core Governance Invariants
-
-1. **Preservation Contract (Rules 49, 58, 67, 77):** Protected baselines and schema invariants are verified cryptographically via `docs/baselines/`.
-2. **Truth Rule & Honest Capability Reporting (Rule 24):** Missing credentials or unbuilt paths return `NOT_CONFIGURED` / `NOT_IMPLEMENTED`; test simulations require `ZONATA_TEST_MODE=1`.
-3. **Money Truth & Billing Safety (Rules 78 & 79):** All monetary arithmetic uses minor integer units (cents) with SHA-256 hash-chained ledgers. Delinquency enforces grace periods, read-only export windows, and strict legal-hold protection against deletion.
-4. **No Self-Granted Authority & Dual Control (Rules 15, 57, 82):** Agents cannot elevate permissions or self-approve merges; support staff cannot act without tenant-signed time-boxed grants and cannot invoke owner-reserved actions.
-5. **Hostile Extension Sandboxing (Rule 81):** Marketplace packages run inside capability-scoped sandboxes with egress allowlisting and sub-second global revocation.
-6. **UX Honesty & Regulatory Readiness (Rule 84 & ADR 0057):** Automated Dead-Control Detector checks, WCAG 2.2 AA quality gates (`DRAFT_ACR_VPAT.md`), EU Data Act zero-fee export, and CRA 24h/72h incident runbooks.
+> **Preservation note:** Several older root-level files (such as `hello.ts`, `neon.ts`, `openapi_v4.json`–`v8.json`, `anti-gravity-instructions.md`, `serve_web.py`, and `run_production_reality_demonstrations.py`) are recorded in `docs/baselines/STEP1-5_BASELINE.json`–`STEP1-9_BASELINE.json` and are intentionally retained so cryptographic preservation checks remain valid.
 
 ---
 
-## Security & Cyber Assurance
+## Documentation, Governance & Security
 
-- **Security posture and control matrix:** [`docs/security/SECURITY_POSTURE.md`](docs/security/SECURITY_POSTURE.md)
-- **Vulnerability disclosure:** [`SECURITY.md`](SECURITY.md) — private GitHub Security Advisories only.
-- **Threat model:** [`docs/architecture/22_SECURITY_THREAT_MODEL.md`](docs/architecture/22_SECURITY_THREAT_MODEL.md)
-- **Incident response / CRA runbook:** [`docs/security/CRA_INCIDENT_RUNBOOK.md`](docs/security/CRA_INCIDENT_RUNBOOK.md)
-- **Automated gates:** gitleaks, CodeQL, Dependency Review, OpenSSF Scorecard, pip-audit, CycloneDX SBOM, AST policy linters, preservation tests.
-
-The repository is intentionally honest about runtime boundaries: browser and desktop automation report
-`NOT_IMPLEMENTED` where no live backend exists, billing/payments run in sandbox until owner credentials
-are supplied, and PostgreSQL RLS is verified only in a correctly provisioned production database.
-
-## Documentation, Contributing & Security
-
-- **Documentation Index:** [`docs/README.md`](docs/README.md)
-- **Contributing Guidelines:** [`CONTRIBUTING.md`](CONTRIBUTING.md)
-- **Security Policy & Vulnerability Reporting:** [`SECURITY.md`](SECURITY.md)
-- **Third-Party Licences:** [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)
+- **Documentation index:** [`docs/README.md`](docs/README.md)
+- **Changelog (PRs #51–#69):** [`CHANGELOG.md`](CHANGELOG.md)
+- **Contributing & roles:** [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- **Security policy & vulnerability reporting:** [`SECURITY.md`](SECURITY.md)
+- **Gap register:** [`docs/reports/GAP_REGISTER.md`](docs/reports/GAP_REGISTER.md)
+- **Launch gate artifact:** [`docs/reports/STEP11_P7_LAUNCH_GATE.json`](docs/reports/STEP11_P7_LAUNCH_GATE.json)
+- **Third-party licences:** [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)
+- **Licence decision record:** [`docs/OWNER_DECISION_LICENSE.md`](docs/OWNER_DECISION_LICENSE.md)
 
 ## Licence
 
-No project-wide open-source licence file is currently included in this repository; default copyright applies. Third-party dependency licences are catalogued in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
+Licence: owner decision pending
+
+No `LICENSE` file is currently present in this repository; default copyright applies until the repository owner selects a licence (see [`docs/OWNER_DECISION_LICENSE.md`](docs/OWNER_DECISION_LICENSE.md)). Third-party dependency licences are tracked in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).

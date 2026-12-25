@@ -5,7 +5,20 @@ labels: ["bug", "triage"]
 body:
   - type: markdown
     attributes:
-      value: Thank you for reporting an issue. Never include secrets, tokens, or real tenant data.
+      value: "**Security note:** Never include secrets, API keys, tokens, passwords, pairing codes, or real tenant/customer data in issues. For security vulnerabilities, use GitHub Private Vulnerability Reporting instead (see `SECURITY.md`)."
+  - type: dropdown
+    id: status_label
+    attributes:
+      label: Honest Status Label
+      options:
+        - BROKEN
+        - PARTIAL
+        - NOT_CONFIGURED
+        - NOT_IMPLEMENTED
+        - UNVERIFIED_ON_REAL_HOST
+        - LOCAL_DRY_RUN
+    validations:
+      required: true
   - type: textarea
     id: description
     attributes:
@@ -22,11 +35,30 @@ body:
         2. Observed error / test failure ...
     validations:
       required: true
+  - type: dropdown
+    id: environment_type
+    attributes:
+      label: Target Environment
+      options:
+        - local (SQLite)
+        - local (PostgreSQL 16)
+        - GitHub Actions CI
+        - staging (Render + Neon)
+        - other
+    validations:
+      required: true
   - type: input
     id: environment
     attributes:
-      label: Environment
-      description: OS, Python version, database dialect (sqlite or postgres), and commit SHA.
-      placeholder: "Ubuntu 24.04 / Python 3.11 / SQLite"
+      label: Environment Details
+      description: OS, Python version, Node version, and commit SHA (no secrets).
+      placeholder: "Ubuntu 24.04 / Python 3.12 / Node 20 / commit abc1234"
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted Output / Request ID
+      description: Short redacted output or request ID. Confirm zero secrets are present.
     validations:
       required: false

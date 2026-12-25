@@ -535,6 +535,15 @@ remediated_step5_paths:
 - evidence/prove-it/local-dry-run/s2_hospital/summary.json
 - evidence/prove-it/local-dry-run/s3_food_exporter/steps.json
 - evidence/prove-it/local-dry-run/s3_food_exporter/summary.json
+- .github/CODEOWNERS
+- .github/ISSUE_TEMPLATE/bug_report.yml
+- .github/ISSUE_TEMPLATE/feature_request.yml
+- .github/PULL_REQUEST_TEMPLATE.md
+- CHANGELOG.md
+- CONTRIBUTING.md
+- docs/README.md
+- scripts/check_fix_manifest_diff.py
+- tests/test_fix_manifest_diff.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true
