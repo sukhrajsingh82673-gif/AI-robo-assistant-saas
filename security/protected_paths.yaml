@@ -542,6 +542,8 @@ remediated_step5_paths:
 - CHANGELOG.md
 - CONTRIBUTING.md
 - docs/README.md
+- scripts/check_fix_manifest_diff.py
+- tests/test_fix_manifest_diff.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

@@ -56,7 +56,7 @@ Storage (SQLite for local dev/CI unit mode · PostgreSQL 16 with RLS in CI quali
 
 ## Setup & Commands
 
-Requirements: **Python 3.12** (CI and `Dockerfile` target), `pip`, and **Node.js 20+** (frontend syntax checks and JSDOM UI tests).
+Requirements: **Python 3.12** (CI and `Dockerfile` target; Python 3.13 and later are not supported until the dependency pins change, because `numpy` then builds from source), `pip`, and **Node.js 20+** (frontend syntax checks and JSDOM UI tests).
 
 ### 1. Local Setup
 
@@ -64,7 +64,7 @@ Requirements: **Python 3.12** (CI and `Dockerfile` target), `pip`, and **Node.js
 git clone https://github.com/sukhrajsingh82673-gif/AI-robo-assistant-saas.git
 cd AI-robo-assistant-saas
 
-python3 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 npm ci
@@ -77,20 +77,19 @@ python3 api_server.py 8080
 curl -s http://127.0.0.1:8080/health
 ```
 
-For an isolated disposable SQLite database:
+For an isolated disposable SQLite database (already gitignored via `storage/runtime*.db` in `.gitignore`):
 
 ```bash
-ZONATA_DB_PATH=/tmp/zonata-dev.db APP_ENV=development python3 api_server.py 8101
+ZONATA_DB_PATH=storage/runtime-dev.db APP_ENV=development python3 api_server.py 8101
 curl -s http://127.0.0.1:8101/health
 ```
 
 ### 2. Test & Verification Commands
 
-```bash
-# Full pytest suite (isolated SQLite mode)
-env -u DATABASE_URL -u DATABASE_URL_UNPOOLED ZONATA_DB_DIALECT=sqlite ZONATA_TEST_MODE=1 python3 -m pytest -q
+> **Note:** The full pytest suite takes about **55 minutes in CI**, so run targeted tests locally.
 
-# Preservation & fix-lane checks
+```bash
+# Targeted preservation & fix-lane checks
 python3 -m pytest -q tests/test_preservation_step10.py tests/test_step10b_fix_lane.py
 
 # UI smoke & frontend/bytecode build checks
@@ -103,6 +102,9 @@ python3 scripts/check_generated_reports_fresh.py
 # AST security linters
 python3 scripts/anti_evasion_linter.py
 python3 scripts/anti_bypass_linter.py
+
+# Full pytest suite (isolated SQLite mode; ~55 min in CI — prefer targeted tests locally)
+env -u DATABASE_URL -u DATABASE_URL_UNPOOLED ZONATA_DB_DIALECT=sqlite ZONATA_TEST_MODE=1 python3 -m pytest -q
 ```
 
 ---
@@ -133,11 +135,11 @@ Variable names and purposes only — **never** commit or paste values. Full temp
 | `INTERNAL_TICK_TOKEN` | Shared token authenticating internal scheduled tick requests |
 | `ZONATA_STRICT_AUTH` | Forces strict auth enforcement and non-dev behavior when set to `1` |
 | `ZONATA_DISABLE_DEMO_SEED` | Disables seeding of demo records at startup |
-| `ZONATA_CLEAN_STARTUP` | Requests clean startup without implicit dev fixtures |
+| `ZONATA_CLEAN_STARTUP` | Template/deploy config flag for clean startup (currently not read in Python code) |
 | `ZONATA_ALLOW_HOST_SHELL` | Controls whether host shell execution is allowed (`0` in staging/production) |
 | `ZONATA_EMBEDDED_WORKER` | Enables or disables the embedded background worker loop |
 | `ZONATA_PROTECT_METRICS` | Requires `METRICS_AUTH_TOKEN` on metrics endpoints |
-| `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | Object storage configuration for evidence and backups |
+| `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | Object storage configuration for evidence and backups (Compose maps `S3_SECRET_KEY` to `AWS_SECRET_ACCESS_KEY`; Python reads `S3_SECRET_ACCESS_KEY`) |
 | `SMTP_HOST` / `RESEND_API_KEY` | Outbound email provider settings (`NOT_CONFIGURED` if absent) |
 | `CLAMAV_HOST` / `CLAMAV_PORT` | ClamAV daemon host and port for antivirus scanning |
 

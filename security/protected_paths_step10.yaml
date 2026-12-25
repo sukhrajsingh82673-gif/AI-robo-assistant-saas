@@ -521,3 +521,5 @@ remediated_step10_paths:
 - README.md
 - SECURITY.md
 - docs/README.md
+- scripts/check_fix_manifest_diff.py
+- tests/test_fix_manifest_diff.py
