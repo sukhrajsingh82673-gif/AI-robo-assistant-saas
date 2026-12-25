@@ -9,6 +9,10 @@ instructions, so everything long-form lives here.
 | If you want to… | Start with |
 |---|---|
 | Understand what the product does | [`../README.md`](../README.md) |
+| See recent merged PRs (#51–#69) | [`../CHANGELOG.md`](../CHANGELOG.md) |
+| Check the current launch gate & open blockers | [`reports/STEP11_P7_LAUNCH_GATE.json`](reports/STEP11_P7_LAUNCH_GATE.json), [`reports/GAP_REGISTER.md`](reports/GAP_REGISTER.md) |
+| Check staging Prove-It status | [`reports/PROVE_IT.md`](reports/PROVE_IT.md) |
+| Check licence decision status | [`OWNER_DECISION_LICENSE.md`](OWNER_DECISION_LICENSE.md) |
 | Know what is actually proven, and what is not | [`reports/STAGE1_NORTHSTAR_GAP_REPORT.md`](reports/STAGE1_NORTHSTAR_GAP_REPORT.md) |
 | See the release gate status | [`qualification/PUBLIC_GA_FINAL_GATE_MATRIX.md`](qualification/PUBLIC_GA_FINAL_GATE_MATRIX.md) |
 | Understand the governance model | [`architecture/AUTHORITY_MODEL.md`](architecture/AUTHORITY_MODEL.md), [`architecture/CAPABILITY_CONTRACT.md`](architecture/CAPABILITY_CONTRACT.md) |
@@ -483,11 +487,35 @@ Runtime, connector, model and programme-level reports.
 | [`runbooks/OUTBOX_BACKLOG.md`](runbooks/OUTBOX_BACKLOG.md) | Runbook — Outbox Dispatch Backlog |
 | [`runbooks/RECONCILIATION_DRIFT.md`](runbooks/RECONCILIATION_DRIFT.md) | Runbook — External Action Drift Detected |
 
+## Prompts 01–07 Handoffs, Reviews & Current Reports
+
+Active prompt-series evidence, reviews, and decision records (complementing the historical Steps 1–12 docs below).
+
+| Document | Contents |
+|---|---|
+| [`reports/STEP11_P7_LAUNCH_GATE.json`](reports/STEP11_P7_LAUNCH_GATE.json) | Current launch gate artifact (`NOT_READY`, `go_emitted: false`, 104 blockers) |
+| [`reports/STEP12_COMPLETION.md`](reports/STEP12_COMPLETION.md) | Step 12 completion record and owner-only actions |
+| [`reports/GAP_REGISTER.md`](reports/GAP_REGISTER.md) | Generated gap register (includes `auth:register_ignores_company_name`) |
+| [`reports/PROVE_IT.md`](reports/PROVE_IT.md) | Prompt 07 (Take 2) staging preflight blocker (`fa6ffcb` on `ui-redesign`) & scenario status |
+| [`../evidence/prove-it/local-dry-run/`](../evidence/prove-it/local-dry-run/) | Archived `LOCAL_DRY_RUN` outputs (not staging evidence) |
+| [`OWNER_DECISION_LICENSE.md`](OWNER_DECISION_LICENSE.md) | Pending owner licence decision record (`NOT_DECIDED`) |
+| [`reviews/01-hotfix-handoff.md`](reviews/01-hotfix-handoff.md) · [`reviews/01-hotfix-review.md`](reviews/01-hotfix-review.md) | Prompt 01 hotfix handoff & review (PR #51) |
+| [`reviews/02-records-company-handoff.md`](reviews/02-records-company-handoff.md) · [`reviews/02-records-company-review.md`](reviews/02-records-company-review.md) | Prompt 02 Records & company workspace handoff & review (PR #54) |
+| [`reviews/03-settings-control-centre-handoff.md`](reviews/03-settings-control-centre-handoff.md) · [`reviews/03-settings-control-centre-review.md`](reviews/03-settings-control-centre-review.md) | Prompt 03 Settings control centre handoff & review (PR #57) |
+| [`reviews/03b-settings-control-centre-handoff.md`](reviews/03b-settings-control-centre-handoff.md) · [`reviews/03b-settings-coverage-matrix.md`](reviews/03b-settings-coverage-matrix.md) | Prompt 03b repair handoff & coverage matrix |
+| [`reviews/04-llm-gateway-handoff.md`](reviews/04-llm-gateway-handoff.md) · [`reviews/04-llm-gateway-review.md`](reviews/04-llm-gateway-review.md) | Prompt 04 LLM gateway & OpenRouter handoff & review (PR #61) |
+| [`reviews/05-ai-ceo-organisation-handoff.md`](reviews/05-ai-ceo-organisation-handoff.md) | Prompt 05 AI CEO organisation builder handoff (PR #64) |
+| [`reviews/06-coworker-computer-handoff.md`](reviews/06-coworker-computer-handoff.md) | Prompt 06 Co-worker computer node handoff (PR #66) |
+| [`reviews/07-prove-it-handoff.md`](reviews/07-prove-it-handoff.md) | Prompt 07 Prove-It handoff (PR #69) |
+
 ## Root-level documents
 
 | Document | Purpose |
 |---|---|
-| [`../README.md`](../README.md) | Front page: what this is, how to run it, capability status. |
+| [`../README.md`](../README.md) | Front page: status (`NOT_READY`), architecture, setup/test commands, env vars, licence status. |
+| [`../CHANGELOG.md`](../CHANGELOG.md) | Factual log of merged PRs #51–#69 with dates and merge commits. |
+| [`../CONTRIBUTING.md`](../CONTRIBUTING.md) | Roles, failing-first rule, fix lane, verification checklist. |
+| [`../SECURITY.md`](../SECURITY.md) | Vulnerability reporting, supported versions, no-secrets policy. |
 | [`../GEMINI.md`](../GEMINI.md) | Agent/tooling instructions for this repository. |
-| [`../anti-gravity-instructions.md`](../anti-gravity-instructions.md) | Instructions for the Antigravity development workflow. |
+| [`../anti-gravity-instructions.md`](../anti-gravity-instructions.md) | Instructions for the Antigravity development workflow (retained for baseline preservation). |
 | [`../THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) | Third-party licence inventory. |

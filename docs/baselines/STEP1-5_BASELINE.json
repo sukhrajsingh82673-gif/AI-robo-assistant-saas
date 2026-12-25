@@ -82,8 +82,8 @@
     },
     "README.md": {
       "is_symlink": false,
-      "sha256": "3fa0111ca0d8bd439a8eee36e28ef2f8509cc9e916f978535a660555c6abde2a",
-      "size": 14623
+      "sha256": "9d07317a1037b9e75be4e853a7b22bc11e4d2e0c22c06b8bede991fdd7c98238",
+      "size": 11081
     },
     "THIRD_PARTY_LICENSES.md": {
       "is_symlink": false,
@@ -3817,8 +3817,8 @@
     },
     "docs/README.md": {
       "is_symlink": false,
-      "sha256": "27ef2dcff58f0bf83ccae5d63b6ea04073c2ae28ea677f25ad5927c19cec22b2",
-      "size": 60297
+      "sha256": "fb59fdeaa90decfa846dc30f90b4042a540383d3cf06da08c933d88dcd45a7ab",
+      "size": 63662
     },
     "docs/SETTINGS_AUDIT.md": {
       "is_symlink": false,

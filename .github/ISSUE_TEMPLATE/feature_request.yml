@@ -1,19 +1,30 @@
-name: Feature or Architecture Proposal
+name: Feature Request
 description: Propose a new capability, integration port, or ADR
-title: "[Proposal]: "
+title: "[Feature]: "
 labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: "**Security note:** Never include secrets, tokens, keys, or real tenant/customer data in feature requests."
   - type: textarea
     id: summary
     attributes:
       label: Problem & Proposed Solution
-      description: Explain the use case, relevant department/industry layer, and architectural boundary.
+      description: Explain the use case, affected area, and minimal scope.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: How will this be verified with failing-first tests over real HTTP or CLI?
     validations:
       required: true
   - type: checkboxes
     id: compliance
     attributes:
-      label: Governance & License Checks
+      label: Governance & Licence Checks
       options:
-        - label: Compatible with existing Steps 1–9 preservation contracts
-        - label: External copyleft services (AGPL/GPL/SSPL) remain network-isolated if applicable
+        - label: Single scoped change (respects existing protected-path fix lane if applicable)
+        - label: External dependencies checked for licence compatibility (`THIRD_PARTY_LICENSES.md`)
+        - label: Respects reserved human owner decisions and Truth Rule status labels
