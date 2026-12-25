@@ -1,0 +1,26 @@
+{
+  "scenario": "s3_food_exporter",
+  "label": "S3 \u2014 SpiceCoast Agro Exports (food-processing exporter, created by ZONATA)",
+  "counts": {
+    "departments": 4,
+    "roles": 5,
+    "sops": 3,
+    "kpis": 15,
+    "regulatory_items": 4,
+    "dept_names": [
+      "Executive Office",
+      "Plant Operations",
+      "Procurement & Supply Chain",
+      "Quality & HSE"
+    ],
+    "reg_titles": [
+      "Companies Act 2013 Annual Filing (Sections 92 & 137)",
+      "Digital Personal Data Protection Notice & Consent Register",
+      "Factory License & Occupational Safety Register",
+      "GST Registration & E-Invoicing Readiness"
+    ],
+    "archetype": "manufacturing",
+    "build_state": "NO_MODEL"
+  },
+  "defects": []
+}

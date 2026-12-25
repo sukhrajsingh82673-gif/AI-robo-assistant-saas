@@ -1,0 +1,29 @@
+{
+  "scenario": "s2_hospital",
+  "label": "S2 \u2014 Clearview Community Hospital (~60 beds, existing company)",
+  "counts": {
+    "departments": 5,
+    "roles": 7,
+    "sops": 5,
+    "kpis": 21,
+    "regulatory_items": 6,
+    "dept_names": [
+      "Billing & Insurance Claims",
+      "Clinical Operations",
+      "Executive Office",
+      "Patient Safety & Quality",
+      "Pharmacy & Supply Chain"
+    ],
+    "reg_titles": [
+      "Bio-Medical Waste Management Rules Compliance Log",
+      "Clinical Establishment Registration & Bed Capacity Record",
+      "Companies Act 2013 Annual Filing (Sections 92 & 137)",
+      "Digital Personal Data Protection Notice & Consent Register",
+      "GST Registration & E-Invoicing Readiness",
+      "NABH Hospital Accreditation Standards Checklist"
+    ],
+    "archetype": "healthcare",
+    "build_state": "NO_MODEL"
+  },
+  "defects": []
+}

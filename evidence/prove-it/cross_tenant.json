@@ -1,0 +1,44 @@
+[
+  {
+    "from": "s1_hotel",
+    "to": "s2_hospital",
+    "path": "/api/org/overview?company_id=comp_tnt_381ef30e",
+    "status": 404,
+    "isolated": true
+  },
+  {
+    "from": "s1_hotel",
+    "to": "s2_hospital",
+    "path": "/api/coworker/nodes?company_id=comp_tnt_381ef30e",
+    "status": 404,
+    "isolated": true
+  },
+  {
+    "from": "s2_hospital",
+    "to": "s3_food_exporter",
+    "path": "/api/org/overview?company_id=comp_tnt_9b6adb9f",
+    "status": 404,
+    "isolated": true
+  },
+  {
+    "from": "s2_hospital",
+    "to": "s3_food_exporter",
+    "path": "/api/coworker/nodes?company_id=comp_tnt_9b6adb9f",
+    "status": 404,
+    "isolated": true
+  },
+  {
+    "from": "s3_food_exporter",
+    "to": "s1_hotel",
+    "path": "/api/org/overview?company_id=comp_tnt_88a58d7d",
+    "status": 404,
+    "isolated": true
+  },
+  {
+    "from": "s3_food_exporter",
+    "to": "s1_hotel",
+    "path": "/api/coworker/nodes?company_id=comp_tnt_88a58d7d",
+    "status": 404,
+    "isolated": true
+  }
+]

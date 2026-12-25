@@ -1,0 +1,36 @@
+{
+  "scenario": "s1_hotel",
+  "label": "S1 \u2014 Emerald Bay Hotel (~60 rooms, created by ZONATA)",
+  "counts": {
+    "departments": 6,
+    "roles": 8,
+    "sops": 5,
+    "kpis": 24,
+    "regulatory_items": 6,
+    "dept_names": [
+      "Executive Office",
+      "Finance & Audit",
+      "Food & Beverage",
+      "Hotel Operations",
+      "People & Training",
+      "Revenue & Reservations"
+    ],
+    "reg_titles": [
+      "Companies Act 2013 Annual Filing (Sections 92 & 137)",
+      "Digital Personal Data Protection Notice & Consent Register",
+      "FSSAI Hotel F&B Food Business Registration / License",
+      "Fire Safety NOC & Evacuation Drill Log",
+      "GST Registration & E-Invoicing Readiness",
+      "Guest Identification & Form C Foreigner Reporting Readiness"
+    ],
+    "archetype": "hospitality",
+    "build_state": "NO_MODEL"
+  },
+  "defects": [
+    {
+      "step": "11",
+      "severity": "LOW",
+      "detail": "company_name='s1hotel Owner Enterprise'; export=202, zip_files=20, req=200, confirm_name=200, confirm_id=409 (TWO_STEP_NOT_ENROLLED), purge=409 [DEFECT: register ignored company_name='Emerald Bay Hotel']"
+    }
+  ]
+}
