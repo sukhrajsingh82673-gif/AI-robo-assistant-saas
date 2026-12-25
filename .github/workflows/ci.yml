@@ -430,6 +430,32 @@ jobs:
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "TRUNCATE TABLE auth_rate_limits, tenant_rate_limits;"
           python3 -m pytest -q tests/test_prompt06_adversarial.py
 
+      - name: Run Pre-Staging Fixes & Fresh-PG16 Boot Rehearsal (Neon Rehearsal)
+        env:
+          PG16_OWNER_URL: postgresql://zonata_ci_user:ci_secure_password_2026@localhost:5432/zonata_ci_contract
+          FRESH_PG16_DATABASE_URL: postgresql://zonata_ci_user:ci_secure_password_2026@localhost:5432/zonata_fresh_rehearsal
+          PG16_NON_OWNER_EMPTY_URL: postgresql://zonata_p08_app:prompt08_ci_password_2026@localhost:5432/zonata_empty_non_owner
+        run: |
+          psql "$PG16_OWNER_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DROP DATABASE IF EXISTS zonata_fresh_rehearsal;
+          CREATE DATABASE zonata_fresh_rehearsal OWNER zonata_ci_user;
+          DROP DATABASE IF EXISTS zonata_empty_non_owner;
+          CREATE DATABASE zonata_empty_non_owner OWNER zonata_ci_user;
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zonata_p08_app') THEN
+              CREATE ROLE zonata_p08_app LOGIN PASSWORD 'prompt08_ci_password_2026' NOSUPERUSER NOBYPASSRLS;
+            END IF;
+          END
+          $$;
+          SQL
+          psql "postgresql://zonata_ci_user:ci_secure_password_2026@localhost:5432/zonata_empty_non_owner" -v ON_ERROR_STOP=1 <<'SQL'
+          REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+          GRANT CONNECT ON DATABASE zonata_empty_non_owner TO zonata_p08_app;
+          GRANT USAGE ON SCHEMA public TO zonata_p08_app;
+          SQL
+          python3 -m pytest -q tests/test_prompt08_pre_staging_fixes.py -v
+
       - name: Run Capability Reality Probe against Live Service Containers
         env:
           DATABASE_URL: postgresql://zonata_ci_user:ci_secure_password_2026@localhost:5432/zonata_ci_contract

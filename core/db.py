@@ -5764,6 +5764,9 @@ def configure_isolated_test_db(custom_path: Optional[str] = None) -> str:
         ensure_executive_tables()
         from core.evals import ensure_eval_tables
         ensure_eval_tables()
+        from core.settings.service import settings_v2_service
+        settings_v2_service._ensured_dbs.clear()
+        settings_v2_service.ensure_schema()
     except Exception:
         pass
     try:

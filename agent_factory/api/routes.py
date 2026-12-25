@@ -5,6 +5,7 @@ Implements RFC 9457 error contracts, idempotency, tenant validation, and evidenc
 """
 
 from __future__ import annotations
+import logging
 import os
 import time
 import json
@@ -88,8 +89,10 @@ class AgentFactoryRouter:
         try:
             with self._get_connection() as conn:
                 self.template_loader.sync_to_db(conn)
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "Agent Factory template sync skipped: %s: %s", type(exc).__name__, exc
+            )
         self.requirement_analyst = RequirementAnalyst(self.template_loader)
         self.validator = SpecValidator()
         self.qa_runner = QARunner()
@@ -140,8 +143,35 @@ class AgentFactoryRouter:
 
     def _ensure_schema(self) -> None:
         """Ensure Agent Factory tables exist when running against the shared control-plane DB."""
+        logger = logging.getLogger(__name__)
         try:
             with self._get_connection() as conn:
+                raw_dialect = getattr(conn, "dialect", None)
+                if raw_dialect is None:
+                    raw_dialect = "sqlite" if "sqlite" in type(conn).__module__.lower() else "postgresql"
+                dialect = str(getattr(raw_dialect, "value", raw_dialect) or "sqlite").lower()
+                is_pg = dialect.startswith("postgres")
+
+                if is_pg:
+                    cur = conn.execute(
+                        "SELECT tablename FROM pg_tables "
+                        "WHERE schemaname = current_schema() AND tablename = 'af_template'"
+                    )
+                    if cur.fetchone():
+                        return
+                    sql_path = os.path.join(os.path.dirname(__file__), "../../migrations/pg/0013_agent_factory_core.sql")
+                    if not os.path.exists(sql_path):
+                        logger.warning("Agent Factory PG migration missing: %s", sql_path)
+                        return
+                    from migrations.migration_manager import split_sql_statements
+                    with open(sql_path, "r", encoding="utf-8") as f:
+                        statements = split_sql_statements(f.read(), dialect="postgresql")
+                    for stmt in statements:
+                        conn.execute(stmt)
+                    if hasattr(conn, "commit"):
+                        conn.commit()
+                    return
+
                 cur = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='af_request'")
                 if cur.fetchone():
                     return
@@ -150,8 +180,10 @@ class AgentFactoryRouter:
                     with open(sql_path, "r", encoding="utf-8") as f:
                         conn.executescript(f.read())
                     conn.commit()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(
+                "Agent Factory schema initialization failed: %s: %s", type(exc).__name__, exc
+            )
 
     def _error(self, code: str, title: str, status: int, detail: str, req_id: str) -> Dict[str, Any]:
         return {

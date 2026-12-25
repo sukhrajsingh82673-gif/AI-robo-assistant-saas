@@ -145,6 +145,12 @@ class SettingsV2Service:
         return str(raw or "sqlite")
 
     def _maybe_ensure_schema(self, connection: Any) -> None:
+        """Read-only readiness check on request paths — never executes DDL.
+
+        Table creation runs strictly in migrations or startup initialization.
+        If required tables are missing, raise SchemaNotReadyError (HTTP 503)
+        instead of attempting CREATE TABLE with a non-owner application role.
+        """
         if self._connection_factory is not None:
             return
         try:
@@ -157,17 +163,28 @@ class SettingsV2Service:
         with self._schema_lock:
             if marker in self._ensured_dbs:
                 return
-            try:
-                connection.execute("SELECT 1 FROM llm_usage_ledger LIMIT 1").fetchone()
-                connection.execute("SELECT 1 FROM settings_values LIMIT 1").fetchone()
-            except Exception:
-                try:
-                    connection.rollback()
-                except Exception:
-                    pass
-                from core.settings.schema import ensure_schema as _ensure
-                dialect = self._connection_dialect(connection)
-                _ensure(connection, dialect=dialect, commit=True)
+            from core.settings.errors import SchemaNotReadyError
+            from core.settings.schema import _required_tables_present, normalize_dialect
+
+            dialect = normalize_dialect(self._connection_dialect(connection))
+            if not _required_tables_present(connection, dialect):
+                raise SchemaNotReadyError(
+                    "Settings schema is not ready. Run database migrations or server startup initialization."
+                )
+            if dialect == "sqlite":
+                row = connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='llm_usage_ledger'"
+                ).fetchone()
+                has_ledger = row is not None
+            else:
+                row = connection.execute(
+                    "SELECT 1 FROM pg_tables WHERE schemaname = current_schema() AND tablename = 'llm_usage_ledger'"
+                ).fetchone()
+                has_ledger = row is not None
+            if not has_ledger:
+                raise SchemaNotReadyError(
+                    "Settings schema is missing llm_usage_ledger. Run database migrations or server startup initialization."
+                )
             self._ensured_dbs.add(marker)
 
     # ------------------------------------------------------------ connections
@@ -189,10 +206,16 @@ class SettingsV2Service:
     def ensure_schema(self, conn: Optional[Any] = None, dialect: Optional[str] = None) -> Dict[str, Any]:
         from core.settings.schema import ensure_schema as _ensure
 
-        with self._use_conn(conn) as connection:
-            resolved_dialect = dialect
-            if resolved_dialect is None:
-                resolved_dialect = self._connection_dialect(connection)
+        if conn is not None:
+            resolved_dialect = dialect or self._connection_dialect(conn)
+            return _ensure(conn, resolved_dialect)
+        if self._connection_factory is not None:
+            manager = self._connection_factory()
+        else:
+            from core.db import db
+            manager = db.get_connection()
+        with manager as connection:
+            resolved_dialect = dialect or self._connection_dialect(connection)
             return _ensure(connection, resolved_dialect)
 
     # -------------------------------------------------------------- principals

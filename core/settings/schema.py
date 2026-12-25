@@ -129,8 +129,17 @@ def ensure_schema(
         "statement_counts": {},
     }
     if normalized.startswith("postgres") and _required_tables_present(conn, normalized):
-        result["skipped"].append("already-present")
-        return result
+        try:
+            extra = conn.execute(
+                "SELECT COUNT(*) FROM information_schema.tables "
+                "WHERE table_schema = current_schema() "
+                "AND table_name IN ('llm_usage_ledger', 'settings_user_migration_state')"
+            ).fetchone()
+            if extra and int(extra[0]) >= 2:
+                result["skipped"].append("already-present")
+                return result
+        except Exception:
+            pass
 
     files = schema_files(normalized)
     conn.execute(

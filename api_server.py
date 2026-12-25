@@ -3240,8 +3240,18 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         elif path in ("/api/llm/usage", "/api/v1/llm/usage"):
+            from core.settings.errors import SchemaNotReadyError
             from core.settings.service import settings_v2_service
-            settings_v2_service.ensure_schema()
+            try:
+                with db_tenant_scope(tenant_id, company_id):
+                    with settings_v2_service._use_conn() as _chk_conn:
+                        pass
+            except SchemaNotReadyError as exc:
+                self._send_json(
+                    {"error": exc.code, "code": exc.code, "detail": str(exc)},
+                    status=exc.status_code,
+                )
+                return
             limit = int((query_params.get("limit") or ["100"])[0])
             limit = max(1, min(limit, 500))
             cols = (
@@ -5441,7 +5451,18 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
 
                 name = req_data.get("name", "").strip() or (email.split("@")[0] if "@" in email else "Host")
                 password = req_data.get("password", "")
-                tenant_name = req_data.get("tenant_name", "").strip() or f"{name} Enterprise"
+
+                def _sanitize_company_name(raw_val: Any, max_len: int = 120) -> str:
+                    if not isinstance(raw_val, str):
+                        return ""
+                    import re as _re
+                    cleaned = _re.sub(r"[\x00-\x1f\x7f]+", " ", raw_val)
+                    cleaned = _re.sub(r"\s+", " ", cleaned).strip()
+                    return cleaned[:max_len].strip()
+
+                company_name_clean = _sanitize_company_name(req_data.get("company_name"))
+                tenant_name_clean = _sanitize_company_name(req_data.get("tenant_name"))
+                tenant_name = company_name_clean or tenant_name_clean or f"{name} Enterprise"
                 country = str(req_data.get("country") or "US").strip().upper()[:16]
                 currency = str(req_data.get("currency") or "USD").strip()[:12]
                 tz_name = str(req_data.get("timezone") or "UTC").strip()[:64]
@@ -12455,19 +12476,35 @@ def run_server(port=8080):
                 "Configure a verified model provider or set ZONATA_ALLOW_DEGRADED=1 to bypass for testing/degraded mode."
             )
 
-    if is_prod or app_env == "staging":
-        from agent_factory.api.routes import AgentFactoryRouter, assert_no_fake_agent_factory_ports
-        assert_no_fake_agent_factory_ports(AgentFactoryRouter())
-
     # Enforce database connectivity readiness verification before binding or starting workers
     db.verify_readiness()
     from core.database_engine import engine
     engine.verify_readiness()
     try:
+        db._init_db()
+    except Exception as exc:
+        print(f"[!] Core schema init skipped/warning: {type(exc).__name__}: {exc}", flush=True)
+    try:
+        from core.company_setup.schema import ensure_schema as ensure_company_schema
+        ensure_company_schema()
+    except Exception as exc:
+        print(f"[!] Company setup schema init warning: {type(exc).__name__}: {exc}", flush=True)
+    try:
+        from core.company_tenancy import ensure_primary_table
+        with db.get_connection() as _ten_conn:
+            ensure_primary_table(_ten_conn)
+            _ten_conn.commit()
+    except Exception as exc:
+        print(f"[!] Company tenancy schema init warning: {type(exc).__name__}: {exc}", flush=True)
+    try:
         from core.settings.service import settings_v2_service
         settings_v2_service.ensure_schema()
     except Exception as exc:
-        print(f"[!] Settings V2 schema init warning: {type(exc).__name__}", flush=True)
+        print(f"[!] Settings V2 schema init warning: {type(exc).__name__}: {exc}", flush=True)
+
+    if is_prod or app_env == "staging":
+        from agent_factory.api.routes import AgentFactoryRouter, assert_no_fake_agent_factory_ports
+        assert_no_fake_agent_factory_ports(AgentFactoryRouter())
 
     # Integration cells must hydrate feature flags and spend caps in this
     # process; a one-shot sidecar cannot mutate this process's memory.
