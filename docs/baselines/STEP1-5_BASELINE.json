@@ -1677,7 +1677,7 @@
     },
     "core/db.py": {
       "is_symlink": false,
-      "sha256": "ddd13c57f174d52b1a97e6faa6a34e46c88d8caeb55abf8cb12832ca5dce6330",
+      "sha256": "671125c5eb32317b11be2d8a1c1e7a863fd5da3cbdce3ec7cbaaf6ee7c447e02",
       "size": 233334
     },
     "core/db_security.py": {
@@ -8357,8 +8357,8 @@
     },
     "tests/test_clean_production_mode.py": {
       "is_symlink": false,
-      "sha256": "d76d6a4716efc37e49f1a687b378f41f829ec449dfb51e3e4bb0e240af54dceb",
-      "size": 13968
+      "sha256": "8cce4d43d9be59cc3b7531cafb425fedfebccc7a4ce94a21563eed03047639bd",
+      "size": 14434
     },
     "tests/test_company_build_workflow.py": {
       "is_symlink": false,

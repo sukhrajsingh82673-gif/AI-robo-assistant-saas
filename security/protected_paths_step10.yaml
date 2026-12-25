@@ -523,3 +523,5 @@ remediated_step10_paths:
 - docs/README.md
 - scripts/check_fix_manifest_diff.py
 - tests/test_fix_manifest_diff.py
+- tests/test_clean_production_mode.py
+- tests/test_requirements_lock_consistency.py

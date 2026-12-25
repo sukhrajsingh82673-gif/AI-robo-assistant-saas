@@ -4176,7 +4176,7 @@ CREATE TABLE IF NOT EXISTS assistant_memory (
 CREATE INDEX IF NOT EXISTS idx_assistant_memory_user
     ON assistant_memory(tenant_id, user_id, created_at);
 
--- 48b. Assistant background jobs (survive reload; max 3 active per user)
+-- 48b. Assistant background jobs (survive reload, max 3 active per user)
 CREATE TABLE IF NOT EXISTS assistant_jobs (
     job_id TEXT PRIMARY KEY,
     tenant_id TEXT NOT NULL,
