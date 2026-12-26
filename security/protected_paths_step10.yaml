@@ -542,3 +542,11 @@ remediated_step10_paths:
 - docker/init-db-roles.integration.sh
 - GEMINI.md
 - tests/test_step0_migration_release.py
+- core/ports/tool_execution.py
+- core/ports/authorization.py
+- core/ports/memory.py
+- core/ports/observability.py
+- core/ports/integration.py
+- core/ports/evidence.py
+- scripts/check_import_boundaries.py
+- tests/test_step1_import_boundaries.py

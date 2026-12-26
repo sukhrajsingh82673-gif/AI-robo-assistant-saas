@@ -100,6 +100,10 @@ jobs:
           python3 -m compileall -q .
           echo "Python bytecode compilation passed with zero errors."
 
+      - name: Enforce Step 1 Import Boundaries (core/ports & modular routes)
+        run: |
+          python3 scripts/check_import_boundaries.py
+
       - name: Generate CycloneDX SBOM Artifact
         run: |
           cyclonedx-py requirements requirements.txt -o sbom.json
