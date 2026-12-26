@@ -32,8 +32,51 @@ logger = logging.getLogger("zonata.migrations.pg_runner")
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEFAULT_PG_MIGRATIONS_DIR = REPO_ROOT / "migrations" / "pg"
+DEFAULT_COMMON_MIGRATIONS_DIR = REPO_ROOT / "migrations" / "common"
 LEDGER_TABLE = "schema_migrations_pg"
 ADVISORY_LOCK_KEY = 7283910452189310421
+
+# Legacy core tables defined in core/db.py (not in 0001_postgresql_full_schema.sql)
+# that are referenced by 0005, 0024, and 0048 in dependency order.
+_LEGACY_CORE_PREREQ_TABLES = (
+    "organizations",
+    "corporate_departments",
+    "corporate_positions",
+    "sop_definitions",
+    "sop_versions",
+    "employee_kras",
+    "kpi_definitions",
+)
+
+
+def _extract_core_table_ddl(table_names: tuple[str, ...] = _LEGACY_CORE_PREREQ_TABLES) -> List[tuple[str, str]]:
+    """Read authoritative CREATE TABLE IF NOT EXISTS DDL from core/db.py (single source of truth)."""
+    db_src = (REPO_ROOT / "core" / "db.py").read_text(encoding="utf-8")
+    out: List[tuple[str, str]] = []
+    for tbl in table_names:
+        m = re.search(rf"CREATE TABLE IF NOT EXISTS {re.escape(tbl)}\s*\(.*?\);", db_src, re.DOTALL)
+        if m:
+            out.append((tbl, m.group(0)))
+    return out
+
+
+def _ensure_prereqs_for_migration(cur: Any, mig_name: str) -> None:
+    """Apply prerequisite base schemas missing from standalone migrations/pg/ on a fresh empty DB."""
+    if mig_name in ("0005_workforce_architecture.sql", "0024_sop_executor.sql", "0048_step12_p5_ai_ceo_organisation.sql"):
+        for tbl, ddl in _extract_core_table_ddl():
+            cur.execute("SELECT to_regclass(%s)", (f"public.{tbl}",))
+            row = cur.fetchone()
+            if not row or not row[0]:
+                cur.execute(ddl)
+    if mig_name in ("0006_settings_v2_append_only.sql", "0007_settings_v2_tenant_keys.sql", "0046_step12_p3_settings_control_centre.sql"):
+        cur.execute("SELECT to_regclass('public.settings_audit')")
+        row = cur.fetchone()
+        if not row or not row[0]:
+            settings_base = DEFAULT_COMMON_MIGRATIONS_DIR / "0003_settings_v2_schema.sql"
+            if settings_base.exists():
+                for stmt in split_sql_statements(settings_base.read_text(encoding="utf-8"), dialect="postgresql"):
+                    if _strip_comments_has_sql(stmt):
+                        cur.execute(stmt)
 
 _LAST_RESULT: Optional[Dict[str, Any]] = None
 
@@ -213,6 +256,7 @@ def apply_pending_migrations(
             stmts = split_sql_statements(sql_text, dialect="postgresql")
             t0 = time.monotonic()
             try:
+                _ensure_prereqs_for_migration(cur, path.name)
                 for stmt in stmts:
                     if not _strip_comments_has_sql(stmt):
                         continue
