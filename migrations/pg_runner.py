@@ -151,9 +151,36 @@ def _query_applied_names(cur: Any) -> Optional[List[str]]:
     return [str(r[0]) for r in cur.fetchall()]
 
 
+def _positive_int_env(name: str, default: int) -> int:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        val = int(raw)
+        return val if val > 0 else default
+    except ValueError:
+        return default
+
+
+def _positive_float_env(name: str, default: Optional[float]) -> Optional[float]:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        val = float(raw)
+        return val if val > 0 else default
+    except ValueError:
+        return default
+
+
 def apply_pending_migrations(
     database_url: Optional[str] = None,
     migrations_dir: Optional[pathlib.Path] = None,
+    *,
+    connect_timeout_sec: Optional[int] = None,
+    lock_timeout_ms: Optional[int] = None,
+    statement_timeout_ms: Optional[int] = None,
+    deadline_sec: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Acquire advisory lock, create ledger if needed, and apply pending PG migrations.
 
@@ -199,11 +226,19 @@ def apply_pending_migrations(
     newly_applied: List[str] = []
     applied_set: set[str] = set()
     error_msg: Optional[str] = None
+    run_started = time.monotonic()
+    c_timeout = connect_timeout_sec if connect_timeout_sec is not None else _positive_int_env("PG_MIGRATION_CONNECT_TIMEOUT_SEC", 10)
+    l_timeout = lock_timeout_ms if lock_timeout_ms is not None else _positive_int_env("PG_MIGRATION_LOCK_TIMEOUT_MS", 15000)
+    s_timeout = statement_timeout_ms if statement_timeout_ms is not None else _positive_int_env("PG_MIGRATION_STATEMENT_TIMEOUT_MS", 60000)
+    deadline = deadline_sec if deadline_sec is not None else _positive_float_env("ZONATA_STARTUP_MIGRATION_TIMEOUT_SEC", None)
 
     try:
-        conn = psycopg2.connect(dsn)
+        conn = psycopg2.connect(dsn, connect_timeout=c_timeout)
         conn.autocommit = False
         cur = conn.cursor()
+        cur.execute("SET lock_timeout = %s", (f"{int(l_timeout)}ms",))
+        cur.execute("SET statement_timeout = %s", (f"{int(s_timeout)}ms",))
+        conn.commit()
 
         # Acquire session-level advisory lock so concurrent startups serialize cleanly.
         cur.execute("SELECT pg_advisory_lock(%s)", (ADVISORY_LOCK_KEY,))
@@ -259,6 +294,13 @@ def apply_pending_migrations(
         for path in files:
             if path.name in applied_set:
                 continue
+            if deadline is not None and (time.monotonic() - run_started) >= deadline:
+                error_msg = (
+                    f"SCHEMA_NOT_READY: migration deadline exceeded ({deadline:.1f}s) "
+                    f"before {path.name}; run release step 'python3 -m migrations.pg_runner'"
+                )
+                logger.warning("PG migration runner stopped at deadline: %s", error_msg)
+                break
             raw_bytes = path.read_bytes()
             checksum = hashlib.sha256(raw_bytes).hexdigest()
             sql_text = raw_bytes.decode("utf-8")
@@ -364,9 +406,11 @@ def get_migration_status(
     try:
         import psycopg2
 
-        conn = psycopg2.connect(dsn)
+        probe_timeout = min(_positive_int_env("PG_MIGRATION_CONNECT_TIMEOUT_SEC", 5), 5)
+        conn = psycopg2.connect(dsn, connect_timeout=probe_timeout)
         try:
             with conn.cursor() as cur:
+                cur.execute("SET statement_timeout = '5000ms'")
                 applied = _query_applied_names(cur)
         finally:
             conn.close()

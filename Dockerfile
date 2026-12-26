@@ -37,7 +37,7 @@ USER 10001:10001
 
 EXPOSE 8080
 
-HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
     CMD curl -f http://127.0.0.1:${PORT:-8080}/readyz || exit 1
 
 ENTRYPOINT ["python3", "api_server.py"]

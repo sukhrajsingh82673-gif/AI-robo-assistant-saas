@@ -67,7 +67,7 @@
     },
     "Dockerfile": {
       "is_symlink": false,
-      "sha256": "d0665f24ad8f79a44884151cb761f0c1a56e7b06618bad76829d9d0c5aba3d91",
+      "sha256": "6d0900eec893bb335fcaf94a08045cf666b07888843ff8ec75262d78e3a6c947",
       "size": 1344
     },
     "GEMINI.md": {
@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "6730c638cb0dd55cc558852acdfdc60d6e60246476e00a9f5adda3b13017c756",
-      "size": 625382
+      "sha256": "db5cdcba7e2a60b3ea82780a0e375935e48f8f4fe99db7c5ca8fd7315e35f8ad",
+      "size": 626140
     },
     "cli.py": {
       "is_symlink": false,
@@ -7657,8 +7657,8 @@
     },
     "render.yaml": {
       "is_symlink": false,
-      "sha256": "386a765aade08fd55268c203f535c11de6509d76e3753a1e3ccd3e1cdb7a801b",
-      "size": 1988
+      "sha256": "3f7b60acb7966996760d849a335184ce1cf662e07b2e66faa0eba15c39b5668a",
+      "size": 2696
     },
     "requirements.txt": {
       "is_symlink": false,
