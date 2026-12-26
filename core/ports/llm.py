@@ -164,49 +164,52 @@ class LLMGatewayPort(Port):
         self._ensure_tables()
 
     def _ensure_tables(self):
-        with db.get_connection() as conn:
-            if not db.pg_tables_ready(conn, "model_calls"):
-                cur = conn.cursor()
-                cur.execute("""
-                CREATE TABLE IF NOT EXISTS model_calls (
-                    call_id TEXT PRIMARY KEY,
-                    tenant_id TEXT NOT NULL,
-                    company_id TEXT NOT NULL,
-                    trace_id TEXT NOT NULL,
-                    correlation_id TEXT,
-                    tier TEXT NOT NULL,
-                    provider TEXT NOT NULL,
-                    model TEXT NOT NULL,
-                    prompt_id TEXT NOT NULL,
-                    prompt_hash TEXT NOT NULL,
-                    input_tokens INTEGER NOT NULL,
-                    output_tokens INTEGER NOT NULL,
-                    cost_micro_usd INTEGER NOT NULL,
-                    currency TEXT NOT NULL DEFAULT 'USD',
-                    latency_ms REAL NOT NULL,
-                    outcome TEXT NOT NULL,
-                    evidence_id TEXT,
-                    prompt_stored TEXT,
-                    response_stored TEXT,
-                    created_at REAL NOT NULL
-                );
-                """)
-                if not db.pg_tables_ready(conn, "llm_model_registry"):
-                    conn.execute("""
-                    CREATE TABLE IF NOT EXISTS llm_model_registry (
-                        registry_key TEXT PRIMARY KEY,
+        try:
+            with db.get_connection() as conn:
+                if not db.pg_tables_ready(conn, "model_calls"):
+                    cur = conn.cursor()
+                    cur.execute("""
+                    CREATE TABLE IF NOT EXISTS model_calls (
+                        call_id TEXT PRIMARY KEY,
+                        tenant_id TEXT NOT NULL,
+                        company_id TEXT NOT NULL,
+                        trace_id TEXT NOT NULL,
+                        correlation_id TEXT,
+                        tier TEXT NOT NULL,
                         provider TEXT NOT NULL,
-                        model_id TEXT NOT NULL,
-                        context_window INTEGER NOT NULL DEFAULT 128000,
-                        input_micro_per_1k INTEGER NOT NULL DEFAULT 500,
-                        output_micro_per_1k INTEGER NOT NULL DEFAULT 1500,
-                        data_policy TEXT NOT NULL DEFAULT 'STANDARD',
-                        eval_score REAL NOT NULL DEFAULT 0.0,
-                        capabilities_json TEXT NOT NULL DEFAULT '[]',
-                        discovered_at REAL NOT NULL
+                        model TEXT NOT NULL,
+                        prompt_id TEXT NOT NULL,
+                        prompt_hash TEXT NOT NULL,
+                        input_tokens INTEGER NOT NULL,
+                        output_tokens INTEGER NOT NULL,
+                        cost_micro_usd INTEGER NOT NULL,
+                        currency TEXT NOT NULL DEFAULT 'USD',
+                        latency_ms REAL NOT NULL,
+                        outcome TEXT NOT NULL,
+                        evidence_id TEXT,
+                        prompt_stored TEXT,
+                        response_stored TEXT,
+                        created_at REAL NOT NULL
                     );
                     """)
-            conn.commit()
+                    if not db.pg_tables_ready(conn, "llm_model_registry"):
+                        conn.execute("""
+                        CREATE TABLE IF NOT EXISTS llm_model_registry (
+                            registry_key TEXT PRIMARY KEY,
+                            provider TEXT NOT NULL,
+                            model_id TEXT NOT NULL,
+                            context_window INTEGER NOT NULL DEFAULT 128000,
+                            input_micro_per_1k INTEGER NOT NULL DEFAULT 500,
+                            output_micro_per_1k INTEGER NOT NULL DEFAULT 1500,
+                            data_policy TEXT NOT NULL DEFAULT 'STANDARD',
+                            eval_score REAL NOT NULL DEFAULT 0.0,
+                            capabilities_json TEXT NOT NULL DEFAULT '[]',
+                            discovered_at REAL NOT NULL
+                        );
+                        """)
+                conn.commit()
+        except Exception as exc:
+            logger.warning("LLMGatewayPort._ensure_tables skipped: %s: %s", type(exc).__name__, exc)
 
     @classmethod
     def list_supported_providers(cls) -> Tuple[str, ...]:

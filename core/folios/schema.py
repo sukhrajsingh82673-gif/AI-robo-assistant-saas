@@ -99,19 +99,23 @@ def ensure_folio_tables(conn=None) -> None:
         conn.executescript(SQLITE_FOLIO_SCHEMA_DDL)
         return
 
-    with db.get_connection() as connection:
-        if db.dialect == DatabaseDialect.SQLITE:
-            connection.executescript(SQLITE_FOLIO_SCHEMA_DDL)
-        else:
-            if db.pg_tables_ready(connection, "folios", "folio_entries"):
-                return
-            import os
-            mig_path = os.path.join(
-                os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
-                "migrations", "pg", "0015_folio_evidence_backbone.sql"
-            )
-            if os.path.exists(mig_path):
-                with open(mig_path, "r", encoding="utf-8") as f:
-                    connection.execute(f.read())
-                if hasattr(connection, "commit"):
-                    connection.commit()
+    try:
+        with db.get_connection() as connection:
+            if db.dialect == DatabaseDialect.SQLITE:
+                connection.executescript(SQLITE_FOLIO_SCHEMA_DDL)
+            else:
+                if db.pg_tables_ready(connection, "folios", "folio_entries"):
+                    return
+                import os
+                mig_path = os.path.join(
+                    os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+                    "migrations", "pg", "0015_folio_evidence_backbone.sql"
+                )
+                if os.path.exists(mig_path):
+                    with open(mig_path, "r", encoding="utf-8") as f:
+                        connection.execute(f.read())
+                    if hasattr(connection, "commit"):
+                        connection.commit()
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning("ensure_folio_tables skipped: %s: %s", type(exc).__name__, exc)

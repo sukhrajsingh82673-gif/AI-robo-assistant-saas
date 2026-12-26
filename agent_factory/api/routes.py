@@ -172,9 +172,23 @@ class AgentFactoryRouter:
                         logger.warning("Agent Factory PG migration missing: %s", sql_path)
                         return
                     from migrations.migration_manager import split_sql_statements
+                    # PostgreSQL 13+ (including PG 16 & Neon) has gen_random_uuid() in core;
+                    # skip CREATE EXTENSION pgcrypto when it is already available so non-superuser
+                    # DB owners do not fail with "permission denied to create extension pgcrypto".
+                    has_gen_uuid = False
+                    try:
+                        proc_row = conn.execute("SELECT to_regprocedure('gen_random_uuid()')").fetchone()
+                        has_gen_uuid = bool(proc_row and proc_row[0])
+                    except Exception:
+                        try:
+                            conn.rollback()
+                        except Exception:
+                            pass
                     with open(sql_path, "r", encoding="utf-8") as f:
                         statements = split_sql_statements(f.read(), dialect="postgresql")
                     for stmt in statements:
+                        if has_gen_uuid and "create extension" in stmt.lower() and "pgcrypto" in stmt.lower():
+                            continue
                         conn.execute(stmt)
                     if hasattr(conn, "commit"):
                         conn.commit()
