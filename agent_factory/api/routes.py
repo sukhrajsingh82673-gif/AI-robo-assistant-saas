@@ -186,8 +186,19 @@ class AgentFactoryRouter:
                             pass
                     with open(sql_path, "r", encoding="utf-8") as f:
                         statements = split_sql_statements(f.read(), dialect="postgresql")
+                    import re as _re
                     for stmt in statements:
                         if has_gen_uuid and "create extension" in stmt.lower() and "pgcrypto" in stmt.lower():
+                            continue
+                        # Strip SQL block/line comments to detect comment-only chunks;
+                        # psycopg2 raises ProgrammingError("can't execute an empty query")
+                        # on comment-only statements, which would roll back the entire DDL tx.
+                        code_only = _re.sub(r"/\*.*?\*/", "", stmt, flags=_re.DOTALL)
+                        code_only = "\n".join(
+                            ln for ln in code_only.splitlines()
+                            if ln.strip() and not ln.strip().startswith("--")
+                        ).strip()
+                        if not code_only:
                             continue
                         conn.execute(stmt)
                     if hasattr(conn, "commit"):
@@ -205,6 +216,10 @@ class AgentFactoryRouter:
         except Exception as exc:
             logger.warning(
                 "Agent Factory schema initialization failed: %s: %s", type(exc).__name__, exc
+            )
+            print(
+                f"[!] Agent Factory schema initialization failed: {type(exc).__name__}: {exc}",
+                flush=True,
             )
 
     def _error(self, code: str, title: str, status: int, detail: str, req_id: str) -> Dict[str, Any]:

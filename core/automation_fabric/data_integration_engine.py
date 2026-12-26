@@ -513,7 +513,14 @@ class SyncCheckpointManager:
     """
 
     def __init__(self):
-        self._ensure_tables()
+        try:
+            self._ensure_tables()
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning(
+                "SyncCheckpointManager startup schema skipped: %s: %s",
+                type(exc).__name__, exc,
+            )
 
     @classmethod
     def _ensure_tables(cls):

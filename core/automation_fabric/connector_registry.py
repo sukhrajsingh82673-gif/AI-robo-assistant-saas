@@ -115,8 +115,15 @@ class GovernedConnectorRegistry:
         self._registered_tools: Dict[str, Dict[str, Any]] = {}
         self._custom_handlers: Dict[str, Any] = {}
         self._self_service_specs: Dict[str, Dict[str, Any]] = {}
-        self._ensure_idempotency_table()
-        self._ensure_handoff_table()
+        try:
+            self._ensure_idempotency_table()
+            self._ensure_handoff_table()
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning(
+                "GovernedConnectorRegistry startup schema skipped: %s: %s",
+                type(exc).__name__, exc,
+            )
         self._init_standard_connectors()
         self._init_enterprise_connectors()
 

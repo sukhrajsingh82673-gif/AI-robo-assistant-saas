@@ -530,3 +530,9 @@ remediated_step10_paths:
 - core/ledger/schema.py
 - core/multimodal_capability_runtime.py
 - core/industry_packs/loader.py
+- core/automation_fabric/data_integration_engine.py
+- core/automation_fabric/fabric.py
+- core/enterprise_agent_factory.py
+- core/enterprise_finance.py
+- core/killswitch_matrix.py
+- zonata/langgraph_adapter.py

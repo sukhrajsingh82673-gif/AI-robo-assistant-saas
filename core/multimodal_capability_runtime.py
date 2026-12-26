@@ -148,6 +148,7 @@ class MultimodalCapabilityRegistry:
         try:
             self._seed_capabilities()
         except Exception as exc:
+            import logging
             logging.getLogger(__name__).warning(
                 "MultimodalCapabilityRegistry._seed_capabilities skipped: %s: %s",
                 type(exc).__name__,

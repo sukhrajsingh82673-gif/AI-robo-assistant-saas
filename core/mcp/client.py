@@ -74,7 +74,14 @@ class GovernedMCPClient:
     """Sovereign MCP client enforcing schema pinning, description sanitization, and ActionGateway governance."""
 
     def __init__(self):
-        self._ensure_tables()
+        try:
+            self._ensure_tables()
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning(
+                "GovernedMCPClient startup schema skipped: %s: %s",
+                type(exc).__name__, exc,
+            )
         self._idempotency_cache: Dict[str, Dict[str, Any]] = {}
 
     def _ensure_tables(self):

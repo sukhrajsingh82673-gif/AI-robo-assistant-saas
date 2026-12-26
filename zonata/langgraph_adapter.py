@@ -51,7 +51,14 @@ class LangGraphWorkflowAdapter:
         self.tenant_id = tenant_id
         self.runtime = governed_workflow_runtime
         self.ledger = EvidenceLedger()
-        self._init_canonical_workflows()
+        try:
+            self._init_canonical_workflows()
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning(
+                "LangGraphWorkflowAdapter startup workflow registration skipped: %s: %s",
+                type(exc).__name__, exc,
+            )
 
     def _init_canonical_workflows(self):
         """Compiles and registers canonical production workflows."""

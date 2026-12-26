@@ -107,8 +107,8 @@
     },
     "agent_factory/api/routes.py": {
       "is_symlink": false,
-      "sha256": "a5c7e4b3ade75141671c3b136fc5615aa97d21bb9beace6e96cab38323d7398a",
-      "size": 89257
+      "sha256": "b51991b5e6a79d2ae0cc0b243cda05461d94d9160a1c763393ebd72bd3c5bd16",
+      "size": 90112
     },
     "agent_factory/build/compiler.py": {
       "is_symlink": false,
@@ -632,8 +632,8 @@
     },
     "core/automation_fabric/connector_registry.py": {
       "is_symlink": false,
-      "sha256": "90a0f5bf550c722b48114dd4877645bba631a1af5fb173d37b7b183bda38f814",
-      "size": 36097
+      "sha256": "ab8049203c42456ff7e6de36c898a9c9e6f40592f1f141ba05bcad14d6f129f6",
+      "size": 36358
     },
     "core/automation_fabric/contracts.py": {
       "is_symlink": false,
@@ -642,8 +642,8 @@
     },
     "core/automation_fabric/data_integration_engine.py": {
       "is_symlink": false,
-      "sha256": "54ac316a59947d50c3bf0902c1973c04333b18c99dda7dc2f59ffada78df4cc6",
-      "size": 43944
+      "sha256": "904c05aa50b7001ae20f321afdfa531b71b0cf9e5a2d053a6cc95efc669c0c6c",
+      "size": 44197
     },
     "core/automation_fabric/enterprise_connectors.py": {
       "is_symlink": false,
@@ -652,8 +652,8 @@
     },
     "core/automation_fabric/fabric.py": {
       "is_symlink": false,
-      "sha256": "924db093d8a063de10df0d16771fb0174e56d21eaafa13b62c37320ae285a2a6",
-      "size": 92346
+      "sha256": "890d8142e69c41a37a47ff55796208459250e4c14642ab86fa3b656c1fe11e30",
+      "size": 92603
     },
     "core/automation_fabric/kestra_adapter.py": {
       "is_symlink": false,
@@ -1852,8 +1852,8 @@
     },
     "core/enterprise_agent_factory.py": {
       "is_symlink": false,
-      "sha256": "42103c07e0882f24216945f91111346661ef76ea3b0c155053c7ce6a14481e1c",
-      "size": 21524
+      "sha256": "a1d03af5d423442402da9ac6e1c5b3c8b6b21296d8448255aec7f6a31cdb0dbd",
+      "size": 21787
     },
     "core/enterprise_crm.py": {
       "is_symlink": false,
@@ -1862,13 +1862,13 @@
     },
     "core/enterprise_files.py": {
       "is_symlink": false,
-      "sha256": "24d2e1a5b96b39c52a1baa6a0cef6690cc61e1949917efd59a86e8043bb060bb",
-      "size": 16542
+      "sha256": "7128e89221fd63f0ff8429a7419da3559415f3b1d6bb8ade3d60db3780075521",
+      "size": 16804
     },
     "core/enterprise_finance.py": {
       "is_symlink": false,
-      "sha256": "bedfc9b3b59cc15ea50899c1b324a4440cd8dfb344cb8593d931b5c0684e8787",
-      "size": 28274
+      "sha256": "838d3b19cb56f3ec705a6b25c9c82bcab29241cb8e4cf0c10d910068bb847536",
+      "size": 28538
     },
     "core/enterprise_idp_client.py": {
       "is_symlink": false,
@@ -1882,13 +1882,13 @@
     },
     "core/enterprise_records.py": {
       "is_symlink": false,
-      "sha256": "7771568d8565a4316cc34ef5fec40432cb4372aaea8da0c0a50b5db1585f5603",
-      "size": 20525
+      "sha256": "f08f562131dc8e1bd0b2b2e04b1650fd82330467590b9a03093a6eb3170b2cc8",
+      "size": 20789
     },
     "core/enterprise_reports.py": {
       "is_symlink": false,
-      "sha256": "55587df4fc422db03cfb25c0b7c43a20ab4ba2443371115476b60cd3972359c3",
-      "size": 18225
+      "sha256": "25c9d04c51456a0c67e1eecc69c983c8e26efcaa20f239b23ac959c015460359",
+      "size": 18489
     },
     "core/evals/__init__.py": {
       "is_symlink": false,
@@ -2297,8 +2297,8 @@
     },
     "core/killswitch_matrix.py": {
       "is_symlink": false,
-      "sha256": "a2c411bd23c504185490455798a47a84f7c1dcb85582cbb8cbfa82d61fc4d93a",
-      "size": 9295
+      "sha256": "31bfc5f49828cf7252c8205ce3d29ca7614fa6c75da26b3e49679a1a8e2c997b",
+      "size": 9543
     },
     "core/knowledge_gateway.py": {
       "is_symlink": false,
@@ -2447,8 +2447,8 @@
     },
     "core/mcp/client.py": {
       "is_symlink": false,
-      "sha256": "d243ee4e85e49730489cb31051580ba0de376358a2e18fe2fff3ca10ef1a8de8",
-      "size": 13821
+      "sha256": "34f11dac79ad1c2fee54eca413143530318deea5f0440a96bb987cbf79bd7a27",
+      "size": 14070
     },
     "core/mcp/server.py": {
       "is_symlink": false,
@@ -2507,8 +2507,8 @@
     },
     "core/multimodal_capability_runtime.py": {
       "is_symlink": false,
-      "sha256": "1c4149b7b77eba43dd7be8fa5f282f6e77005b446d14df8782989c9854f7172c",
-      "size": 53855
+      "sha256": "d11cf46a9a42ddad439a825a6f62a4fb3f15f26c535c55c707f422e88825c35e",
+      "size": 53882
     },
     "core/nango_integration_runtime.py": {
       "is_symlink": false,
@@ -3037,8 +3037,8 @@
     },
     "core/settings_service.py": {
       "is_symlink": false,
-      "sha256": "67a72f7472411ef00be6f4fdd574c19ab2ed2b2e9edea734aa19024108422a83",
-      "size": 70497
+      "sha256": "f08001ab6698332e5418c91cb4f7052c52020bf25104c7e355ab060b4950b059",
+      "size": 70763
     },
     "core/simulation_fixtures.py": {
       "is_symlink": false,
@@ -9712,8 +9712,8 @@
     },
     "zonata/langgraph_adapter.py": {
       "is_symlink": false,
-      "sha256": "3558e4e5acf23da5440f0728a8756a6037f1b2bf16c2106d7f33fb3cd38b9476",
-      "size": 36802
+      "sha256": "390778f200771a4fbc62ffa168077f0c1f0e40f53444d8ea1a1f5b09663321ed",
+      "size": 37073
     },
     "zonata/mcp_adapter.py": {
       "is_symlink": false,
