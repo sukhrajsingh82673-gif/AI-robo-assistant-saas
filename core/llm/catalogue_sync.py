@@ -314,7 +314,7 @@ def sync_provider_catalogue(
         seen_ids = set()
         synced = 0
         with db.get_connection() as conn:
-            settings_v2_service.ensure_schema(conn)
+            settings_v2_service._maybe_ensure_schema(conn)
             for item in raw_items or []:
                 mid = str(item.get("id") or "").strip()
                 if not mid:
@@ -427,7 +427,7 @@ def list_catalogue_models(
 
     with tenant_scope(tid, company_id):
         with db.get_connection() as conn:
-            settings_v2_service.ensure_schema(conn)
+            settings_v2_service._maybe_ensure_schema(conn)
             rows = conn.execute(
                 f"SELECT provider, model_id, name, context_length, prompt_price_per_m, completion_price_per_m, "
                 f"is_free, confidentiality_tier, supported_parameters_json, capabilities_json, source_url, "
@@ -480,7 +480,7 @@ def is_model_retired(
     tid = str(tenant_id or "tnt_primary")
     with tenant_scope(tid, company_id):
         with db.get_connection() as conn:
-            settings_v2_service.ensure_schema(conn)
+            settings_v2_service._maybe_ensure_schema(conn)
             if provider:
                 row = conn.execute(
                     "SELECT status FROM llm_model_catalogue WHERE tenant_id = ? AND provider = ? AND model_id = ?",
@@ -507,7 +507,7 @@ def sync_due_catalogues(
     try:
         with tenant_scope(tid, company_id):
             with db.get_connection() as conn:
-                settings_v2_service.ensure_schema(conn)
+                settings_v2_service._maybe_ensure_schema(conn)
                 row = conn.execute(
                     "SELECT MAX(updated_at) FROM llm_model_catalogue WHERE tenant_id = ? AND provider = 'openrouter'",
                     (tid,),

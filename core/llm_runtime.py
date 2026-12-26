@@ -704,11 +704,10 @@ class LLMRuntime:
         entry_id = f"lulg_{_uuid.uuid4().hex[:12]}"
         now = time.time()
         try:
-            from core.db import db, tenant_scope
+            from core.db import tenant_scope
             from core.settings.service import settings_v2_service
-            settings_v2_service.ensure_schema()
             with tenant_scope(tenant_id, company_id):
-                with db.get_connection() as conn:
+                with settings_v2_service._use_conn() as conn:
                     conn.execute(
                         """
                         INSERT INTO llm_usage_ledger (

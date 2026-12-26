@@ -176,7 +176,16 @@ class TemplateLoader:
         import time
         import uuid
 
-        is_sqlite = "sqlite" in type(conn).__module__.lower()
+        raw_dialect = getattr(conn, "dialect", None)
+        if raw_dialect is None:
+            try:
+                from core.db import db as _db
+                raw_dialect = getattr(_db, "dialect", None)
+            except Exception:
+                raw_dialect = None
+        if raw_dialect is None:
+            raw_dialect = "sqlite" if "sqlite" in type(conn).__module__.lower() else "postgresql"
+        is_sqlite = not str(getattr(raw_dialect, "value", raw_dialect) or "sqlite").lower().startswith("postgres")
         now_val: Any = time.time() if is_sqlite else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         ph = "?" if is_sqlite else "%s"
         count = 0

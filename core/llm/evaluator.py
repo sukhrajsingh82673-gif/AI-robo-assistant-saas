@@ -34,7 +34,7 @@ _GOLDEN_TASK_PROMPTS: Dict[str, List[Dict[str, str]]] = {
 
 def get_evaluations(tenant_id: str, task_class: Optional[str] = None) -> Dict[str, Any]:
     with db.get_connection() as conn:
-        settings_v2_service.ensure_schema(conn)
+        settings_v2_service._maybe_ensure_schema(conn)
         if task_class:
             rows = conn.execute(
                 "SELECT provider, model_id, task_class, score, passed_tasks, total_tasks, "
@@ -174,7 +174,7 @@ def evaluate_models_for_task_class(
         })
 
     with db.get_connection() as conn:
-        settings_v2_service.ensure_schema(conn)
+        settings_v2_service._maybe_ensure_schema(conn)
         for row in results:
             mid = row["model_id"]
             eid = f"eval_{uuid.uuid4().hex[:14]}"

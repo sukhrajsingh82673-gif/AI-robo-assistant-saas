@@ -5702,6 +5702,55 @@ class Database:
                     conn.rollback()
                 except Exception:
                     pass
+            try:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS user_normalized_emails (
+                        normalized_email TEXT PRIMARY KEY,
+                        user_id TEXT NOT NULL UNIQUE,
+                        tenant_id TEXT NOT NULL,
+                        raw_email TEXT NOT NULL,
+                        created_at REAL NOT NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS user_normalized_email_conflicts (
+                        normalized_email TEXT NOT NULL,
+                        canonical_user_id TEXT NOT NULL,
+                        colliding_user_id TEXT NOT NULL,
+                        raw_email TEXT NOT NULL,
+                        detected_at REAL NOT NULL,
+                        PRIMARY KEY (normalized_email, colliding_user_id)
+                    )
+                    """
+                )
+                if self.dialect == DatabaseDialect.POSTGRESQL:
+                    conn.execute("ALTER TABLE user_normalized_emails ENABLE ROW LEVEL SECURITY")
+                    conn.execute("ALTER TABLE user_normalized_emails FORCE ROW LEVEL SECURITY")
+                    conn.execute(
+                        """
+                        DO $$
+                        BEGIN
+                            IF NOT EXISTS (
+                                SELECT 1 FROM pg_policies
+                                WHERE tablename = 'user_normalized_emails'
+                                  AND policyname = 'tenant_isolation_user_normalized_emails'
+                            ) THEN
+                                CREATE POLICY tenant_isolation_user_normalized_emails
+                                    ON user_normalized_emails
+                                    FOR ALL USING (tenant_id = current_setting('zonata.tenant_id', true));
+                            END IF;
+                        END $$
+                        """
+                    )
+                conn.commit()
+            except Exception:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
 
 # Global Singleton Database Instance
 db = Database()

@@ -1359,7 +1359,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         # ZONATA Agent Factory (public health & readiness only; all other AF routes require verified auth_context)
         if path in ("/api/v8/agent-factory/health", "/api/v8/agent-factory/ready"):
             from agent_factory.api.routes import AgentFactoryRouter
-            status, data, resp_headers = AgentFactoryRouter().dispatch("GET", path, dict(self.headers), b"", None)
+            status, data, resp_headers = AgentFactoryRouter(initialize_schema=False).dispatch("GET", path, dict(self.headers), b"", None)
             self._send_json(data, status=status, headers=resp_headers)
             return
 
@@ -1822,7 +1822,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             af_headers = dict(self.headers)
             af_headers["X-From-Http-Server"] = "1"
             verified_auth = {**(auth_context or {}), "company_id": company_id}
-            status, data, resp_headers = AgentFactoryRouter().dispatch("GET", path, af_headers, b"", verified_auth)
+            status, data, resp_headers = AgentFactoryRouter(initialize_schema=False).dispatch("GET", path, af_headers, b"", verified_auth)
             self._send_json(data, status=status, headers=resp_headers)
             return
 
@@ -3301,18 +3301,26 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         elif path in ("/api/llm/catalogue", "/api/v1/llm/catalogue"):
             from core.llm.catalogue_sync import list_catalogue_models
             from core.llm.openrouter_facts import OPENROUTER_FACTS
+            from core.settings.errors import SchemaNotReadyError
             prov = (query_params.get("provider") or [None])[0]
             tcls = (query_params.get("task_class") or [None])[0]
             inc_ret = (query_params.get("include_retired") or ["0"])[0] in ("1", "true", "yes")
             free_only = (query_params.get("free_only") or ["0"])[0] in ("1", "true", "yes")
-            models = list_catalogue_models(
-                provider=prov,
-                free_only=free_only,
-                task_class=tcls,
-                include_retired=inc_ret,
-                tenant_id=tenant_id,
-                company_id=company_id,
-            )
+            try:
+                models = list_catalogue_models(
+                    provider=prov,
+                    free_only=free_only,
+                    task_class=tcls,
+                    include_retired=inc_ret,
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                )
+            except SchemaNotReadyError as exc:
+                self._send_json(
+                    {"error": exc.code, "code": exc.code, "detail": str(exc)},
+                    status=exc.status_code,
+                )
+                return
             self._send_json({
                 "success": True,
                 "count": len(models),
@@ -3323,16 +3331,32 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         elif path in ("/api/llm/evaluations", "/api/v1/llm/evaluations"):
             from core.llm.evaluator import get_evaluations
+            from core.settings.errors import SchemaNotReadyError
             tcls = (query_params.get("task_class") or [None])[0]
-            with db_tenant_scope(tenant_id, company_id):
-                res = get_evaluations(tenant_id, task_class=tcls)
+            try:
+                with db_tenant_scope(tenant_id, company_id):
+                    res = get_evaluations(tenant_id, task_class=tcls)
+            except SchemaNotReadyError as exc:
+                self._send_json(
+                    {"error": exc.code, "code": exc.code, "detail": str(exc)},
+                    status=exc.status_code,
+                )
+                return
             self._send_json({"success": True, **res})
             return
 
         elif path in ("/api/llm/queue", "/api/v1/llm/queue"):
             from core.llm.rate_limit import list_queue_items
-            with db_tenant_scope(tenant_id, company_id):
-                items = list_queue_items(tenant_id)
+            from core.settings.errors import SchemaNotReadyError
+            try:
+                with db_tenant_scope(tenant_id, company_id):
+                    items = list_queue_items(tenant_id)
+            except SchemaNotReadyError as exc:
+                self._send_json(
+                    {"error": exc.code, "code": exc.code, "detail": str(exc)},
+                    status=exc.status_code,
+                )
+                return
             self._send_json({"success": True, "count": len(items), "items": items})
             return
 
@@ -5457,7 +5481,10 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     self._send_json({"error": "Too Many Requests", "detail": detail_msg}, status=429)
                     return
 
-                name = req_data.get("name", "").strip() or (email.split("@")[0] if "@" in email else "Host")
+                raw_name = req_data.get("name", "")
+                name = raw_name.strip() if isinstance(raw_name, str) else ""
+                if not name:
+                    name = email.split("@")[0] if "@" in email else "Host"
                 password = req_data.get("password", "")
 
                 def _sanitize_company_name(raw_val: Any, max_len: int = 120) -> str:
@@ -5468,9 +5495,13 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     cleaned = _re.sub(r"\s+", " ", cleaned).strip()
                     return cleaned[:max_len].strip()
 
+                name = _sanitize_company_name(name, max_len=120) or (
+                    email.split("@")[0] if "@" in email else "Host"
+                )
                 company_name_clean = _sanitize_company_name(req_data.get("company_name"))
                 tenant_name_clean = _sanitize_company_name(req_data.get("tenant_name"))
-                tenant_name = company_name_clean or tenant_name_clean or f"{name} Enterprise"
+                fallback_company_name = _sanitize_company_name(f"{name} Enterprise", max_len=120)
+                tenant_name = company_name_clean or tenant_name_clean or fallback_company_name or "Enterprise"
                 country = str(req_data.get("country") or "US").strip().upper()[:16]
                 currency = str(req_data.get("currency") or "USD").strip()[:12]
                 tz_name = str(req_data.get("timezone") or "UTC").strip()[:64]
@@ -5523,6 +5554,18 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 tenant = TenantManager.create_tenant(name=tenant_name, plan=plan)
                 tenant_id = tenant["tenant_id"]
                 company_id = f"comp_{tenant_id}"
+
+                def _cleanup_orphan_tenant() -> None:
+                    try:
+                        with db_tenant_scope(tenant_id):
+                            with db.get_connection() as cleanup_conn:
+                                cleanup_conn.execute(
+                                    "DELETE FROM tenants WHERE tenant_id = ?", (tenant_id,)
+                                )
+                                cleanup_conn.commit()
+                    except Exception:
+                        pass
+
                 try:
                     user = UserManager.create_user_with_credentials(
                         tenant_id=tenant_id,
@@ -5536,9 +5579,13 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                         require_verified_email=1 if enforce_verify else 0,
                     )
                 except DuplicateNormalizedEmailError:
+                    _cleanup_orphan_tenant()
                     _pad_registration_response(registration_started)
                     self._send_json(_registration_conflict_payload(), status=409)
                     return
+                except Exception:
+                    _cleanup_orphan_tenant()
+                    raise
 
                 now = time.time()
                 from core.company_tenancy import acquire_company_lock
@@ -5925,7 +5972,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             af_headers = dict(self.headers)
             af_headers["X-From-Http-Server"] = "1"
             verified_auth = {**(auth_context or {}), "company_id": company_id}
-            status, data, resp_headers = AgentFactoryRouter().dispatch("POST", path, af_headers, body, verified_auth)
+            status, data, resp_headers = AgentFactoryRouter(initialize_schema=False).dispatch("POST", path, af_headers, body, verified_auth)
             self._send_json(data, status=status, headers=resp_headers)
             return
 
@@ -7997,22 +8044,37 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 )
                 self._send_json(res, status=200 if res.get("ok") else 400)
             except Exception as exc:
-                self._send_json({"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:180]}"}, status=502)
+                from core.settings.errors import SchemaNotReadyError
+                if isinstance(exc, SchemaNotReadyError):
+                    self._send_json(
+                        {"error": exc.code, "code": exc.code, "detail": str(exc)},
+                        status=exc.status_code,
+                    )
+                else:
+                    self._send_json({"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:180]}"}, status=502)
             return
 
         elif path in ("/api/llm/evaluate", "/api/v1/llm/evaluate"):
             from core.llm.evaluator import evaluate_models_for_task_class
+            from core.settings.errors import SchemaNotReadyError
             tcls = str(req_data.get("task_class") or "chat")
             models = req_data.get("models") if isinstance(req_data.get("models"), list) else None
             prov = str(req_data.get("provider") or "openrouter_free")
-            with db_tenant_scope(tenant_id, company_id):
-                res = evaluate_models_for_task_class(
-                    tenant_id=tenant_id,
-                    company_id=company_id,
-                    task_class=tcls,
-                    models=models,
-                    provider=prov,
+            try:
+                with db_tenant_scope(tenant_id, company_id):
+                    res = evaluate_models_for_task_class(
+                        tenant_id=tenant_id,
+                        company_id=company_id,
+                        task_class=tcls,
+                        models=models,
+                        provider=prov,
+                    )
+            except SchemaNotReadyError as exc:
+                self._send_json(
+                    {"error": exc.code, "code": exc.code, "detail": str(exc)},
+                    status=exc.status_code,
                 )
+                return
             if res.get("code") in ("DATA_CLASS_POLICY_BLOCKED", "FREE_ONLY_POLICY_BLOCKED"):
                 self._send_json({"success": False, **res}, status=403)
                 return
@@ -12347,7 +12409,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             af_headers = dict(self.headers)
             af_headers["X-From-Http-Server"] = "1"
             verified_auth = {**(auth_ctx or {}), "company_id": company_id}
-            status, data, resp_headers = AgentFactoryRouter().dispatch("DELETE", path, af_headers, b"", verified_auth)
+            status, data, resp_headers = AgentFactoryRouter(initialize_schema=False).dispatch("DELETE", path, af_headers, b"", verified_auth)
             self._send_json(data, status=status, headers=resp_headers)
             return
 
@@ -12509,10 +12571,21 @@ def run_server(port=8080):
         settings_v2_service.ensure_schema()
     except Exception as exc:
         print(f"[!] Settings V2 schema init warning: {type(exc).__name__}: {exc}", flush=True)
+    try:
+        from core.org_builder.schema import ensure_org_builder_schema
+        ensure_org_builder_schema()
+    except Exception as exc:
+        print(f"[!] Org builder schema init warning: {type(exc).__name__}: {exc}", flush=True)
 
-    if is_prod or app_env == "staging":
+    try:
         from agent_factory.api.routes import AgentFactoryRouter, assert_no_fake_agent_factory_ports
-        assert_no_fake_agent_factory_ports(AgentFactoryRouter())
+        _af_router = AgentFactoryRouter(initialize_schema=True)
+        if is_prod or app_env == "staging":
+            assert_no_fake_agent_factory_ports(_af_router)
+    except Exception as exc:
+        if is_prod or app_env == "staging":
+            raise
+        print(f"[!] Agent Factory startup schema warning: {type(exc).__name__}: {exc}", flush=True)
 
     # Integration cells must hydrate feature flags and spend caps in this
     # process; a one-shot sidecar cannot mutate this process's memory.

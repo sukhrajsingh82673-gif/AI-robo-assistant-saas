@@ -59,14 +59,7 @@ def _db_target_key() -> tuple:
 
 
 def _ensure_tables(conn: Any, force: bool = False) -> None:
-    target = _db_target_key()
-    if not force and target in _ENSURED_SCHEMA_TARGETS:
-        return
-    try:
-        settings_v2_service.ensure_schema(conn)
-        _ENSURED_SCHEMA_TARGETS.add(target)
-    except Exception:
-        pass
+    settings_v2_service._maybe_ensure_schema(conn)
 
 
 def _begin_sqlite_write_lock(conn: Any) -> None:

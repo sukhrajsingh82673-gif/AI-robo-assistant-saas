@@ -76,9 +76,10 @@ def assert_no_fake_agent_factory_ports(router: "AgentFactoryRouter") -> None:
 
 
 class AgentFactoryRouter:
-    def __init__(self, db_conn_factory=None, ledger_file: Optional[str] = None, allow_fake_override: bool = False):
+    def __init__(self, db_conn_factory=None, ledger_file: Optional[str] = None, allow_fake_override: bool = False, initialize_schema: bool = True):
         self.db_conn_factory = db_conn_factory
-        self._ensure_schema()
+        if initialize_schema:
+            self._ensure_schema()
         self.authority = ZonataAuthorityAdapter()
         self.evidence = ZonataEvidenceAdapter(ledger_file=ledger_file)
         self.killswitch = ZonataKillSwitchAdapter()
@@ -86,13 +87,14 @@ class AgentFactoryRouter:
         self.dlp = ZonataDlpAdapter()
         self.orchestrator = DbQueueOrchestrator(db_conn_factory=db_conn_factory)
         self.template_loader = TemplateLoader()
-        try:
-            with self._get_connection() as conn:
-                self.template_loader.sync_to_db(conn)
-        except Exception as exc:
-            logging.getLogger(__name__).warning(
-                "Agent Factory template sync skipped: %s: %s", type(exc).__name__, exc
-            )
+        if initialize_schema:
+            try:
+                with self._get_connection() as conn:
+                    self.template_loader.sync_to_db(conn)
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Agent Factory template sync skipped: %s: %s", type(exc).__name__, exc
+                )
         self.requirement_analyst = RequirementAnalyst(self.template_loader)
         self.validator = SpecValidator()
         self.qa_runner = QARunner()
@@ -147,6 +149,12 @@ class AgentFactoryRouter:
         try:
             with self._get_connection() as conn:
                 raw_dialect = getattr(conn, "dialect", None)
+                if raw_dialect is None:
+                    try:
+                        from core.db import db as _db
+                        raw_dialect = getattr(_db, "dialect", None)
+                    except Exception:
+                        raw_dialect = None
                 if raw_dialect is None:
                     raw_dialect = "sqlite" if "sqlite" in type(conn).__module__.lower() else "postgresql"
                 dialect = str(getattr(raw_dialect, "value", raw_dialect) or "sqlite").lower()
