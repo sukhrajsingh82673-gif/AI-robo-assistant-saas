@@ -23,6 +23,8 @@ class PolicyDecision:
     ALLOW = "ALLOW"
     ALLOW_WITH_RESTRICTIONS = "ALLOW_WITH_RESTRICTIONS"
     REQUIRE_APPROVAL = "REQUIRE_APPROVAL"
+    REDACT = "REDACT"
+    SANDBOX_ONLY = "SANDBOX_ONLY"
     DENY = "DENY"
     ESCALATE = "ESCALATE"
 
@@ -48,6 +50,14 @@ class PolicyContext:
     tool_risk_class: Optional[str] = "LOW_RISK"
     model_id: Optional[str] = None
     target_system: Optional[str] = None
+    is_external_model: bool = False
+    is_new_capability: bool = False
+    capability: Optional[str] = None
+    delegation_id: Optional[str] = None
+    approval_id: Optional[str] = None
+    environment: str = "production"
+    timestamp_utc: Optional[float] = None
+    risk_level: Optional[str] = None
 
     # BUDGET & RISK
     requested_spend_usd: float = 0.0
@@ -114,8 +124,30 @@ class PolicyEngineV2:
                     restrictions={"approval_role": "FINANCE_DIRECTOR"}
                 )
 
-        # 4. Data Classification Protection
-        if ctx.data_classification == "HIGHLY_RESTRICTED":
+        # 4. Data Classification & External Model Flow Protection
+        data_cls = str(ctx.data_classification or "INTERNAL").upper()
+        if ctx.is_external_model and data_cls in ("CONFIDENTIAL", "RESTRICTED", "HIGHLY_RESTRICTED", "PII_SENSITIVE"):
+            return PolicyEvaluationResult(
+                decision=PolicyDecision.DENY,
+                reasons=[f"Data class '{data_cls}' cannot be sent to external/hosted model '{ctx.model_id or 'unknown'}'."],
+                restrictions={"block_external_egress": True}
+            )
+
+        if ctx.is_new_capability:
+            return PolicyEvaluationResult(
+                decision=PolicyDecision.SANDBOX_ONLY,
+                reasons=["New capability must execute in shadow/sandbox mode before gaining live authority."],
+                restrictions={"shadow_mode": True, "no_external_side_effect": True}
+            )
+
+        if ctx.data_sensitivities and any(s.upper() in ("SSN", "CARD", "SECRET", "TOKEN", "API_KEY") for s in ctx.data_sensitivities):
+            return PolicyEvaluationResult(
+                decision=PolicyDecision.REDACT,
+                reasons=["Sensitive fields detected; redact before forwarding."],
+                restrictions={"redact_fields": list(ctx.data_sensitivities)}
+            )
+
+        if data_cls == "HIGHLY_RESTRICTED":
             if "OWNER" not in ctx.requester_roles and "SECURITY_ADMIN" not in ctx.requester_roles:
                 return PolicyEvaluationResult(
                     decision=PolicyDecision.DENY,

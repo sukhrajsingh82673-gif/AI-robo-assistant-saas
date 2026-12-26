@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `91` | **Structurally Complete:** `88` | **Strictly Signed (OpenCode + Owner):** `38`
+**Total Fix Requests:** `92` | **Structurally Complete:** `88` | **Strictly Signed (OpenCode + Owner):** `38`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -96,3 +96,4 @@
 | `fix-089` | Step 1 PR 2: Extend core/ports contracts and add CI import-boundary gate | `.github/workflows/ci.yml`, `core/ports/__init__.py`, `core/ports/authorization.py`, `core/ports/evidence.py`, `core/ports/integration.py`, `core/ports/memory.py`, `core/ports/observability.py`, `core/ports/tool_execution.py`, `scripts/check_import_boundaries.py`, `security/protected_paths.yaml`, `security/protected_paths_step10.yaml`, `tests/test_step1_import_boundaries.py` | `INVALID` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-090` | Step 1 PR 3: Mark 12 retired duplicate modules with deprecation & canonical replacement shims | `core/agent_factory_runtime.py`, `core/approval_binder.py`, `core/approval_revocation.py`, `core/browser_robot.py`, `core/cognitive_model_router.py`, `core/coworker/agent_factory_v2.py`, `core/coworker/template_factory.py`, `core/factory_integration.py`, `core/model_gateway.py`, `core/model_gateway_v4.py`, `core/model_router_v6.py`, `core/secret_vault.py`, `security/protected_paths.yaml`, `security/protected_paths_step10.yaml`, `tests/test_step1_consolidation_shims.py` | `INVALID` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-091` | Step 1 PR 4: Extract public health/readiness routes from api_server.py into core/api/routes/health.py | `api_server.py`, `core/api/routes/__init__.py`, `core/api/routes/health.py`, `security/protected_paths.yaml`, `security/protected_paths_step10.yaml` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-092` | Step 2: Sovereign governance, 6-decision PolicyEngine, AuthorityGateway grants, 10-scope kill switches, L0-L3 autonomy + shadow mode, outbound CI ratchet | `.github/workflows/ci.yml`, `core/authority/approvals.py`, `core/authority/autonomy_ladder_v2.py`, `core/authority/grants.py`, `core/killswitch_matrix.py`, `core/policy_engine_v2.py`, `scripts/check_outbound_side_effects.py`, `security/protected_paths.yaml`, `security/protected_paths_step10.yaml`, `tests/test_step2_governance_authority.py` | `INVALID` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |

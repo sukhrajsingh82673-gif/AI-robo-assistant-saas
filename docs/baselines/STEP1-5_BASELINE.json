@@ -17,8 +17,8 @@
     },
     ".github/workflows/ci.yml": {
       "is_symlink": false,
-      "sha256": "fa0b0491589b67361b2b71c0e7f9b20350a91ca848c24d9305c518b0cf72290d",
-      "size": 27944
+      "sha256": "954ff3e0cb2f86a9ab5289daf23249a255b9083b880698960a0dbcfbd141eb62",
+      "size": 28090
     },
     ".github/workflows/ci_cd.yml": {
       "is_symlink": false,
@@ -592,8 +592,8 @@
     },
     "core/authority/approvals.py": {
       "is_symlink": false,
-      "sha256": "3bc931276eba862992c767a174eba21392b04a6d85cf10dcaaad730b033f9d70",
-      "size": 10761
+      "sha256": "1254c769cb417207340a05d1f270cc58722ddeb8876160cc63b94508e76c3ec5",
+      "size": 12888
     },
     "core/authority/autonomy.py": {
       "is_symlink": false,
@@ -2297,8 +2297,8 @@
     },
     "core/killswitch_matrix.py": {
       "is_symlink": false,
-      "sha256": "31bfc5f49828cf7252c8205ce3d29ca7614fa6c75da26b3e49679a1a8e2c997b",
-      "size": 9543
+      "sha256": "7673945708d836d7314bcc6032f1c8ca067e745283ff46da57178f9c4e4d7664",
+      "size": 11109
     },
     "core/knowledge_gateway.py": {
       "is_symlink": false,
@@ -2662,8 +2662,8 @@
     },
     "core/policy_engine_v2.py": {
       "is_symlink": false,
-      "sha256": "c0e042c9a86a6c15c0e02f624238237d72c14a0d51e7d80245e9f3a8db7c4dd4",
-      "size": 5299
+      "sha256": "71704afa1f2912db87caa756302281c9272846ef4dcfaab35924f1e86bd72104",
+      "size": 6884
     },
     "core/portfolio.py": {
       "is_symlink": false,

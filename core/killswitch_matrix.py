@@ -18,14 +18,21 @@ class KillSwitchEngagedException(Exception):
 
 class KillSwitchLevel:
     GLOBAL = "GLOBAL"
+    PLATFORM = "PLATFORM"
     TENANT = "TENANT"
     COMPANY = "COMPANY"
     SESSION = "SESSION"
     EXECUTION = "EXECUTION"
+    MISSION = "MISSION"
     DOMAIN = "DOMAIN"
     AGENT = "AGENT"
     EMPLOYEE = "EMPLOYEE"
     TOOL = "TOOL"
+    INTEGRATION = "INTEGRATION"
+    MODEL_PROVIDER = "MODEL_PROVIDER"
+    BROWSER_TERMINAL = "BROWSER_TERMINAL"
+    FINANCE = "FINANCE"
+    EXTERNAL_COMMUNICATION = "EXTERNAL_COMMUNICATION"
 
 class KillSwitchMatrix:
     """
@@ -168,11 +175,17 @@ class KillSwitchMatrix:
         domain: Optional[str] = None,
         agent_id: Optional[str] = None,
         employee_id: Optional[str] = None,
-        tool_id: Optional[str] = None
+        tool_id: Optional[str] = None,
+        mission_id: Optional[str] = None,
+        integration_id: Optional[str] = None,
+        model_provider: Optional[str] = None,
+        browser_terminal: bool = False,
+        finance: bool = False,
+        external_communication: bool = False,
     ):
         """
-        Evaluates all 9 levels.
-        Raises KillSwitchEngagedException immediately if any level is active.
+        Evaluates all kill-switch scopes (works with AI runtime down).
+        Raises KillSwitchEngagedException immediately if any matching level is active.
         """
         self._ensure_table()
         with db.get_connection() as conn:
@@ -185,38 +198,33 @@ class KillSwitchMatrix:
                 tgt = r["target_id"]
                 reason = r["reason"]
 
-                # 1. Global
-                if lvl == KillSwitchLevel.GLOBAL:
-                    raise KillSwitchEngagedException(f"GLOBAL KillSwitch active: {reason}")
-
-                # 2. Tenant
-                if lvl == KillSwitchLevel.TENANT and tgt == self.tenant_id:
+                if lvl in (KillSwitchLevel.GLOBAL, KillSwitchLevel.PLATFORM):
+                    raise KillSwitchEngagedException(f"{lvl} KillSwitch active: {reason}")
+                if lvl == KillSwitchLevel.TENANT and tgt in (self.tenant_id, "*"):
                     raise KillSwitchEngagedException(f"TENANT KillSwitch active for '{self.tenant_id}': {reason}")
-
-                # 3. Company
-                if lvl == KillSwitchLevel.COMPANY and company_id and tgt == company_id:
+                if lvl == KillSwitchLevel.COMPANY and company_id and tgt in (company_id, "*"):
                     raise KillSwitchEngagedException(f"COMPANY KillSwitch active for '{company_id}': {reason}")
-
-                # 4. Session
-                if lvl == KillSwitchLevel.SESSION and session_id and tgt == session_id:
+                if lvl == KillSwitchLevel.SESSION and session_id and tgt in (session_id, "*"):
                     raise KillSwitchEngagedException(f"SESSION KillSwitch active for '{session_id}': {reason}")
-
-                # 5. Execution
-                if lvl == KillSwitchLevel.EXECUTION and execution_id and tgt == execution_id:
+                if lvl == KillSwitchLevel.EXECUTION and execution_id and tgt in (execution_id, "*"):
                     raise KillSwitchEngagedException(f"EXECUTION KillSwitch active for '{execution_id}': {reason}")
-
-                # 6. Domain
-                if lvl == KillSwitchLevel.DOMAIN and domain and tgt == domain:
+                if lvl == KillSwitchLevel.MISSION and mission_id and tgt in (mission_id, "*"):
+                    raise KillSwitchEngagedException(f"MISSION KillSwitch active for '{mission_id}': {reason}")
+                if lvl == KillSwitchLevel.DOMAIN and domain and tgt in (domain, "*"):
                     raise KillSwitchEngagedException(f"DOMAIN KillSwitch active for '{domain}': {reason}")
-
-                # 7. Agent
-                if lvl == KillSwitchLevel.AGENT and agent_id and tgt == agent_id:
+                if lvl == KillSwitchLevel.AGENT and agent_id and tgt in (agent_id, "*"):
                     raise KillSwitchEngagedException(f"AGENT KillSwitch active for '{agent_id}': {reason}")
-
-                # 8. Employee
-                if lvl == KillSwitchLevel.EMPLOYEE and employee_id and tgt == employee_id:
+                if lvl == KillSwitchLevel.EMPLOYEE and employee_id and tgt in (employee_id, "*"):
                     raise KillSwitchEngagedException(f"EMPLOYEE KillSwitch active for '{employee_id}': {reason}")
-
-                # 9. Tool
-                if lvl == KillSwitchLevel.TOOL and tool_id and tgt == tool_id:
+                if lvl == KillSwitchLevel.TOOL and tool_id and tgt in (tool_id, "*"):
                     raise KillSwitchEngagedException(f"TOOL KillSwitch active for '{tool_id}': {reason}")
+                if lvl == KillSwitchLevel.INTEGRATION and integration_id and tgt in (integration_id, "*"):
+                    raise KillSwitchEngagedException(f"INTEGRATION KillSwitch active for '{integration_id}': {reason}")
+                if lvl == KillSwitchLevel.MODEL_PROVIDER and model_provider and tgt in (model_provider, "*"):
+                    raise KillSwitchEngagedException(f"MODEL_PROVIDER KillSwitch active for '{model_provider}': {reason}")
+                if lvl == KillSwitchLevel.BROWSER_TERMINAL and browser_terminal:
+                    raise KillSwitchEngagedException(f"BROWSER_TERMINAL KillSwitch active: {reason}")
+                if lvl == KillSwitchLevel.FINANCE and finance:
+                    raise KillSwitchEngagedException(f"FINANCE KillSwitch active: {reason}")
+                if lvl == KillSwitchLevel.EXTERNAL_COMMUNICATION and external_communication:
+                    raise KillSwitchEngagedException(f"EXTERNAL_COMMUNICATION KillSwitch active: {reason}")

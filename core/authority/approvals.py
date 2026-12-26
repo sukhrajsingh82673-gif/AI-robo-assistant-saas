@@ -259,5 +259,57 @@ class ApprovalsManager:
 
             return (True, "APPROVAL_VERIFIED", "Approval valid and cryptographically bound to payload")
 
+    def reject(
+        self,
+        approval_id: str,
+        tenant_id: str,
+        company_id: str,
+        actor_id: str,
+        reason: str,
+    ) -> Dict[str, Any]:
+        """Rejects a pending approval with mandatory reason."""
+        if not (reason or "").strip():
+            raise ValueError("Rejection reason is mandatory")
+        now = time.time()
+        with db.get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                UPDATE action_approvals
+                SET status = 'REJECTED', approver_id = ?, decided_at = ?, decision_reason = ?
+                WHERE approval_id = ? AND tenant_id = ? AND company_id = ? AND status = 'PENDING'
+                """,
+                (actor_id, now, reason.strip(), approval_id, tenant_id, company_id),
+            )
+            if cur.rowcount == 0:
+                raise ValueError(f"Pending approval '{approval_id}' not found")
+            conn.commit()
+        return {"approval_id": approval_id, "status": "REJECTED", "actor_id": actor_id, "reason": reason.strip(), "decided_at": now}
+
+    def cancel(
+        self,
+        approval_id: str,
+        tenant_id: str,
+        company_id: str,
+        actor_id: str,
+        reason: str = "Cancelled by requester or owner",
+    ) -> Dict[str, Any]:
+        """Cancels a pending approval request."""
+        now = time.time()
+        with db.get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                UPDATE action_approvals
+                SET status = 'CANCELLED', approver_id = ?, decided_at = ?, decision_reason = ?
+                WHERE approval_id = ? AND tenant_id = ? AND company_id = ? AND status = 'PENDING'
+                """,
+                (actor_id, now, reason, approval_id, tenant_id, company_id),
+            )
+            if cur.rowcount == 0:
+                raise ValueError(f"Pending approval '{approval_id}' not found")
+            conn.commit()
+        return {"approval_id": approval_id, "status": "CANCELLED", "actor_id": actor_id, "reason": reason, "decided_at": now}
+
 
 approvals_manager = ApprovalsManager()

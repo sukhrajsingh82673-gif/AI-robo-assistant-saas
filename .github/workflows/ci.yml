@@ -104,6 +104,10 @@ jobs:
         run: |
           python3 scripts/check_import_boundaries.py
 
+      - name: Enforce Step 2 Outbound Side-Effect Ratchet Gate
+        run: |
+          python3 scripts/check_outbound_side_effects.py --ratchet
+
       - name: Generate CycloneDX SBOM Artifact
         run: |
           cyclonedx-py requirements requirements.txt -o sbom.json
