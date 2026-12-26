@@ -1,7 +1,7 @@
 # Step 10 Rule 85 Protected-Code Fix Tracker
 
 **Generated From `security/fix_requests/fix-*.md` (Do Not Edit Hand-Written Statuses)**  
-**Total Fix Requests:** `88` | **Structurally Complete:** `87` | **Strictly Signed (OpenCode + Owner):** `38`
+**Total Fix Requests:** `89` | **Structurally Complete:** `87` | **Strictly Signed (OpenCode + Owner):** `38`
 
 | Fix ID | Title | Protected Files | Failing-First + Regression | OpenCode Review | Owner Signature |
 |:---|:---|:---|:---|:---|:---|
@@ -93,3 +93,4 @@
 | `fix-086` | Staging readiness: lock down unauthenticated route leaks & add advisory-locked ordered PG16 startup migration runner | `.github/workflows/ci.yml`, `api_server.py`, `core/baseline/health.py`, `core/production_api.py`, `core/records_workspace.py`, `migrations/pg_runner.py`, `security/public_routes.json`, `tests/test_staging_readiness_auth_and_migrations.py`, `security/protected_paths.yaml`, `security/protected_paths_step10.yaml`, `docs/reports/GAP_REGISTER.md`, `scripts/integration_migrate.py`, `.github/workflows/docker_staging_qualification.yml`, `docker/init-db-roles.integration.sh`, `README.md` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-087` | Step 0 PR 1: Replace push-to-main rule in GEMINI.md with branch + PR + OpenCode review + owner merge workflow | `GEMINI.md`, `docs/reports/GAP_REGISTER.md`, `security/protected_paths.yaml`, `security/protected_paths_step10.yaml` | `INVALID` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
 | `fix-088` | Step 0 PR 2: Bounded PG16 migration timeouts, release-step opt-out, and Render free-tier constraint note | `Dockerfile`, `api_server.py`, `migrations/pg_runner.py`, `render.yaml`, `security/protected_paths.yaml`, `security/protected_paths_step10.yaml`, `tests/test_step0_migration_release.py` | `COMPLETE` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |
+| `fix-089` | Step 1 PR 2: Extend core/ports contracts and add CI import-boundary gate | `.github/workflows/ci.yml`, `core/ports/__init__.py`, `core/ports/authorization.py`, `core/ports/evidence.py`, `core/ports/integration.py`, `core/ports/memory.py`, `core/ports/observability.py`, `core/ports/tool_execution.py`, `scripts/check_import_boundaries.py`, `security/protected_paths.yaml`, `security/protected_paths_step10.yaml`, `tests/test_step1_import_boundaries.py` | `INVALID` | `PENDING_EXTERNAL_OPENCODE_REVIEW` | `PENDING_OWNER_SIGNATURE` |

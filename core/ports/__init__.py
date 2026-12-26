@@ -104,6 +104,42 @@ from core.ports.agent_runtime import (
     GoogleADKRuntimeAdapter,
     local_agent_runtime,
 )
+from core.ports.tool_execution import (
+    ToolExecutionPort,
+    ToolInvocationRequest,
+    ToolExecutionResult,
+    NotConfiguredToolExecutionProvider,
+)
+from core.ports.authorization import (
+    AuthDecision,
+    AuthorizationPort,
+    AuthorizationRequest,
+    AuthorizationResult,
+    FailClosedAuthorizationProvider,
+)
+from core.ports.memory import (
+    MemoryPort,
+    MemoryRecord,
+    MemoryQuery,
+    MemorySearchResult,
+    NotConfiguredMemoryProvider,
+)
+from core.ports.observability import (
+    ObservabilityPort,
+    NotConfiguredObservabilityProvider,
+)
+from core.ports.integration import (
+    IntegrationPort,
+    IntegrationCallRequest,
+    IntegrationCallResult,
+    NotImplementedIntegrationProvider,
+)
+from core.ports.evidence import (
+    EvidencePort,
+    EvidenceEvent,
+    EvidenceAppendResult,
+    NotConfiguredEvidenceProvider,
+)
 
 __all__ = [
     "Port",
@@ -188,4 +224,34 @@ __all__ = [
     "TemporalRuntimeAdapter",
     "GoogleADKRuntimeAdapter",
     "local_agent_runtime",
+    # Tool Execution
+    "ToolExecutionPort",
+    "ToolInvocationRequest",
+    "ToolExecutionResult",
+    "NotConfiguredToolExecutionProvider",
+    # Authorization
+    "AuthDecision",
+    "AuthorizationPort",
+    "AuthorizationRequest",
+    "AuthorizationResult",
+    "FailClosedAuthorizationProvider",
+    # Memory
+    "MemoryPort",
+    "MemoryRecord",
+    "MemoryQuery",
+    "MemorySearchResult",
+    "NotConfiguredMemoryProvider",
+    # Observability
+    "ObservabilityPort",
+    "NotConfiguredObservabilityProvider",
+    # Integration
+    "IntegrationPort",
+    "IntegrationCallRequest",
+    "IntegrationCallResult",
+    "NotImplementedIntegrationProvider",
+    # Evidence
+    "EvidencePort",
+    "EvidenceEvent",
+    "EvidenceAppendResult",
+    "NotConfiguredEvidenceProvider",
 ]
