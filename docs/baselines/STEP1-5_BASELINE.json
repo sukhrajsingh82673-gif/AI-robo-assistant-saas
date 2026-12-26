@@ -107,8 +107,8 @@
     },
     "agent_factory/api/routes.py": {
       "is_symlink": false,
-      "sha256": "5ede8c83ae4b9ab14282f59669dba712ae125b2ded0c6d4ffe99ff066be43108",
-      "size": 87998
+      "sha256": "530ad274cdaecb3171edb2968911c26e4b0fd53bcef8fbcf54d79308a7358b96",
+      "size": 88390
     },
     "agent_factory/build/compiler.py": {
       "is_symlink": false,
@@ -257,8 +257,8 @@
     },
     "agent_factory/templates/loader.py": {
       "is_symlink": false,
-      "sha256": "8d5181d539c010d959e711608b22bfdea272d48925124ddb2523f44cd2086d72",
-      "size": 14537
+      "sha256": "713ddeb81e2019fb216bd731eade123d27dfcd81151c41b58778f5df47536890",
+      "size": 14993
     },
     "agent_factory/templates/starter/c_suite.yaml": {
       "is_symlink": false,
@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "bdacaf7e14b429c03472c4b59e4f116b10bc2a916abf70fdd381fe555c45d604",
-      "size": 619011
+      "sha256": "4173ffae76433be1a7858350ed655e638ba3e9929ef75ce11ecff31488340239",
+      "size": 622901
     },
     "cli.py": {
       "is_symlink": false,
@@ -1677,8 +1677,8 @@
     },
     "core/db.py": {
       "is_symlink": false,
-      "sha256": "4e110573c3801156cb6dd023151363732f904192ffbad959ca6569da45d738eb",
-      "size": 233489
+      "sha256": "05a892e63b0ad79a694dfd46dddb1462306a4b2146f7085b890e6b4209c66d1e",
+      "size": 235730
     },
     "core/db_security.py": {
       "is_symlink": false,
@@ -2437,8 +2437,8 @@
     },
     "core/llm_runtime.py": {
       "is_symlink": false,
-      "sha256": "04fa71fc40fc806e772dbea62c47e9508fdfa6336cb038781ef6a7aa2a84c5a9",
-      "size": 78804
+      "sha256": "94dd149f4fedde4572a5f6be08eb3b07961f4db897801a1b9fa02a6a921d0af2",
+      "size": 78764
     },
     "core/mcp/__init__.py": {
       "is_symlink": false,
@@ -3032,8 +3032,8 @@
     },
     "core/settings/service.py": {
       "is_symlink": false,
-      "sha256": "cecb1f930d2e4793f62df4660442857b5c956f4cda71d8534dd01ca0c4fc8da2",
-      "size": 102366
+      "sha256": "f642669a29236a2ce118a414b3477c7212cb1ef15f807cd4d85f0b3a430a398b",
+      "size": 101996
     },
     "core/settings_service.py": {
       "is_symlink": false,

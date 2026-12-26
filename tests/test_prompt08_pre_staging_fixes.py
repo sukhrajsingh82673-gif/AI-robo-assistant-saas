@@ -413,7 +413,78 @@ def test_05_fresh_pg16_neon_boot_rehearsal():
             if endpoint == "/api/v8/agent-factory/templates":
                 assert code == 200, f"AF templates expected 200, got {code}: {body}"
 
-        # Verify required tables exist in PostgreSQL 16
+        # Identity guarantees on real PG16:
+        # 1) Second company still gets 409
+        c2_code, c2_body = _http_json(base_url, "POST", "/api/v1/companies", {
+            "name": "Second PG16 Co",
+            "country": "US",
+            "industry": "General",
+        }, token=token)
+        assert c2_code == 409, f"PG16 second company expected 409, got {c2_code} {c2_body}"
+
+        import psycopg2  # available in CI PG16 job
+        def _clear_test_rate_limits() -> None:
+            with psycopg2.connect(db_url) as pg_rl:
+                with pg_rl.cursor() as rl_cur:
+                    rl_cur.execute("DELETE FROM auth_rate_limits")
+                pg_rl.commit()
+
+        # 2) Gmail dot/+ variants map to one login (409) & pre-existing tenant survives
+        _clear_test_rate_limits()
+        gtag = secrets.token_hex(5)
+        g_code1, g_body1 = _http_json(base_url, "POST", "/api/auth/register", {
+            "email": f"pgowner.{gtag}@gmail.com",
+            "name": "PG Gmail Owner",
+            "company_name": "PG Primary Co",
+            "password": pw,
+        })
+        assert g_code1 in (200, 201), f"PG gmail register failed: {g_code1} {g_body1}"
+        g_tid = (g_body1.get("tenant") or {}).get("tenant_id") or (g_body1.get("user") or {}).get("tenant_id")
+        g_tok = _extract_token(g_body1)
+        assert g_tok
+
+        g_code2, _ = _http_json(base_url, "POST", "/api/auth/register", {
+            "email": f"pgowner{gtag}+alias@gmail.com",
+            "name": "PG Gmail Dup",
+            "company_name": "PG Dup Co",
+            "password": pw,
+        })
+        assert g_code2 == 409, f"PG16 Gmail variant expected 409, got {g_code2}"
+
+        # 3) Concurrent registrations against same normalized email yield 0 additional companies
+        _clear_test_rate_limits()
+        def _dup_reg(idx: int) -> int:
+            c, _ = _http_json(base_url, "POST", "/api/auth/register", {
+                "email": f"p.gowner{gtag}+race{idx}@gmail.com",
+                "name": "Race Dup",
+                "company_name": f"Race Dup {idx}",
+                "password": pw,
+            })
+            return c
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            dup_codes = list(pool.map(_dup_reg, [1, 2]))
+        assert all(c == 409 for c in dup_codes), f"Expected all 409 against existing Gmail, got {dup_codes}"
+        assert _extract_company_name(base_url, g_tok, g_body1) == "PG Primary Co"
+
+        # 4) Fresh concurrent Gmail race produces exactly 1 company
+        _clear_test_rate_limits()
+        rtag = secrets.token_hex(5)
+        def _fresh_race(idx: int) -> int:
+            em = f"pgrace.{rtag}@gmail.com" if idx == 0 else f"pgrace{rtag}+{idx}@gmail.com"
+            c, _ = _http_json(base_url, "POST", "/api/auth/register", {
+                "email": em,
+                "name": "Fresh Race",
+                "company_name": f"Fresh Race Co {idx}",
+                "password": pw,
+            })
+            return c
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            race_codes = list(pool.map(_fresh_race, [0, 1, 2]))
+        assert sum(1 for c in race_codes if c in (200, 201)) == 1, f"Fresh PG16 race codes: {race_codes}"
+
+        # Verify required tables exist AND no orphan tenant leaked from duplicate/race registrations
         required = {
             "assistant_jobs",
             "af_template",
@@ -426,8 +497,9 @@ def test_05_fresh_pg16_neon_boot_rehearsal():
             "settings_revision",
             "settings_schema_migrations",
             "llm_usage_ledger",
+            "llm_model_catalogue",
+            "user_normalized_emails",
         }
-        import psycopg2  # available in CI PG16 job
         with psycopg2.connect(db_url) as pg_conn:
             with pg_conn.cursor() as cur:
                 cur.execute(
@@ -435,14 +507,36 @@ def test_05_fresh_pg16_neon_boot_rehearsal():
                     "WHERE table_schema = 'public'"
                 )
                 present = {row[0] for row in cur.fetchall()}
+                if g_tid:
+                    cur.execute("SELECT COUNT(*) FROM tenants WHERE tenant_id = %s", (g_tid,))
+                    assert cur.fetchone()[0] == 1, "Pre-existing tenant was deleted by orphan cleanup!"
+                # Exactly 3 registered users -> no orphan tenants from failed 409 attempts
+                cur.execute(
+                    "SELECT COUNT(*) FROM tenants t WHERE NOT EXISTS "
+                    "(SELECT 1 FROM users u WHERE u.tenant_id = t.tenant_id) "
+                    "AND t.name IN ('PG Dup Co', 'Race Dup 1', 'Race Dup 2', 'Race Dup 3')"
+                )
+                assert cur.fetchone()[0] == 0, "Orphan tenant row left behind after 409 registration!"
         missing = sorted(required - present)
         assert not missing, f"Missing required tables on fresh PG16 boot: {missing}"
+    except Exception:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        if proc.stdout:
+            print("=== api_server stdout tail ===")
+            print(proc.stdout.read()[-4000:])
+        raise
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
 
 
 @pytest.mark.skipif(
@@ -480,3 +574,243 @@ def test_06_non_owner_pg16_missing_settings_schema_returns_schema_not_ready():
             svc._maybe_ensure_schema(_PgConnAdapter(raw_conn))
         assert exc_info.value.code == "SCHEMA_NOT_READY"
         assert exc_info.value.status_code == 503
+
+    # Also verify booting api_server.py with a non-owner role on an empty DB does NOT crash-loop
+    port = _free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    env = os.environ.copy()
+    env.update({
+        "DATABASE_URL": non_owner_url,
+        "APP_ENV": "staging",
+        "ZONATA_DB_DIALECT": "postgresql",
+        "ZONATA_AUTH_SECRET": secrets.token_hex(32),
+        "JWT_SECRET": secrets.token_hex(32),
+        "SESSION_SECRET": secrets.token_hex(32),
+        "ZONATA_SETTINGS_MASTER_KEY": secrets.token_hex(32),
+        "BENCHMARK_VAULT_KEY": secrets.token_hex(32),
+        "SECRET_VAULT_KEY": secrets.token_hex(32),
+        "KMS_MASTER_KEY": secrets.token_hex(32),
+        "METRICS_AUTH_TOKEN": secrets.token_hex(32),
+    })
+    proc = subprocess.Popen(
+        [sys.executable, "api_server.py", str(port)],
+        cwd=REPO_ROOT,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        _wait_ready(base_url, proc, timeout_s=45)
+        assert proc.poll() is None, "Non-owner api_server crash-looped!"
+        hz_code, _ = _http_json(base_url, "GET", "/healthz")
+        assert hz_code == 200
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+def test_07_no_ddl_or_ensure_schema_in_request_paths():
+    """Static guard: request-path modules must never run CREATE/ALTER TABLE or ensure_schema()."""
+    import re
+
+    targets = [
+        "core/llm/catalogue_sync.py",
+        "core/llm/evaluator.py",
+        "core/llm/rate_limit.py",
+        "core/llm_runtime.py",
+        "core/settings/service.py",
+        "core/settings/api_v2.py",
+    ]
+    ddl_re = re.compile(r"(CREATE\s+TABLE|ALTER\s+TABLE|settings_v2_service\.ensure_schema\s*\()", re.I)
+    offenders: list[str] = []
+    for rel in targets:
+        full = os.path.join(REPO_ROOT, rel)
+        with open(full, "r", encoding="utf-8") as fh:
+            for idx, line in enumerate(fh, 1):
+                stripped = line.strip()
+                if stripped.startswith("#") or stripped.startswith("instead of attempting"):
+                    continue
+                if ddl_re.search(line):
+                    offenders.append(f"{rel}:{idx}: {stripped}")
+
+    # Check api_server.py request-handler section (exclude run_server() startup)
+    api_lines = open(os.path.join(REPO_ROOT, "api_server.py"), "r", encoding="utf-8").read().splitlines()
+    for idx, line in enumerate(api_lines, 1):
+        if "def run_server(" in line:
+            break
+        if "settings_v2_service.ensure_schema(" in line:
+            offenders.append(f"api_server.py:{idx}: {line.strip()}")
+
+    assert offenders == [], f"Request-path DDL/ensure_schema found: {offenders}"
+
+
+def test_08_request_handlers_skip_agent_factory_schema_init():
+    """AgentFactoryRouter calls in api_server.py request handlers must pass initialize_schema=False."""
+    import re
+
+    text = open(os.path.join(REPO_ROOT, "api_server.py"), "r", encoding="utf-8").read()
+    startup_idx = text.index("def run_server(")
+    req_section = text[:startup_idx]
+    calls = re.findall(r"AgentFactoryRouter\([^)]*\)", req_section)
+    bad = [c for c in calls if "initialize_schema=False" not in c]
+    assert bad == [], f"Request-path AgentFactoryRouter calls must set initialize_schema=False: {bad}"
+
+
+def test_09_settings_readiness_checks_both_llm_tables():
+    """_maybe_ensure_schema must require llm_model_catalogue as well as llm_usage_ledger."""
+    from core.settings.errors import SchemaNotReadyError
+    from core.settings.service import SettingsV2Service
+
+    class _Cur:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def fetchall(self):
+            return self._rows
+
+        def fetchone(self):
+            return self._rows[0] if self._rows else None
+
+    class _OnlyLedgerConn:
+        dialect = "postgresql"
+
+        def execute(self, sql, params=None):
+            s = str(sql).lower()
+            if "llm_model_catalogue" in s:
+                return _Cur([("llm_usage_ledger",)])
+            if "pg_tables" in s:
+                return _Cur([(t,) for t in (
+                    "settings_values", "settings_audit", "secrets", "settings_presets",
+                    "roles", "permissions", "role_permissions", "user_company_roles",
+                    "settings_approvals", "settings_environments", "settings_revision",
+                )])
+            return _Cur([])
+
+    with pytest.raises(SchemaNotReadyError) as exc_info:
+        SettingsV2Service()._maybe_ensure_schema(_OnlyLedgerConn())
+    assert "llm_model_catalogue" in str(exc_info.value)
+
+
+def test_10_template_loader_and_af_router_dialect_detection_unchanged(monkeypatch):
+    """SQLite dev dialect detection works and PG connections without .dialect fall back cleanly."""
+    from agent_factory.api.routes import AgentFactoryRouter
+    from agent_factory.templates.loader import TemplateLoader
+    from core.db import db as _db
+    import sqlite3
+
+    # SQLite in-memory stays SQLite with '?' placeholders and float timestamps
+    mem = sqlite3.connect(":memory:")
+    mem.execute(
+        "CREATE TABLE af_template (id TEXT, tenant_id TEXT, name TEXT, category TEXT, "
+        "default_risk_tier TEXT, status TEXT, created_at REAL)"
+    )
+    mem.execute(
+        "CREATE TABLE af_template_version (id TEXT, tenant_id TEXT, template_id TEXT, semver TEXT, "
+        "manifest TEXT, manifest_sha256 TEXT, compat TEXT, review_status TEXT, created_by TEXT, created_at REAL)"
+    )
+    count = TemplateLoader().sync_to_db(mem)
+    assert count >= 0
+    mem.close()
+
+    # Non-sqlite conn without .dialect uses PG branch when core.db.db.dialect is postgresql
+    monkeypatch.setattr(_db, "dialect", "postgresql")
+    seen: list[str] = []
+    class _BarePgConn:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, sql, params=None):
+            seen.append(str(sql))
+            class _C:
+                def fetchone(self):
+                    return ("af_template",)
+            return _C()
+
+    r = AgentFactoryRouter.__new__(AgentFactoryRouter)
+    r.db_conn_factory = lambda: _BarePgConn()
+    r._ensure_schema()
+    assert not any("sqlite_master" in s.lower() for s in seen)
+
+
+def test_11_register_orphan_cleanup_preserves_existing_tenant_local():
+    """Duplicate & concurrent registrations against an existing tenant leave it intact with 0 orphans."""
+    import sqlite3
+
+    port = _free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    with tempfile.TemporaryDirectory(prefix="p08-orphan-") as tmp_dir:
+        db_path = os.path.join(tmp_dir, "orphan.db")
+        env = os.environ.copy()
+        env.pop("DATABASE_URL", None)
+        env.pop("DATABASE_URL_UNPOOLED", None)
+        env.update({
+            "APP_ENV": "development",
+            "ZONATA_DB_DIALECT": "sqlite",
+            "ZONATA_DB_PATH": db_path,
+            "ZONATA_TEST_MODE": "1",
+            "ZONATA_ALLOW_DEV_VAULT_KEY": "1",
+            "ZONATA_RESTRICTED_PILOT_MODE": "0",
+            "MAX_DESIGN_PARTNER_ORGS": "50",
+            "ZONATA_AUTH_SECRET": secrets.token_hex(32),
+            "JWT_SECRET": secrets.token_hex(32),
+            "SESSION_SECRET": secrets.token_hex(32),
+            "ZONATA_SETTINGS_MASTER_KEY": secrets.token_hex(32),
+            "BENCHMARK_VAULT_KEY": secrets.token_hex(32),
+            "SECRET_VAULT_KEY": secrets.token_hex(32),
+            "KMS_MASTER_KEY": secrets.token_hex(32),
+            "METRICS_AUTH_TOKEN": secrets.token_hex(32),
+        })
+        proc = subprocess.Popen(
+            [sys.executable, "api_server.py", str(port)],
+            cwd=REPO_ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        try:
+            _wait_ready(base_url, proc)
+            pw = "Keep!Safe#" + secrets.token_hex(4)
+            tag = secrets.token_hex(5)
+            c1, b1 = _http_json(base_url, "POST", "/api/auth/register", {
+                "email": f"keep.{tag}@gmail.com",
+                "name": "Keep Owner",
+                "company_name": "Survive Co",
+                "password": pw,
+            })
+            assert c1 in (200, 201), b1
+            tok1 = _extract_token(b1)
+            assert _extract_company_name(base_url, tok1, b1) == "Survive Co"
+
+            def _dup(i: int) -> int:
+                c, _ = _http_json(base_url, "POST", "/api/auth/register", {
+                    "email": f"keep{tag}+dup{i}@gmail.com",
+                    "name": "Dup",
+                    "company_name": f"Orphan Attempt {i}",
+                    "password": pw,
+                })
+                return c
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                codes = list(pool.map(_dup, [1, 2]))
+            assert codes == [409, 409], codes
+            assert _extract_company_name(base_url, tok1, b1) == "Survive Co"
+
+            with sqlite3.connect(db_path) as conn:
+                orphans = conn.execute(
+                    "SELECT COUNT(*) FROM tenants WHERE name IN ('Orphan Attempt 1', 'Orphan Attempt 2')"
+                ).fetchone()[0]
+            assert orphans == 0, f"Found {orphans} orphan tenant rows!"
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()

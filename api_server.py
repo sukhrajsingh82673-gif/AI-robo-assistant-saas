@@ -5560,11 +5560,19 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                         with db_tenant_scope(tenant_id):
                             with db.get_connection() as cleanup_conn:
                                 cleanup_conn.execute(
-                                    "DELETE FROM tenants WHERE tenant_id = ?", (tenant_id,)
+                                    "DELETE FROM tenants WHERE tenant_id = ? "
+                                    "AND NOT EXISTS (SELECT 1 FROM users WHERE tenant_id = ?) "
+                                    "AND NOT EXISTS (SELECT 1 FROM companies WHERE tenant_id = ?)",
+                                    (tenant_id, tenant_id, tenant_id),
                                 )
                                 cleanup_conn.commit()
-                    except Exception:
-                        pass
+                    except Exception as cleanup_exc:
+                        logger.warning(
+                            "Orphan tenant cleanup failed for %s: %s: %s",
+                            tenant_id,
+                            type(cleanup_exc).__name__,
+                            cleanup_exc,
+                        )
 
                 try:
                     user = UserManager.create_user_with_credentials(
