@@ -9,6 +9,9 @@ Constitutional Invariant:
   ACTION PARAMETER TAMPERING INVALIDATES PRIOR APPROVAL
 """
 
+
+__deprecated__ = True
+__canonical_replacement__ = "core.authority.approvals"
 import time
 import json
 import uuid

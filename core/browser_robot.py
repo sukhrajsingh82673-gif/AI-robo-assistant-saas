@@ -4,6 +4,9 @@ Provides structured web automation, DOM extraction, form interaction,
 and session management. Prefers structured DOM/API interaction over coordinate clicking.
 """
 
+
+__deprecated__ = True
+__canonical_replacement__ = "core.ports.browser"
 from typing import Dict, List, Optional, Any
 import time
 import urllib.parse

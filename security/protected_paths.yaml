@@ -564,6 +564,7 @@ remediated_step5_paths:
 - core/ports/evidence.py
 - scripts/check_import_boundaries.py
 - tests/test_step1_import_boundaries.py
+- tests/test_step1_consolidation_shims.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

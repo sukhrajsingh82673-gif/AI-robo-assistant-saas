@@ -550,3 +550,4 @@ remediated_step10_paths:
 - core/ports/evidence.py
 - scripts/check_import_boundaries.py
 - tests/test_step1_import_boundaries.py
+- tests/test_step1_consolidation_shims.py
