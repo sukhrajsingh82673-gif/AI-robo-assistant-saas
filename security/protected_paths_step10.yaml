@@ -553,3 +553,7 @@ remediated_step10_paths:
 - tests/test_step1_consolidation_shims.py
 - core/api/routes/__init__.py
 - core/api/routes/health.py
+- core/authority/grants.py
+- core/authority/autonomy_ladder_v2.py
+- scripts/check_outbound_side_effects.py
+- tests/test_step2_governance_authority.py

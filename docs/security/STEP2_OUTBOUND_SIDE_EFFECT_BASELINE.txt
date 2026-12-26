@@ -1,0 +1,29 @@
+# Legacy core/ modules with raw urlopen calls pending gateway migration (Step 2 ratchet baseline)
+# Any NEW ungated module NOT listed here fails CI immediately.
+core/browser_robot.py
+core/calendar_provider.py
+core/capability_probe.py
+core/connectors.py
+core/coworker/adapters/hermes_adapter.py
+core/coworker/adapters/opencloud_adapter.py
+core/coworker/controllers/api_controller.py
+core/coworker/decision_engine.py
+core/coworker/fleet/node_agent.py
+core/coworker/github_pr.py
+core/coworker/hermes_agent_v3.py
+core/coworker/local_inference_adapter.py
+core/coworker/opencloud_engine.py
+core/coworker/providers/api_mcp_provider.py
+core/coworker/providers/openclaw_provider.py
+core/coworker/providers/playwright_provider.py
+core/coworker/providers/web_scraping_family.py
+core/coworker/runtimes/browser_runtime.py
+core/neon_ai_gateway.py
+core/neon_auth.py
+core/neon_data_api.py
+core/neon_functions.py
+core/offhost_backup_replicator.py
+core/readiness/lifecycle.py
+core/saas_billing.py
+core/universal_terminal/verification_engine.py
+core/ura_assistant_web.py
