@@ -32,8 +32,8 @@
     },
     ".github/workflows/docker_staging_qualification.yml": {
       "is_symlink": false,
-      "sha256": "0188ee56ec3b1ff7293b72422e76fd881ed77f3cf0a4874287fe1163b6fe0e89",
-      "size": 18584
+      "sha256": "fff39e67a449c4c97e60727ad63ed8b7865b3a71b9d1270d49b8450b9742ba49",
+      "size": 18911
     },
     ".github/workflows/e2e-browser.yml": {
       "is_symlink": false,

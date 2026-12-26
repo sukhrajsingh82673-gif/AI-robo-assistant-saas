@@ -77,6 +77,15 @@ def _ensure_prereqs_for_migration(cur: Any, mig_name: str) -> None:
                 for stmt in split_sql_statements(settings_base.read_text(encoding="utf-8"), dialect="postgresql"):
                     if _strip_comments_has_sql(stmt):
                         cur.execute(stmt)
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS settings_schema_migrations (
+                migration_id TEXT PRIMARY KEY,
+                checksum TEXT NOT NULL,
+                applied_at DOUBLE PRECISION NOT NULL
+            )
+            """
+        )
 
 _LAST_RESULT: Optional[Dict[str, Any]] = None
 
@@ -263,7 +272,7 @@ def apply_pending_migrations(
                     low = stmt.lower()
                     if has_gen_uuid and "create extension" in low and "pgcrypto" in low:
                         continue
-                    if has_uuid_v4 and "create extension" in low and "uuid-ossp" in low:
+                    if (has_uuid_v4 or has_gen_uuid) and "create extension" in low and "uuid-ossp" in low:
                         continue
                     cur.execute(stmt)
                 duration_ms = int((time.monotonic() - t0) * 1000)
@@ -394,3 +403,11 @@ def get_migration_status(
     if pending and _LAST_RESULT and _LAST_RESULT.get("error"):
         out["error"] = _LAST_RESULT["error"]
     return out
+
+
+if __name__ == "__main__":
+    import json
+
+    res = apply_pending_migrations()
+    print(json.dumps(res, indent=2))
+    raise SystemExit(0 if res.get("status") == "OK" else 1)
