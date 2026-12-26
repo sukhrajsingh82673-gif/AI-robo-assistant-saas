@@ -4,6 +4,9 @@ Multi-provider abstraction: Cloud LLMs, Local Models, Reasoning, Vision & Code.
 Enforces cost ceilings, latency policies, fallback routing, and token metering.
 """
 
+
+__deprecated__ = True
+__canonical_replacement__ = "core.ports.llm"
 from typing import Dict, Any, Optional, List
 import time
 import uuid

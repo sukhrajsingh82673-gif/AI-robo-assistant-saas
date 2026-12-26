@@ -422,8 +422,8 @@
     },
     "core/agent_factory_runtime.py": {
       "is_symlink": false,
-      "sha256": "67aebfdc331559ce6685e49073e02c85c67e73d6067055263c4b4faa4db5ec15",
-      "size": 13407
+      "sha256": "e053d57bed18234c010f6bc215908bf6b6e130934314c67f423df032754966e5",
+      "size": 13474
     },
     "core/agent_factory_v2.py": {
       "is_symlink": false,
@@ -552,13 +552,13 @@
     },
     "core/approval_binder.py": {
       "is_symlink": false,
-      "sha256": "d7feec04e4c80c83f10a11c05b4b102de2e5b1cf4252e7e3248424c6545afb71",
-      "size": 6687
+      "sha256": "41e16ae57ddaab81b48e7b3145f12cbb89d4df527d71e79c99cb7a78c174f359",
+      "size": 6765
     },
     "core/approval_revocation.py": {
       "is_symlink": false,
-      "sha256": "c0dcc14ba6487ac050329bc331b998fa171128a28ac4fa37d0925c322f47accb",
-      "size": 6179
+      "sha256": "a38a830e37d99abdaadcd7c4fbc40b6f89e1d249a51ad37c2df3e4748bbd6f16",
+      "size": 6257
     },
     "core/approvals.py": {
       "is_symlink": false,
@@ -747,8 +747,8 @@
     },
     "core/browser_robot.py": {
       "is_symlink": false,
-      "sha256": "16b7417032cfb24d25b12438ad17a0d22baa55876dbbea3056c89f23d0206bca",
-      "size": 5232
+      "sha256": "d41ed3e423c24e93c0f2895c4c32009a099afd30591baf83375fbf3aeb770864",
+      "size": 5304
     },
     "core/browser_use_execution_runtime.py": {
       "is_symlink": false,
@@ -912,8 +912,8 @@
     },
     "core/cognitive_model_router.py": {
       "is_symlink": false,
-      "sha256": "330aa999ce16b6199df930f2795f1f9de371ab0e61d54d89493770d0ed37b9b7",
-      "size": 7173
+      "sha256": "3d03a1dab7e44e25bc707f418b18c15d570e3764ebbeb808b9231c2cbaa27342",
+      "size": 7241
     },
     "core/company_metrics.py": {
       "is_symlink": false,
@@ -1077,8 +1077,8 @@
     },
     "core/coworker/agent_factory_v2.py": {
       "is_symlink": false,
-      "sha256": "9ab27c3dd57bf0747dc63557754d905b6f5da5f43f1dbc9b89e8ce6882bc9e41",
-      "size": 8372
+      "sha256": "ed84b22a9b9ea04123015392bb830e2bf1a0dfd8c29e92bcffcf8734560b6885",
+      "size": 8439
     },
     "core/coworker/archetype_contracts.py": {
       "is_symlink": false,
@@ -1567,8 +1567,8 @@
     },
     "core/coworker/template_factory.py": {
       "is_symlink": false,
-      "sha256": "d636c6f178f9624cfb7ca8c83def862e48f815ef1510b6fad271416bda238fe4",
-      "size": 9366
+      "sha256": "8e9a2d65b8206b9df5847bf1358da5ce17ee7cfc4aab690fa3ee373df230912e",
+      "size": 9433
     },
     "core/coworker/tool_discovery.py": {
       "is_symlink": false,
@@ -2057,8 +2057,8 @@
     },
     "core/factory_integration.py": {
       "is_symlink": false,
-      "sha256": "934c1c6bb3a4142bbaf0309be40467c64b6459c3256c1e79cd1e7f27d3f8a888",
-      "size": 8883
+      "sha256": "c7640c07bf40db689c42e372d42ab16d15db8f3925650bd44fcda9733d0303ad",
+      "size": 8950
     },
     "core/failsafe_degradation_matrix.py": {
       "is_symlink": false,
@@ -2487,18 +2487,18 @@
     },
     "core/model_gateway.py": {
       "is_symlink": false,
-      "sha256": "29a51ed188e4b7496eca840cd95d30aef757402618e57c13b662a1beff3a9d8a",
-      "size": 5765
+      "sha256": "3567fd4ff843dd656ff1ca65a65a1ef8f858c823982c1fd91471800b78a93387",
+      "size": 5833
     },
     "core/model_gateway_v4.py": {
       "is_symlink": false,
-      "sha256": "1445c32b018639c6b885caba04165222040b985bec6ff512563403a89d87f207",
-      "size": 7030
+      "sha256": "f394d5b3d7b44dede80c7ffb745f7d8651c462cd2c6a9e7481c9e64f300f5329",
+      "size": 7098
     },
     "core/model_router_v6.py": {
       "is_symlink": false,
-      "sha256": "87cacfd5707e510c4e80c19da448dd22a912302bf010221834a2a478e8b8dbbb",
-      "size": 5512
+      "sha256": "9f08d1dbc46d1636736cf5acc8dbaa097ae331e953d73c0a3163c5c7a246451b",
+      "size": 5580
     },
     "core/models.py": {
       "is_symlink": false,
@@ -2907,8 +2907,8 @@
     },
     "core/secret_vault.py": {
       "is_symlink": false,
-      "sha256": "3c67f2cfe5437ec659398aa474da85a26620c3a7c1f9bb8769f6ccf4e7e85a40",
-      "size": 14546
+      "sha256": "ccc833c360c52eecbdb7753a3c55d7ac3cd053ecc520d3385eb31e7ca8aa55a7",
+      "size": 14616
     },
     "core/secrets.py": {
       "is_symlink": false,

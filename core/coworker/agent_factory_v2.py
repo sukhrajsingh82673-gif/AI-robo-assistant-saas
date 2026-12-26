@@ -8,6 +8,9 @@ Enforces non-negotiable sovereign invariants:
 """
 
 from __future__ import annotations
+
+__deprecated__ = True
+__canonical_replacement__ = "agent_factory"
 import time
 import uuid
 from typing import Dict, List, Optional, Any
