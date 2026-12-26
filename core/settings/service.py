@@ -145,30 +145,38 @@ class SettingsV2Service:
         return str(raw or "sqlite")
 
     def _maybe_ensure_schema(self, connection: Any) -> None:
+        """Read-only readiness check on request paths — never executes DDL.
+
+        Table creation runs strictly in migrations or startup initialization.
+        If required tables are missing, raise SchemaNotReadyError (HTTP 503)
+        instead of attempting CREATE TABLE with a non-owner application role.
+        """
         if self._connection_factory is not None:
             return
-        try:
-            from core.db import db as _db
-            marker = (self._connection_dialect(connection), str(getattr(_db, "db_path", "")))
-        except Exception:
-            marker = ("default",)
-        if marker in self._ensured_dbs:
-            return
-        with self._schema_lock:
-            if marker in self._ensured_dbs:
-                return
-            try:
-                connection.execute("SELECT 1 FROM llm_usage_ledger LIMIT 1").fetchone()
-                connection.execute("SELECT 1 FROM settings_values LIMIT 1").fetchone()
-            except Exception:
-                try:
-                    connection.rollback()
-                except Exception:
-                    pass
-                from core.settings.schema import ensure_schema as _ensure
-                dialect = self._connection_dialect(connection)
-                _ensure(connection, dialect=dialect, commit=True)
-            self._ensured_dbs.add(marker)
+        from core.settings.errors import SchemaNotReadyError
+        from core.settings.schema import _required_tables_present, normalize_dialect
+
+        dialect = normalize_dialect(self._connection_dialect(connection))
+        if not _required_tables_present(connection, dialect):
+            raise SchemaNotReadyError(
+                "Settings schema is not ready. Run database migrations or server startup initialization."
+            )
+        if dialect == "sqlite":
+            rows = connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name IN ('llm_usage_ledger', 'llm_model_catalogue')"
+            ).fetchall()
+        else:
+            rows = connection.execute(
+                "SELECT tablename FROM pg_tables WHERE schemaname = current_schema() "
+                "AND tablename IN ('llm_usage_ledger', 'llm_model_catalogue')"
+            ).fetchall()
+        present = {str(r[0]) for r in rows}
+        missing = [t for t in ("llm_usage_ledger", "llm_model_catalogue") if t not in present]
+        if missing:
+            raise SchemaNotReadyError(
+                "Settings schema is missing required runtime tables: " + ", ".join(missing)
+            )
 
     # ------------------------------------------------------------ connections
     @contextmanager
@@ -189,10 +197,16 @@ class SettingsV2Service:
     def ensure_schema(self, conn: Optional[Any] = None, dialect: Optional[str] = None) -> Dict[str, Any]:
         from core.settings.schema import ensure_schema as _ensure
 
-        with self._use_conn(conn) as connection:
-            resolved_dialect = dialect
-            if resolved_dialect is None:
-                resolved_dialect = self._connection_dialect(connection)
+        if conn is not None:
+            resolved_dialect = dialect or self._connection_dialect(conn)
+            return _ensure(conn, resolved_dialect)
+        if self._connection_factory is not None:
+            manager = self._connection_factory()
+        else:
+            from core.db import db
+            manager = db.get_connection()
+        with manager as connection:
+            resolved_dialect = dialect or self._connection_dialect(connection)
             return _ensure(connection, resolved_dialect)
 
     # -------------------------------------------------------------- principals

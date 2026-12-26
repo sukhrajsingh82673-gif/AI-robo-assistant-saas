@@ -53,25 +53,20 @@ def ensure_org_builder_schema() -> None:
                 if db.pg_tables_ready(conn, *_P5_TABLES):
                     _ENSURED.add(db_key)
                     return
-                # Fallback DDL only if running as schema owner in an unmigrated PG test DB
-                ddl_statements = [
-                    "ALTER TABLE kpi_definitions ADD COLUMN IF NOT EXISTS formula TEXT NOT NULL DEFAULT ''",
-                    "ALTER TABLE kpi_definitions ADD COLUMN IF NOT EXISTS owner_employee_id TEXT NOT NULL DEFAULT ''",
-                    "ALTER TABLE kpi_definitions ADD COLUMN IF NOT EXISTS is_tailored INTEGER NOT NULL DEFAULT 1",
-                    "ALTER TABLE kpi_definitions ADD COLUMN IF NOT EXISTS last_measured_value DOUBLE PRECISION",
-                    "ALTER TABLE kpi_definitions ADD COLUMN IF NOT EXISTS last_measured_at DOUBLE PRECISION",
-                    "ALTER TABLE corporate_positions ADD COLUMN IF NOT EXISTS human_required INTEGER NOT NULL DEFAULT 0",
-                    "ALTER TABLE corporate_positions ADD COLUMN IF NOT EXISTS spending_limit_usd DOUBLE PRECISION NOT NULL DEFAULT 0.0",
-                    "ALTER TABLE corporate_positions ADD COLUMN IF NOT EXISTS escalation_path TEXT NOT NULL DEFAULT ''",
-                    "ALTER TABLE corporate_positions ADD COLUMN IF NOT EXISTS allowed_tools_json TEXT NOT NULL DEFAULT '[]'",
-                    "ALTER TABLE corporate_positions ADD COLUMN IF NOT EXISTS training_programme_id TEXT NOT NULL DEFAULT ''",
-                    "ALTER TABLE corporate_positions ADD COLUMN IF NOT EXISTS review_schedule TEXT NOT NULL DEFAULT 'MONTHLY'",
-                ]
-                for stmt in ddl_statements:
-                    try:
+                import pathlib
+                from migrations.migration_manager import split_sql_statements
+
+                mig = (
+                    pathlib.Path(__file__).resolve().parents[2]
+                    / "migrations"
+                    / "pg"
+                    / "0048_step12_p5_ai_ceo_organisation.sql"
+                )
+                if mig.exists():
+                    for stmt in split_sql_statements(
+                        mig.read_text(encoding="utf-8"), dialect="postgresql"
+                    ):
                         conn.execute(stmt)
-                    except Exception:
-                        pass
                 conn.commit()
                 _ENSURED.add(db_key)
                 return

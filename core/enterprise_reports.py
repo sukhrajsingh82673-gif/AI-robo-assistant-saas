@@ -23,8 +23,15 @@ class EnterpriseReportsEngine:
 
     def __init__(self, tenant_id: str = "tnt_primary"):
         self.tenant_id = tenant_id
-        self._init_db()
-        self._seed_default_reports_if_empty()
+        try:
+            self._init_db()
+            self._seed_default_reports_if_empty()
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning(
+                "EnterpriseReportsEngine startup schema/seed skipped: %s: %s",
+                type(exc).__name__, exc,
+            )
 
     def _init_db(self):
         with db.get_connection() as conn:

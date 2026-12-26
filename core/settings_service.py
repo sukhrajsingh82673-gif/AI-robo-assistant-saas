@@ -44,8 +44,15 @@ class EnterpriseSettingsService:
 
     def __init__(self):
         self._effective_cache = {}
-        self._ensure_schema()
-        self._seed_default_settings()
+        try:
+            self._ensure_schema()
+            self._seed_default_settings()
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning(
+                "EnterpriseSettingsService startup schema/seed skipped: %s: %s",
+                type(exc).__name__, exc,
+            )
 
     def _ensure_schema(self):
         """Initializes tables for persistent enterprise settings and auditable events."""

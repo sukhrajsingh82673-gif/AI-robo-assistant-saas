@@ -525,3 +525,14 @@ remediated_step10_paths:
 - tests/test_fix_manifest_diff.py
 - tests/test_clean_production_mode.py
 - tests/test_requirements_lock_consistency.py
+- tests/test_prompt08_pre_staging_fixes.py
+- core/folios/schema.py
+- core/ledger/schema.py
+- core/multimodal_capability_runtime.py
+- core/industry_packs/loader.py
+- core/automation_fabric/data_integration_engine.py
+- core/automation_fabric/fabric.py
+- core/enterprise_agent_factory.py
+- core/enterprise_finance.py
+- core/killswitch_matrix.py
+- zonata/langgraph_adapter.py

@@ -5,6 +5,7 @@ Implements RFC 9457 error contracts, idempotency, tenant validation, and evidenc
 """
 
 from __future__ import annotations
+import logging
 import os
 import time
 import json
@@ -75,9 +76,10 @@ def assert_no_fake_agent_factory_ports(router: "AgentFactoryRouter") -> None:
 
 
 class AgentFactoryRouter:
-    def __init__(self, db_conn_factory=None, ledger_file: Optional[str] = None, allow_fake_override: bool = False):
+    def __init__(self, db_conn_factory=None, ledger_file: Optional[str] = None, allow_fake_override: bool = False, initialize_schema: bool = True):
         self.db_conn_factory = db_conn_factory
-        self._ensure_schema()
+        if initialize_schema:
+            self._ensure_schema()
         self.authority = ZonataAuthorityAdapter()
         self.evidence = ZonataEvidenceAdapter(ledger_file=ledger_file)
         self.killswitch = ZonataKillSwitchAdapter()
@@ -85,11 +87,14 @@ class AgentFactoryRouter:
         self.dlp = ZonataDlpAdapter()
         self.orchestrator = DbQueueOrchestrator(db_conn_factory=db_conn_factory)
         self.template_loader = TemplateLoader()
-        try:
-            with self._get_connection() as conn:
-                self.template_loader.sync_to_db(conn)
-        except Exception:
-            pass
+        if initialize_schema:
+            try:
+                with self._get_connection() as conn:
+                    self.template_loader.sync_to_db(conn)
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Agent Factory template sync skipped: %s: %s", type(exc).__name__, exc
+                )
         self.requirement_analyst = RequirementAnalyst(self.template_loader)
         self.validator = SpecValidator()
         self.qa_runner = QARunner()
@@ -140,8 +145,66 @@ class AgentFactoryRouter:
 
     def _ensure_schema(self) -> None:
         """Ensure Agent Factory tables exist when running against the shared control-plane DB."""
+        logger = logging.getLogger(__name__)
         try:
             with self._get_connection() as conn:
+                raw_dialect = getattr(conn, "dialect", None)
+                if raw_dialect is None:
+                    try:
+                        from core.db import db as _db
+                        raw_dialect = getattr(_db, "dialect", None)
+                    except Exception:
+                        raw_dialect = None
+                if raw_dialect is None:
+                    raw_dialect = "sqlite" if "sqlite" in type(conn).__module__.lower() else "postgresql"
+                dialect = str(getattr(raw_dialect, "value", raw_dialect) or "sqlite").lower()
+                is_pg = dialect.startswith("postgres")
+
+                if is_pg:
+                    cur = conn.execute(
+                        "SELECT tablename FROM pg_tables "
+                        "WHERE schemaname = current_schema() AND tablename = 'af_template'"
+                    )
+                    if cur.fetchone():
+                        return
+                    sql_path = os.path.join(os.path.dirname(__file__), "../../migrations/pg/0013_agent_factory_core.sql")
+                    if not os.path.exists(sql_path):
+                        logger.warning("Agent Factory PG migration missing: %s", sql_path)
+                        return
+                    from migrations.migration_manager import split_sql_statements
+                    # PostgreSQL 13+ (including PG 16 & Neon) has gen_random_uuid() in core;
+                    # skip CREATE EXTENSION pgcrypto when it is already available so non-superuser
+                    # DB owners do not fail with "permission denied to create extension pgcrypto".
+                    has_gen_uuid = False
+                    try:
+                        proc_row = conn.execute("SELECT to_regprocedure('gen_random_uuid()')").fetchone()
+                        has_gen_uuid = bool(proc_row and proc_row[0])
+                    except Exception:
+                        try:
+                            conn.rollback()
+                        except Exception:
+                            pass
+                    with open(sql_path, "r", encoding="utf-8") as f:
+                        statements = split_sql_statements(f.read(), dialect="postgresql")
+                    import re as _re
+                    for stmt in statements:
+                        if has_gen_uuid and "create extension" in stmt.lower() and "pgcrypto" in stmt.lower():
+                            continue
+                        # Strip SQL block/line comments to detect comment-only chunks;
+                        # psycopg2 raises ProgrammingError("can't execute an empty query")
+                        # on comment-only statements, which would roll back the entire DDL tx.
+                        code_only = _re.sub(r"/\*.*?\*/", "", stmt, flags=_re.DOTALL)
+                        code_only = "\n".join(
+                            ln for ln in code_only.splitlines()
+                            if ln.strip() and not ln.strip().startswith("--")
+                        ).strip()
+                        if not code_only:
+                            continue
+                        conn.execute(stmt)
+                    if hasattr(conn, "commit"):
+                        conn.commit()
+                    return
+
                 cur = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='af_request'")
                 if cur.fetchone():
                     return
@@ -150,8 +213,14 @@ class AgentFactoryRouter:
                     with open(sql_path, "r", encoding="utf-8") as f:
                         conn.executescript(f.read())
                     conn.commit()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(
+                "Agent Factory schema initialization failed: %s: %s", type(exc).__name__, exc
+            )
+            print(
+                f"[!] Agent Factory schema initialization failed: {type(exc).__name__}: {exc}",
+                flush=True,
+            )
 
     def _error(self, code: str, title: str, status: int, detail: str, req_id: str) -> Dict[str, Any]:
         return {

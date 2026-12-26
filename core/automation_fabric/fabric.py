@@ -191,7 +191,14 @@ class UniversalAutomationFabric:
         self._worker = None
         self._worker_running = False
         self._worker_stop_event = threading.Event()
-        self._init_automation_tables()
+        try:
+            self._init_automation_tables()
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning(
+                "UniversalAutomationFabric startup schema skipped: %s: %s",
+                type(exc).__name__, exc,
+            )
 
     def _init_automation_tables(self):
         """Ensure necessary database tables exist."""

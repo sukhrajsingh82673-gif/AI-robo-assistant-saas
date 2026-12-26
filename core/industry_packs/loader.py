@@ -93,8 +93,12 @@ def ensure_industry_pack_tables(conn: Optional[Any] = None) -> None:
     if conn is not None:
         _exec(conn)
     else:
-        with db.get_connection() as c:
-            _exec(c)
+        try:
+            with db.get_connection() as c:
+                _exec(c)
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("ensure_industry_pack_tables skipped: %s: %s", type(exc).__name__, exc)
 
 
 class IndustryPackLoader:

@@ -145,7 +145,15 @@ class MultimodalCapabilityRegistry:
 
     def __init__(self, tenant_id: str = "tnt_primary"):
         self.tenant_id = tenant_id
-        self._seed_capabilities()
+        try:
+            self._seed_capabilities()
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning(
+                "MultimodalCapabilityRegistry._seed_capabilities skipped: %s: %s",
+                type(exc).__name__,
+                exc,
+            )
 
     def _probe_environment(self) -> Dict[str, Any]:
         """Probes the real host environment for drivers, hardware, and CLI tools."""
@@ -433,7 +441,10 @@ class MultimodalCapabilityRegistry:
                     (self.tenant_id, "System Primary", now)
                 )
             except Exception:
-                pass
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
             for c in caps:
                 conn.execute(
                     """

@@ -80,3 +80,8 @@ class PlatformLockedError(SettingsError):
 class PayloadTooLargeError(SettingsError):
     status_code = 413
     code = "PAYLOAD_TOO_LARGE"
+
+
+class SchemaNotReadyError(SettingsError):
+    status_code = 503
+    code = "SCHEMA_NOT_READY"

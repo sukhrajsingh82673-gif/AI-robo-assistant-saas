@@ -47,6 +47,9 @@ def ensure_ledger_tables(conn: Optional[Any] = None) -> None:
             if sql_path.exists():
                 conn.executescript(sql_path.read_text(encoding="utf-8"))
         else:
+            if not db.pg_tables_ready(conn, "folios"):
+                from core.folios.schema import ensure_folio_tables
+                ensure_folio_tables()
             sql_path = root_dir / "migrations" / "pg" / migration_file
             if sql_path.exists():
                 conn.execute(sql_path.read_text(encoding="utf-8"))
@@ -54,14 +57,23 @@ def ensure_ledger_tables(conn: Optional[Any] = None) -> None:
                     conn.commit()
         return
 
-    with db.get_connection() as connection:
-        if db.pg_tables_ready(connection, "accounts", "journal_entries", "journal_lines"):
-            return
-        if db.dialect == DatabaseDialect.SQLITE:
-            sql_path = root_dir / "migrations" / "common" / migration_file
-            if sql_path.exists():
-                connection.executescript(sql_path.read_text(encoding="utf-8"))
-        else:
-            sql_path = root_dir / "migrations" / "pg" / migration_file
-            if sql_path.exists():
-                connection.execute(sql_path.read_text(encoding="utf-8"))
+    try:
+        with db.get_connection() as connection:
+            if db.pg_tables_ready(connection, "accounts", "journal_entries", "journal_lines"):
+                return
+            if db.dialect == DatabaseDialect.SQLITE:
+                sql_path = root_dir / "migrations" / "common" / migration_file
+                if sql_path.exists():
+                    connection.executescript(sql_path.read_text(encoding="utf-8"))
+            else:
+                if not db.pg_tables_ready(connection, "folios"):
+                    from core.folios.schema import ensure_folio_tables
+                    ensure_folio_tables()
+                sql_path = root_dir / "migrations" / "pg" / migration_file
+                if sql_path.exists():
+                    connection.execute(sql_path.read_text(encoding="utf-8"))
+                    if hasattr(connection, "commit"):
+                        connection.commit()
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning("ensure_ledger_tables skipped: %s: %s", type(exc).__name__, exc)

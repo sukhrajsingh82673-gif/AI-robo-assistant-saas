@@ -34,7 +34,14 @@ class KillSwitchMatrix:
 
     def __init__(self, tenant_id: str = "tnt_primary"):
         self.tenant_id = tenant_id
-        self._ensure_table()
+        try:
+            self._ensure_table()
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning(
+                "KillSwitchMatrix startup schema skipped: %s: %s",
+                type(exc).__name__, exc,
+            )
 
     def _ensure_table(self):
         with db.get_connection() as conn:
