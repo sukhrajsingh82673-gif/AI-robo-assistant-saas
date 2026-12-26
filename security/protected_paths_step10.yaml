@@ -536,3 +536,6 @@ remediated_step10_paths:
 - core/enterprise_finance.py
 - core/killswitch_matrix.py
 - zonata/langgraph_adapter.py
+- migrations/pg_runner.py
+- security/public_routes.json
+- tests/test_staging_readiness_auth_and_migrations.py

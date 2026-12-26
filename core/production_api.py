@@ -232,7 +232,7 @@ class ProductionAPIHandler:
         if path.startswith("/api/v2/commands/") and method == "GET":
             action_id = path.split("/")[-1]
             status_data = self.command_bus.get_status(action_id)
-            if not status_data:
+            if not status_data or (status_data.get("tenant_id") and status_data.get("tenant_id") != tenant_id):
                 return (404, resp_headers, {"error": "COMMAND_NOT_FOUND", "action_id": action_id})
             return (200, resp_headers, status_data)
 
