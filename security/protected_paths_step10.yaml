@@ -541,3 +541,4 @@ remediated_step10_paths:
 - tests/test_staging_readiness_auth_and_migrations.py
 - docker/init-db-roles.integration.sh
 - GEMINI.md
+- tests/test_step0_migration_release.py

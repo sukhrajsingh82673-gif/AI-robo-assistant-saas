@@ -12569,22 +12569,35 @@ def run_server(port=8080):
     db.verify_readiness()
     from core.database_engine import engine
     engine.verify_readiness()
-    # Apply all pending PostgreSQL migrations in order under an advisory lock before serving.
+    # Apply pending PostgreSQL migrations in a bounded startup window unless a
+    # dedicated release step owns migrations (ZONATA_SKIP_STARTUP_MIGRATIONS=1).
     if db.dialect == DatabaseDialect.POSTGRESQL:
-        try:
-            from migrations.pg_runner import apply_pending_migrations
-            _mig_res = apply_pending_migrations()
+        if os.environ.get("ZONATA_SKIP_STARTUP_MIGRATIONS", "0") == "1":
             print(
-                f"[*] PG migrations: status={_mig_res.get('status')} "
-                f"applied={_mig_res.get('applied_count')}/{_mig_res.get('total_count')} "
-                f"newly_applied={len(_mig_res.get('newly_applied') or [])} "
-                f"pending={len(_mig_res.get('pending') or [])}",
+                "[*] PG startup migrations skipped (ZONATA_SKIP_STARTUP_MIGRATIONS=1); "
+                "expecting release step 'python3 -m migrations.pg_runner'",
                 flush=True,
             )
-            if _mig_res.get("error"):
-                print(f"[!] PG migration warning: {_mig_res['error']}", flush=True)
-        except Exception as exc:
-            print(f"[!] PG migration runner warning: {type(exc).__name__}: {exc}", flush=True)
+        else:
+            try:
+                from migrations.pg_runner import apply_pending_migrations
+                _deadline_raw = (os.environ.get("ZONATA_STARTUP_MIGRATION_TIMEOUT_SEC") or "30").strip()
+                try:
+                    _mig_deadline = float(_deadline_raw) if float(_deadline_raw) > 0 else 30.0
+                except ValueError:
+                    _mig_deadline = 30.0
+                _mig_res = apply_pending_migrations(deadline_sec=_mig_deadline)
+                print(
+                    f"[*] PG migrations: status={_mig_res.get('status')} "
+                    f"applied={_mig_res.get('applied_count')}/{_mig_res.get('total_count')} "
+                    f"newly_applied={len(_mig_res.get('newly_applied') or [])} "
+                    f"pending={len(_mig_res.get('pending') or [])}",
+                    flush=True,
+                )
+                if _mig_res.get("error"):
+                    print(f"[!] PG migration warning: {_mig_res['error']}", flush=True)
+            except Exception as exc:
+                print(f"[!] PG migration runner warning: {type(exc).__name__}: {exc}", flush=True)
     try:
         db._init_db()
     except Exception as exc:
