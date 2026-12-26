@@ -472,7 +472,8 @@ def test_07_pg16_runner_fresh_idempotent_concurrent_rls_and_non_owner():
         })
         assert c1 in (200, 201), b1
         tok_a = _extract_token(b1)
-        cid_a = (b1.get("company") or {}).get("company_id") or ""
+        tid_a = (b1.get("tenant") or {}).get("tenant_id") or (b1.get("user") or {}).get("tenant_id") or ""
+        cid_a = (b1.get("user") or {}).get("company_id") or (b1.get("company") or {}).get("company_id") or (f"comp_{tid_a}" if tid_a else "")
 
         c2, b2 = _http_json(base_url, "POST", "/api/auth/register", {
             "email": f"pgr_b_{secrets.token_hex(4)}@example.com",
@@ -482,7 +483,8 @@ def test_07_pg16_runner_fresh_idempotent_concurrent_rls_and_non_owner():
         })
         assert c2 in (200, 201), b2
         tok_b = _extract_token(b2)
-        cid_b = (b2.get("company") or {}).get("company_id") or ""
+        tid_b = (b2.get("tenant") or {}).get("tenant_id") or (b2.get("user") or {}).get("tenant_id") or ""
+        cid_b = (b2.get("user") or {}).get("company_id") or (b2.get("company") or {}).get("company_id") or (f"comp_{tid_b}" if tid_b else "")
 
         # Records folder & list work on PG16
         f_code, f_body = _http_json(base_url, "POST", "/api/records/folders", {"name": "Staging Folder"}, token=tok_a)
@@ -492,16 +494,26 @@ def test_07_pg16_runner_fresh_idempotent_concurrent_rls_and_non_owner():
         d_code, d_body = _http_json(base_url, "GET", "/api/records/documents", token=tok_a)
         assert d_code == 200, d_body
 
-        # Co-worker pairing code creation works on PG16
-        pc_code, pc_body = _http_json(base_url, "POST", "/api/coworker/nodes/pairing-code", {}, token=tok_a)
+        # Co-worker pairing code creation works on PG16 (real route: /api/coworker/nodes/pair-code)
+        pc_code, pc_body = _http_json(base_url, "POST", "/api/coworker/nodes/pair-code", {}, token=tok_a)
         assert pc_code in (200, 201), pc_body
+        pairing_code = str(pc_body.get("pairing_code") or "")
+        assert len(pairing_code) >= 8, f"Expected pairing code >= 8 chars, got: {pc_body}"
+        assert pc_body.get("code_id"), f"Expected code_id in pair-code response: {pc_body}"
+        assert pc_body.get("expires_at"), f"Expected expires_at in pair-code response: {pc_body}"
 
-        # Cross-tenant 404 on Records and Co-worker
-        if cid_b:
-            xr_code, _ = _http_json(base_url, "GET", f"/api/records/folders?company_id={cid_b}", token=tok_a)
-            assert xr_code == 404, f"Expected 404 cross-tenant records, got {xr_code}"
-            xn_code, _ = _http_json(base_url, "GET", f"/api/coworker/nodes?company_id={cid_b}", token=tok_a)
-            assert xn_code == 404, f"Expected 404 cross-tenant coworker nodes, got {xn_code}"
+        # Cross-tenant 404 on Records and Co-worker (both directions)
+        assert cid_a and cid_b, f"Expected both company IDs, got cid_a={cid_a!r}, cid_b={cid_b!r}"
+        xr_code, _ = _http_json(base_url, "GET", f"/api/records/folders?company_id={cid_b}", token=tok_a)
+        assert xr_code == 404, f"Expected 404 cross-tenant records (A->B), got {xr_code}"
+        xr_ba_code, _ = _http_json(base_url, "GET", f"/api/records/folders?company_id={cid_a}", token=tok_b)
+        assert xr_ba_code == 404, f"Expected 404 cross-tenant records (B->A), got {xr_ba_code}"
+        xn_code, _ = _http_json(base_url, "GET", f"/api/coworker/nodes?company_id={cid_b}", token=tok_a)
+        assert xn_code == 404, f"Expected 404 cross-tenant coworker nodes (A->B), got {xn_code}"
+        xn_ba_code, _ = _http_json(base_url, "GET", f"/api/coworker/nodes?company_id={cid_a}", token=tok_b)
+        assert xn_ba_code == 404, f"Expected 404 cross-tenant coworker nodes (B->A), got {xn_ba_code}"
+        xpc_code, _ = _http_json(base_url, "POST", "/api/coworker/nodes/pair-code", {"company_id": cid_a}, token=tok_b)
+        assert xpc_code == 404, f"Expected 404 cross-tenant pair-code (B->A), got {xpc_code}"
 
         # Unauthenticated pilot organizations must be 401
         po_unauth, _ = _http_json(base_url, "GET", "/api/pilot/organizations")
@@ -546,3 +558,19 @@ def test_07_pg16_runner_fresh_idempotent_concurrent_rls_and_non_owner():
             proc2.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc2.kill()
+
+
+def test_08_integration_migrator_role_has_database_create_privilege():
+    """Regression: clean integration init-db-roles must match prod DB CREATE grant for zonata_migrator.
+
+    Without CREATE on the database, migrations 0034 (industries, jurisdictions, benchmarks)
+    and 0035 (product, billing, marketplace) fail with InsufficientPrivilege inside
+    zonata-migrate even though zonata_migrator owns schema public.
+    """
+    integ_sh = (REPO_ROOT / "docker" / "init-db-roles.integration.sh").read_text(encoding="utf-8")
+    prod_sql = (REPO_ROOT / "docker" / "init-db-roles.sql").read_text(encoding="utf-8")
+    assert "GRANT CONNECT, CREATE ON DATABASE" in prod_sql
+    assert "GRANT CONNECT, CREATE ON DATABASE" in integ_sh
+    assert "REVOKE CREATE ON SCHEMA public FROM zonata_app;" in integ_sh
+    assert "REVOKE CREATE ON SCHEMA public FROM zonata_worker;" in integ_sh
+    assert "REVOKE CREATE ON SCHEMA public FROM zonata_backup;" in integ_sh

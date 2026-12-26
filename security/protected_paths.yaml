@@ -553,6 +553,7 @@ remediated_step5_paths:
 - migrations/pg_runner.py
 - security/public_routes.json
 - tests/test_staging_readiness_auth_and_migrations.py
+- docker/init-db-roles.integration.sh
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true
