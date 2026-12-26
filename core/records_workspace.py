@@ -1224,6 +1224,15 @@ def handle_records_workspace_http(
         svc = RecordFolderService(tenant_id, company_id=req_cid)
     except PathSafetyError as exc:
         return 400, "json", {"error": str(exc), "code": exc.code}
+    except RuntimeError as exc:
+        msg = str(exc)
+        if "migration 0045" in msg or "record tables are missing" in msg.lower():
+            return 503, "json", {
+                "error": "SCHEMA_NOT_READY",
+                "code": "SCHEMA_NOT_READY",
+                "detail": msg,
+            }
+        raise
 
     scope = db_tenant_scope(tenant_id, req_cid)
     scope.__enter__()

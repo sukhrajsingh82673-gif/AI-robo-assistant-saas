@@ -1455,43 +1455,8 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             })
             return
 
-        # Milestone J: List Active Pilot Organizations
-        if path in ("/api/pilot/organizations", "/api/v1/pilot/organizations"):
-            try:
-                with db.get_connection() as conn:
-                    rows = conn.execute("SELECT tenant_id, org_name, status, registered_at FROM pilot_organizations WHERE status = 'ACTIVE'").fetchall()
-                    self._send_json({"pilot_organizations": [dict(r) for r in rows], "count": len(rows)})
-            except Exception as e:
-                corr_id = uuid.uuid4().hex[:12]
-                logger.warning("pilot organizations query failed [%s]: %s", corr_id, e)
-                self._send_json({"error": "Internal server error", "correlation_id": corr_id}, status=500)
-            return
-
         # Enforce IP-level rate limiting for public unauthenticated endpoints (healthz/readyz exempt above)
         if not self._enforce_tenant_fairness(path, "GET", auth_context=None):
-            return
-
-        # Neon Cloud Services Status & Gateway Endpoints
-        if path == "/api/v1/neon/services":
-            self._send_json(get_neon_services_status())
-            return
-
-        if path == "/api/v1/neon/auth/config":
-            self._send_json(neon_auth.get_public_config())
-            return
-
-        if path == "/api/v1/neon/functions/hello":
-            res = neon_functions.invoke("hello")
-            status_code = 200 if res.get("success") else 502
-            self._send_json(res, status=status_code)
-            return
-
-        if path == "/api/v1/neon/ai/status":
-            self._send_json(neon_ai_gateway.get_status())
-            return
-
-        if path == "/api/v1/neon/data-api/status":
-            self._send_json(neon_data_api.get_status())
             return
 
         if path == "/api/auth/csrf":
@@ -1753,11 +1718,6 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             })
             return
 
-        # SRE Alertmanager Ingested Alerts Exposition Endpoint
-        if path == "/api/telemetry/alerts":
-            self._send_json({"alerts": RECEIVED_ALERTS[-100:], "count": len(RECEIVED_ALERTS)})
-            return
-
         # Real OpenAPI document (previously the SPA fallback returned HTML here).
         if path in ("/openapi.json", "/api/openapi.json"):
             from core.openapi_spec import build_openapi
@@ -1816,6 +1776,49 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         if not self._enforce_tenant_fairness(path, "GET", auth_context=auth_context):
             return
+
+        # Platform-admin-only routes (GLOBAL_ADMIN required; tenant roles receive 403)
+        if path in ("/api/pilot/organizations", "/api/v1/pilot/organizations"):
+            if str(auth_context.get("role") or "").upper() != UserRole.GLOBAL_ADMIN:
+                self._send_json({"error": "Forbidden", "detail": "Platform administrator role required."}, status=403)
+                return
+            try:
+                with db.get_connection() as conn:
+                    rows = conn.execute("SELECT tenant_id, org_name, status, registered_at FROM pilot_organizations WHERE status = 'ACTIVE'").fetchall()
+                    self._send_json({"pilot_organizations": [dict(r) for r in rows], "count": len(rows)})
+            except Exception as e:
+                corr_id = uuid.uuid4().hex[:12]
+                logger.warning("pilot organizations query failed [%s]: %s", corr_id, e)
+                self._send_json({"error": "Internal server error", "correlation_id": corr_id}, status=500)
+            return
+
+        if path == "/api/telemetry/alerts":
+            if str(auth_context.get("role") or "").upper() != UserRole.GLOBAL_ADMIN:
+                self._send_json({"error": "Forbidden", "detail": "Platform administrator role required."}, status=403)
+                return
+            self._send_json({"alerts": RECEIVED_ALERTS[-100:], "count": len(RECEIVED_ALERTS)})
+            return
+
+        if path.startswith("/api/v1/neon/"):
+            if str(auth_context.get("role") or "").upper() != UserRole.GLOBAL_ADMIN:
+                self._send_json({"error": "Forbidden", "detail": "Platform administrator role required."}, status=403)
+                return
+            if path == "/api/v1/neon/services":
+                self._send_json(get_neon_services_status())
+                return
+            if path == "/api/v1/neon/auth/config":
+                self._send_json(neon_auth.get_public_config())
+                return
+            if path == "/api/v1/neon/functions/hello":
+                res = neon_functions.invoke("hello")
+                self._send_json(res, status=200 if res.get("success") else 502)
+                return
+            if path == "/api/v1/neon/ai/status":
+                self._send_json(neon_ai_gateway.get_status())
+                return
+            if path == "/api/v1/neon/data-api/status":
+                self._send_json(neon_data_api.get_status())
+                return
 
         if path.startswith("/api/v8/agent-factory/"):
             from agent_factory.api.routes import AgentFactoryRouter
@@ -5170,31 +5173,6 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         if not self._enforce_tenant_fairness(path, "POST", auth_context=None):
             return
 
-        # Neon Services POST Endpoints
-        if path == "/api/v1/neon/functions/invoke":
-            fn_name = req_data.get("function", "hello")
-            fn_path = req_data.get("path", "")
-            fn_method = req_data.get("method", "GET")
-            fn_payload = req_data.get("payload")
-            res = neon_functions.invoke(fn_name, path=fn_path, method=fn_method, payload=fn_payload)
-            status_code = 200 if res.get("success") else 502
-            self._send_json(res, status=status_code)
-            return
-
-        if path == "/api/v1/neon/auth/verify":
-            token = req_data.get("token", "")
-            res = neon_auth.verify_session(token)
-            self._send_json(res)
-            return
-
-        if path == "/api/v1/neon/ai/chat":
-            messages = req_data.get("messages", [])
-            model = req_data.get("model", "gpt-5-mini")
-            res = neon_ai_gateway.chat_completion(messages, model=model)
-            status_code = 200 if res.get("success") else 400
-            self._send_json(res, status=status_code)
-            return
-
         # Public Authentication & Token Issuance Endpoints
         if path in ("/api/auth/token", "/api/auth/login"):
             try:
@@ -5915,8 +5893,17 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             self._send_json({"logged_out": True}, status=200, headers=self._build_clear_cookie_headers())
             return
 
-        # SRE Alertmanager Inbound Webhook Receiver
+        # SRE Alertmanager Inbound Webhook Receiver (fail-closed token auth)
         elif path == "/api/telemetry/alerts/webhook":
+            expected_tok = (os.environ.get("ALERT_WEBHOOK_TOKEN") or "").strip()
+            provided_tok = (self.headers.get("X-Alert-Webhook-Token") or "").strip()
+            if not provided_tok:
+                auth_hdr = (self.headers.get("Authorization") or "").strip()
+                if auth_hdr.lower().startswith("bearer "):
+                    provided_tok = auth_hdr[7:].strip()
+            if not expected_tok or not provided_tok or not hmac.compare_digest(provided_tok, expected_tok):
+                self._send_json({"error": "Unauthorized", "detail": "Valid alert webhook token required."}, status=401)
+                return
             alerts = req_data.get("alerts", [])
             if not isinstance(alerts, list):
                 alerts = [req_data] if req_data else []
@@ -5974,6 +5961,30 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         if not self._enforce_tenant_fairness(path, "POST", auth_context=auth_context):
             return
+
+        # Platform-admin-only Neon Services POST Endpoints
+        if path.startswith("/api/v1/neon/"):
+            if str(auth_context.get("role") or "").upper() != UserRole.GLOBAL_ADMIN:
+                self._send_json({"error": "Forbidden", "detail": "Platform administrator role required."}, status=403)
+                return
+            if path == "/api/v1/neon/functions/invoke":
+                fn_name = req_data.get("function", "hello")
+                fn_path = req_data.get("path", "")
+                fn_method = req_data.get("method", "GET")
+                fn_payload = req_data.get("payload")
+                res = neon_functions.invoke(fn_name, path=fn_path, method=fn_method, payload=fn_payload)
+                self._send_json(res, status=200 if res.get("success") else 502)
+                return
+            if path == "/api/v1/neon/auth/verify":
+                token = req_data.get("token", "")
+                self._send_json(neon_auth.verify_session(token))
+                return
+            if path == "/api/v1/neon/ai/chat":
+                messages = req_data.get("messages", [])
+                model = req_data.get("model", "gpt-5-mini")
+                res = neon_ai_gateway.chat_completion(messages, model=model)
+                self._send_json(res, status=200 if res.get("success") else 400)
+                return
 
         if path.startswith("/api/v8/agent-factory/"):
             from agent_factory.api.routes import AgentFactoryRouter
@@ -12558,6 +12569,22 @@ def run_server(port=8080):
     db.verify_readiness()
     from core.database_engine import engine
     engine.verify_readiness()
+    # Apply all pending PostgreSQL migrations in order under an advisory lock before serving.
+    if db.dialect == DatabaseDialect.POSTGRESQL:
+        try:
+            from migrations.pg_runner import apply_pending_migrations
+            _mig_res = apply_pending_migrations()
+            print(
+                f"[*] PG migrations: status={_mig_res.get('status')} "
+                f"applied={_mig_res.get('applied_count')}/{_mig_res.get('total_count')} "
+                f"newly_applied={len(_mig_res.get('newly_applied') or [])} "
+                f"pending={len(_mig_res.get('pending') or [])}",
+                flush=True,
+            )
+            if _mig_res.get("error"):
+                print(f"[!] PG migration warning: {_mig_res['error']}", flush=True)
+        except Exception as exc:
+            print(f"[!] PG migration runner warning: {type(exc).__name__}: {exc}", flush=True)
     try:
         db._init_db()
     except Exception as exc:

@@ -550,6 +550,10 @@ remediated_step5_paths:
 - core/folios/schema.py
 - core/multimodal_capability_runtime.py
 - zonata/langgraph_adapter.py
+- migrations/pg_runner.py
+- security/public_routes.json
+- tests/test_staging_readiness_auth_and_migrations.py
+- docker/init-db-roles.integration.sh
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

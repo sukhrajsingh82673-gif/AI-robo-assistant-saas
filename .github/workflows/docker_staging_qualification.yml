@@ -127,6 +127,10 @@ jobs:
           # 1. Apply core relational schema DDL first (creates tenants, companies, documents, folios)
           from core.db import db
           db.verify_readiness()
+          from migrations.pg_runner import apply_pending_migrations
+          pg_res = apply_pending_migrations()
+          print('PG runner:', pg_res.get('status'), pg_res.get('applied_count'), '/', pg_res.get('total_count'), 'pending=', len(pg_res.get('pending') or []))
+          assert pg_res.get('status') == 'OK', pg_res
           db._init_db()
 
           from core.controlled_migration_engine import ControlledMigrationEngine

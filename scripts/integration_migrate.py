@@ -26,6 +26,18 @@ STEP10_MIGRATIONS = (
 
 def main() -> int:
     db.verify_readiness()
+    from migrations.pg_runner import apply_pending_migrations
+
+    pg_res = apply_pending_migrations()
+    print(
+        f"pg_runner: status={pg_res.get('status')} "
+        f"applied={pg_res.get('applied_count')}/{pg_res.get('total_count')} "
+        f"newly_applied={len(pg_res.get('newly_applied') or [])} "
+        f"pending={len(pg_res.get('pending') or [])}"
+    )
+    if pg_res.get("status") != "OK":
+        print(f"pg_runner failed: {pg_res.get('error')}", file=sys.stderr)
+        return 1
     db._init_db()
     with db.get_connection() as conn:
         for rel in STEP10_MIGRATIONS:

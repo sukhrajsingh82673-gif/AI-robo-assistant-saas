@@ -133,6 +133,8 @@ Variable names and purposes only — **never** commit or paste values. Full temp
 | `ZONATA_ALLOW_DEV_VAULT_KEY` | Explicit dev-only opt-in (`1`) to permit ephemeral dev vault keys; ignored in staging/production |
 | `OPENROUTER_API_KEY` | API key for OpenRouter LLM gateway calls (free/TEST tiers require `data_class = TEST`) |
 | `INTERNAL_TICK_TOKEN` | Shared token authenticating internal scheduled tick requests |
+| `ALERT_WEBHOOK_TOKEN` | Shared secret token authenticating inbound Alertmanager webhooks (`POST /api/telemetry/alerts/webhook`; fails closed if unset) |
+| `MAX_DESIGN_PARTNER_ORGS` | Maximum active organisations allowed under restricted pilot mode (default `3`) |
 | `ZONATA_STRICT_AUTH` | Forces strict auth enforcement and non-dev behavior when set to `1` |
 | `ZONATA_DISABLE_DEMO_SEED` | Disables seeding of demo records at startup |
 | `ZONATA_CLEAN_STARTUP` | Template/deploy config flag for clean startup (currently not read in Python code) |

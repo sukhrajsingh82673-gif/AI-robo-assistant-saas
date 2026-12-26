@@ -147,23 +147,26 @@ def check_readiness() -> Tuple[int, Dict[str, Any]]:
         is_ready = False
         failure_reasons.append(f"Disk space check failed: {e}")
 
-    # 4. Migration Version Check
+    # 4. Migration Version Check (read-only; never runs DDL on /readyz)
     try:
-        from core.baseline.outbox import ensure_outbox_tables
-        ensure_outbox_tables()
-        with db.get_connection() as conn:
-            cur = conn.cursor()
-            cur.execute("SELECT COUNT(*) FROM outbox_events")
-            cnt = cur.fetchone()[0]
-            checks["migrations"] = {
-                "status": "OK",
-                "latest_baseline_table": "outbox_events",
-                "rows_present": cnt >= 0,
-            }
+        from migrations.pg_runner import get_migration_status
+        mig_state = get_migration_status()
+        checks["migrations"] = mig_state
+        if mig_state.get("status") != "OK":
+            is_ready = False
+            pending = mig_state.get("pending") or []
+            failure_reasons.append(
+                f"SCHEMA_NOT_READY: {len(pending)} pending migration(s)"
+            )
     except Exception as e:
         is_ready = False
-        checks["migrations"] = {"status": "FAILED", "error": str(e)}
-        failure_reasons.append(f"Migration verification failed: {e}")
+        checks["migrations"] = {
+            "status": "SCHEMA_NOT_READY",
+            "applied_count": 0,
+            "pending": [],
+            "error": f"{type(e).__name__}",
+        }
+        failure_reasons.append("SCHEMA_NOT_READY: migration status check failed")
 
     # 5. Worker Reachability (missing worker is NOT_CONFIGURED, never healthy)
     workers = {
