@@ -565,6 +565,8 @@ remediated_step5_paths:
 - scripts/check_import_boundaries.py
 - tests/test_step1_import_boundaries.py
 - tests/test_step1_consolidation_shims.py
+- core/api/routes/__init__.py
+- core/api/routes/health.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true
