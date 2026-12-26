@@ -16,11 +16,11 @@ class QuickBooksConnector(BaseEnterpriseConnector):
         if self.replay_mode:
             return self.get_replay_fixture("get_company_info")
         self.verify_live_configured()
-        return {}
+        raise NotImplementedError(f"NOT_IMPLEMENTED: Connector '{self.CONNECTOR_NAME}' live call is not implemented.")
 
     def create_invoice(self, invoice_data: Dict[str, Any]) -> Dict[str, Any]:
         """Creates invoice in QuickBooks Online."""
         if self.replay_mode:
             return self.get_replay_fixture("create_invoice")
         self.verify_live_configured()
-        return {}
+        raise NotImplementedError(f"NOT_IMPLEMENTED: Connector '{self.CONNECTOR_NAME}' live call is not implemented.")
