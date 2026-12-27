@@ -2,9 +2,9 @@ name: PostgreSQL 16 CI Qualification Pipeline
 
 on:
   push:
-    branches: [ main, ui-redesign, engineering/*, release/* ]
+    branches: [ main, ui-redesign, engineering/*, release/*, step2-wire/* ]
   pull_request:
-    branches: [ main, engineering/* ]
+    branches: [ main, engineering/*, step16-20/* ]
   workflow_dispatch:
 
 permissions:
@@ -130,6 +130,18 @@ jobs:
           APP_ENV: staging
         run: |
           python3 -m unittest -v tests/test_postgresql_16_live_integration.py
+
+      - name: Apply Migration 0050 (authority_grants + action_approvals single-use columns) and Test Wired Step 2 on PostgreSQL 16
+        env:
+          DATABASE_URL: postgresql://zonata_test_user:disposable_ci_password_498273@localhost:5432/zonata_staging_qualification
+          APP_ENV: staging
+          ZONATA_DB_DIALECT: postgresql
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0050_step2_authority_grants.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0050_step2_authority_grants.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0050_step2_authority_grants.down.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0050_step2_authority_grants.sql
+          python3 -m pytest -q tests/test_step2_wired_execution.py --tb=short
 
       - name: Generate Reconciled Test Accounting Artifact
         env:

@@ -131,7 +131,17 @@ def test_01_action_above_employee_limit_refused_needs_higher_tier():
         decision_reason="Approved for compute scaling",
     )
 
-    # 4. Re-submit action with valid approval ID attached -> Must succeed!
+    # 4. Re-submit action with valid approval ID + Owner-issued grant -> Must succeed!
+    from core.authority.grants import authority_gateway
+    grt_01 = authority_gateway.issue_grant(
+        tenant_id=tenant_id,
+        identity_id=emp_id,
+        operation="COMMIT_SPEND",
+        resource="vendors/cloudcorp",
+        granted_by="mgr_g5_ops",
+        granted_by_type="OWNER",
+        ttl_seconds=120.0,
+    )
     env_approved = ActionEnvelope.create(
         tenant_id=tenant_id,
         company_id=company_id,
@@ -145,6 +155,7 @@ def test_01_action_above_employee_limit_refused_needs_higher_tier():
         principal_grade="G7",
         spend_amount_minor_units=action_spend_cents,
         approval_id=appr_req["approval_id"],
+        authorization_contract_id=grt_01.grant_id,
     )
 
     outcome = action_gateway.execute_action(env_approved)
@@ -313,7 +324,18 @@ def test_05_revoked_delegate_refused_immediately():
         caller_principal_type="HUMAN",
     )
 
-    action_spend_cents = 100_000  # $1,000.00 USD (exceeds G8's $250 base, but within $5,000 delegation)
+    from core.authority.grants import authority_gateway
+    # $400.00 USD exceeds G8's $250 base limit, is within $5,000 delegation, and is below $500 human approval threshold
+    action_spend_cents = 40_000
+    grt_05 = authority_gateway.issue_grant(
+        tenant_id=tenant_id,
+        identity_id=delegate_g8,
+        operation="COMMIT_SPEND",
+        resource="vendors/hosting",
+        granted_by="emp_exec_g4",
+        granted_by_type="OWNER",
+        ttl_seconds=120.0,
+    )
     env = ActionEnvelope.create(
         tenant_id=tenant_id,
         company_id=company_id,
@@ -326,6 +348,7 @@ def test_05_revoked_delegate_refused_immediately():
         principal_id=delegate_g8,
         principal_grade="G8",
         spend_amount_minor_units=action_spend_cents,
+        authorization_contract_id=grt_05.grant_id,
     )
 
     # 1. While delegation is active, execution succeeds!
@@ -531,6 +554,16 @@ def test_08_two_concurrent_spends_at_edge_of_budget_let_exactly_one_pass():
     spend_budget_guard.set_budget(tenant_id, company_id, category, allocated_minor_units=10_000)
 
     def worker_spend(worker_id: int):
+        from core.authority.grants import authority_gateway
+        grt_w = authority_gateway.issue_grant(
+            tenant_id=tenant_id,
+            identity_id=f"emp_worker_{worker_id}",
+            operation="COMMIT_SPEND",
+            resource="payment_gateway/charge",
+            granted_by="owner_step2c",
+            granted_by_type="OWNER",
+            ttl_seconds=120.0,
+        )
         env = ActionEnvelope.create(
             tenant_id=tenant_id,
             company_id=company_id,
@@ -543,6 +576,7 @@ def test_08_two_concurrent_spends_at_edge_of_budget_let_exactly_one_pass():
             principal_id=f"emp_worker_{worker_id}",
             principal_grade="G4",  # G4 limit is $25,000
             spend_amount_minor_units=8_000,
+            authorization_contract_id=grt_w.grant_id,
         )
         try:
             res = action_gateway.execute_action(env)
@@ -766,7 +800,17 @@ def test_11_ledger_posting_above_threshold_requires_approval_through_engine():
         decision_reason="Approved high-value enterprise contract journal posting",
     )
 
-    # 3. Post with valid approval attached -> Must succeed!
+    # 3. Post with valid approval + Owner-issued grant attached -> Must succeed!
+    from core.authority.grants import authority_gateway
+    grt_11 = authority_gateway.issue_grant(
+        tenant_id=tenant_id,
+        identity_id=poster_g6,
+        operation="POST_LEDGER",
+        resource=f"journal_entries/{entry_id}",
+        granted_by="emp_cfo_g2",
+        granted_by_type="OWNER",
+        ttl_seconds=120.0,
+    )
     posted = kernel.post_journal_entry(
         tenant_id=tenant_id,
         company_id=company_id,
@@ -774,6 +818,7 @@ def test_11_ledger_posting_above_threshold_requires_approval_through_engine():
         principal_id=poster_g6,
         principal_grade="G6",
         approval_id=appr_req["approval_id"],
+        grant_id=grt_11.grant_id,
     )
     assert posted["status"].value == "POSTED"
     assert posted["posted_at"] > 0

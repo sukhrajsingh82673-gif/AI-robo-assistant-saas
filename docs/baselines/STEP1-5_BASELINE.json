@@ -42,8 +42,8 @@
     },
     ".github/workflows/postgres_16_qualification.yml": {
       "is_symlink": false,
-      "sha256": "1a70d0bc9bfebb35fcf01763414ad4c04b78011875827dad5b53eb7562ffb9d6",
-      "size": 6707
+      "sha256": "43b797d6e51544bb1b161dca77e406b5150bfe19285405c7728171758b4f7443",
+      "size": 7568
     },
     ".gitignore": {
       "is_symlink": false,
@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "851c8955bf1e45dd22ed103354a25901446ac7478b4ae0c2a30dd3c89da0fead",
-      "size": 627721
+      "sha256": "a0f2d6460b42ed179e4150549b8567cad7f0c1414f6e6850c714328a69f787ca",
+      "size": 635692
     },
     "cli.py": {
       "is_symlink": false,
@@ -352,8 +352,8 @@
     },
     "core/action_gateway.py": {
       "is_symlink": false,
-      "sha256": "d571cb29656a83b8dec30f003c8c1d361e0fd148f07106d36437650f715807bf",
-      "size": 57377
+      "sha256": "f091837b4c932ca8b6a3b64ebad1422242977a5ed00edbff8363f37fde1efa64",
+      "size": 67733
     },
     "core/adapters/ports.py": {
       "is_symlink": false,
@@ -592,8 +592,8 @@
     },
     "core/authority/approvals.py": {
       "is_symlink": false,
-      "sha256": "1254c769cb417207340a05d1f270cc58722ddeb8876160cc63b94508e76c3ec5",
-      "size": 12888
+      "sha256": "0af417643aef7bb13c61886f1097133421c84815c4458332a44ef5362f21757b",
+      "size": 21184
     },
     "core/authority/autonomy.py": {
       "is_symlink": false,
@@ -2392,8 +2392,8 @@
     },
     "core/ledger/kernel.py": {
       "is_symlink": false,
-      "sha256": "9a2c6c2ee15aa14a9b5f90450c1f1f07fbb4c042871550bf0e782e52cc65f726",
-      "size": 27892
+      "sha256": "8b633ee039b22c32bde50f41ed4e3c856b091e5a5ffd6147fa8d086a99a6070c",
+      "size": 27984
     },
     "core/ledger/schema.py": {
       "is_symlink": false,
@@ -2877,8 +2877,8 @@
     },
     "core/saas_billing.py": {
       "is_symlink": false,
-      "sha256": "6936ebb6163055f944cb306584fd4c614a9a054d1851010a0732e8077b1422a9",
-      "size": 61679
+      "sha256": "7b517103b79d2fcb6a6b12b5a72f875b88f5b8d5b7e46edfc9e52de5af061d70",
+      "size": 63694
     },
     "core/sales_workforce.py": {
       "is_symlink": false,
@@ -8232,8 +8232,8 @@
     },
     "tests/test_action_gateway_authority.py": {
       "is_symlink": false,
-      "sha256": "b7cb329b93ba129535b281d23fead5f85dbad7d44c1faf5b7205fab2f669f0e1",
-      "size": 31429
+      "sha256": "a0270e8df08941bfff2348e8d154750f12a13a3370dbf9634bce0c80c80cd466",
+      "size": 33092
     },
     "tests/test_adversarial_security_and_chaos.py": {
       "is_symlink": false,
@@ -9592,8 +9592,8 @@
     },
     "web/ura_screens.js": {
       "is_symlink": false,
-      "sha256": "89aee64a52d46a198804b35d5294fd91cf25884825551d8e791d6e549a2d8282",
-      "size": 61247
+      "sha256": "17c5f4d0dd5bec3000d227cec7b44a4fbb85bb0207ed11392511df3d31b9b938",
+      "size": 64098
     },
     "web/ura_settings.js": {
       "is_symlink": false,

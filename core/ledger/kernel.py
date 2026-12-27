@@ -417,6 +417,7 @@ class LedgerKernel:
         principal_id: Optional[str] = None,
         principal_grade: Optional[str] = None,
         approval_id: Optional[str] = None,
+        grant_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Posts a DRAFT journal entry after validating zero-balance invariant and ActionGateway authority.
         
@@ -477,6 +478,7 @@ class LedgerKernel:
                 principal_grade=principal_grade,
                 spend_amount_minor_units=total_minor_units,
                 approval_id=approval_id,
+                authorization_contract_id=grant_id,
             )
             decision = action_gateway.evaluate_decision_gate(env)
             if not decision.allowed:

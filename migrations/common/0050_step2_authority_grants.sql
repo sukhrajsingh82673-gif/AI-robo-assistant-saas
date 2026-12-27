@@ -13,6 +13,9 @@ CREATE TABLE IF NOT EXISTS authority_grants (
     revoked_reason TEXT NOT NULL DEFAULT '',
     revoked_by TEXT NOT NULL DEFAULT '',
     revoked_at DOUBLE PRECISION,
+    used_at DOUBLE PRECISION,
+    used_by_action_id TEXT NOT NULL DEFAULT '',
+    single_use INTEGER NOT NULL DEFAULT 1,
     metadata_json TEXT NOT NULL DEFAULT '{}'
 );
 

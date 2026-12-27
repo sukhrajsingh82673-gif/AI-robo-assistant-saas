@@ -73,6 +73,203 @@ class ZonataActionGateway:
         self._subsystem_executors[prefix] = executor_fn
 
     @staticmethod
+    def _extract_grant_id(envelope: ActionEnvelope) -> Optional[str]:
+        raw_contract = str(envelope.authorization_contract_id or "").strip()
+        if raw_contract and not raw_contract.startswith("auth_contract_"):
+            return raw_contract
+        param_grant = (envelope.parameters or {}).get("grant_id")
+        return str(param_grant).strip() if param_grant else None
+
+    @staticmethod
+    def _is_verified_owner_saas_checkout(envelope: ActionEnvelope) -> bool:
+        governed_types = {p.value for p in GOVERNED_PRINCIPAL_TYPES}
+        if (envelope.principal_type or PrincipalType.AGENT.value) in governed_types:
+            return False
+        if envelope.workflow_id != "saas_billing":
+            return False
+        if str(envelope.target or "") not in (
+            "stripe:/customers",
+            "stripe:/checkout/sessions",
+            "razorpay:/customers",
+            "razorpay:/orders",
+        ):
+            return False
+        pid = envelope.principal_id or envelope.agent_id
+        try:
+            with db.get_connection() as conn:
+                try:
+                    row = conn.execute(
+                        "SELECT role, principal_type FROM users WHERE user_id = ? AND tenant_id = ?",
+                        (pid, envelope.tenant_id),
+                    ).fetchone()
+                    if not row:
+                        return False
+                    return str(row[0] or "").upper() == "OWNER" and str(row[1] or "HUMAN").upper() not in governed_types
+                except Exception:
+                    row = conn.execute(
+                        "SELECT role FROM users WHERE user_id = ? AND tenant_id = ?",
+                        (pid, envelope.tenant_id),
+                    ).fetchone()
+                    return bool(row and str(row[0] or "").upper() == "OWNER")
+        except Exception:
+            return False
+
+    def _consume_single_use_authorizations(self, envelope: ActionEnvelope) -> None:
+        """Atomically consume approval_id and grant_id before any external side effect fires.
+
+        Ensures one approval = one action and one grant = one action even under parallel races.
+        """
+        act_class = envelope.action_class or ActionClass.READ_INTERNAL.value
+        principal_id = envelope.principal_id or envelope.agent_id
+        grant_id = self._extract_grant_id(envelope)
+
+        if envelope.approval_id:
+            ok, code, msg = approvals_manager.consume_approval(
+                envelope.approval_id,
+                envelope.tenant_id,
+                envelope.company_id,
+                envelope.action_id,
+                envelope.parameters or {},
+                act_class,
+                principal_id=principal_id,
+            )
+            if not ok:
+                raise ActionGatewayRejection(8, code, msg)
+
+        if grant_id:
+            from core.authority.grants import authority_gateway
+            g_ok, g_code = authority_gateway.consume_grant(
+                grant_id,
+                tenant_id=envelope.tenant_id,
+                identity_id=principal_id,
+                operation=act_class,
+                resource=str(envelope.target or ""),
+                action_id=envelope.action_id,
+            )
+            if not g_ok:
+                raise ActionGatewayRejection(
+                    8, g_code, f"AuthorityGateway grant '{grant_id}' rejected: {g_code}"
+                )
+
+    def execute_governed_operation(
+        self,
+        envelope: ActionEnvelope,
+        executor_fn: Callable[[], Any],
+    ) -> Any:
+        """Run the 9-step gate, reserve budget, atomically consume approval & grant, execute once, and settle.
+
+        Designed for real outbound adapters (Stripe, Razorpay, GitHub) so every execution
+        enforces single-use approvals/grants and real budget reduction under parallel races.
+        """
+        with tenant_scope(envelope.tenant_id, envelope.company_id):
+            gate_result = self._evaluate_decision_gate(envelope)
+            if not gate_result.allowed:
+                raise ActionGatewayRejection(
+                    gate_result.step_number, gate_result.rule_id, gate_result.reason
+                )
+
+            if envelope.idempotency_key:
+                registered = coordination.set_idempotency_key(
+                    f"{envelope.tenant_id}:{envelope.idempotency_key}",
+                    envelope.parameters_hash or envelope.action_id,
+                    ttl_seconds=86400.0,
+                )
+                if not registered:
+                    raise ActionGatewayRejection(
+                        14, "DUPLICATE_ACTION",
+                        f"Duplicate action suppressed for idempotency key '{envelope.idempotency_key}'.",
+                    )
+
+            spend_amount_cents = self._spend_amount_minor_units(envelope)
+            budget_category = self._budget_category(envelope)
+            is_owner_checkout = self._is_verified_owner_saas_checkout(envelope)
+            budget_reserved = False
+            if spend_amount_cents > 0 and not is_owner_checkout:
+                budget_reserved = spend_budget_guard.reserve(
+                    envelope.tenant_id, envelope.company_id, budget_category, spend_amount_cents
+                )
+                if not budget_reserved:
+                    raise ActionGatewayRejection(
+                        6, "BUDGET_EXHAUSTED",
+                        f"Unable to reserve {spend_amount_cents} minor units in '{budget_category}'.",
+                    )
+
+            try:
+                self._consume_single_use_authorizations(envelope)
+            except Exception:
+                if budget_reserved:
+                    spend_budget_guard.release(
+                        envelope.tenant_id, envelope.company_id, budget_category, spend_amount_cents
+                    )
+                raise
+
+            # Once execution starts, approval & grant stay consumed so retries can never double-pay.
+            try:
+                result = executor_fn()
+            except Exception as exc:
+                if budget_reserved:
+                    # Only release on definitive client rejection (4xx); keep reserved on unknown/5xx/network failure.
+                    is_definitive = getattr(exc, "definitive_failure", False)
+                    if is_definitive:
+                        spend_budget_guard.release(
+                            envelope.tenant_id, envelope.company_id, budget_category, spend_amount_cents
+                        )
+                try:
+                    evidence_service.record_event(
+                        tenant_id=envelope.tenant_id,
+                        company_id=envelope.company_id,
+                        event_type=f"ACTION_EXECUTION_FAILED:{envelope.target}",
+                        payload={
+                            "action_id": envelope.action_id,
+                            "action_class": envelope.action_class,
+                            "error": str(exc)[:300],
+                        },
+                        agent_id=envelope.principal_id or envelope.agent_id,
+                        action_id=envelope.action_id,
+                        verification_state="FAILED",
+                    )
+                except Exception:
+                    pass
+                raise
+
+            if budget_reserved:
+                spend_budget_guard.settle(
+                    envelope.tenant_id, envelope.company_id, budget_category, spend_amount_cents
+                )
+                authority_profile_manager.record_spend(
+                    envelope.tenant_id, envelope.company_id,
+                    envelope.principal_id or envelope.agent_id,
+                    spend_amount_cents,
+                )
+            elif spend_amount_cents > 0 and is_owner_checkout:
+                authority_profile_manager.record_spend(
+                    envelope.tenant_id, envelope.company_id,
+                    envelope.principal_id or envelope.agent_id,
+                    spend_amount_cents,
+                )
+
+            try:
+                evidence_service.record_event(
+                    tenant_id=envelope.tenant_id,
+                    company_id=envelope.company_id,
+                    event_type=f"ACTION_EXECUTION_VERIFIED:{envelope.target}",
+                    payload={
+                        "action_id": envelope.action_id,
+                        "action_class": envelope.action_class,
+                        "spend_amount_minor_units": spend_amount_cents,
+                        "approval_id": envelope.approval_id,
+                        "grant_consumed": bool(self._extract_grant_id(envelope)),
+                    },
+                    agent_id=envelope.principal_id or envelope.agent_id,
+                    action_id=envelope.action_id,
+                    verification_state="VERIFIED",
+                )
+            except Exception:
+                pass
+
+            return result
+
+    @staticmethod
     def _spend_amount_minor_units(envelope: ActionEnvelope) -> int:
         amount = envelope.spend_amount_minor_units or (
             envelope.parameters.get("amount_minor_units", 0) if envelope.parameters else 0
@@ -357,17 +554,29 @@ class ZonataActionGateway:
         principal_id = envelope.principal_id or envelope.agent_id
         server_roles: List[str] = []
         server_depts: List[str] = []
+        server_user_ptype = ""
         if principal_type not in governed_types:
             try:
                 with db.get_connection() as conn:
                     urow = conn.execute(
-                        "SELECT role FROM users WHERE user_id = ? AND tenant_id = ?",
+                        "SELECT role, principal_type FROM users WHERE user_id = ? AND tenant_id = ?",
                         (principal_id, envelope.tenant_id),
                     ).fetchone()
                     if urow and urow[0]:
                         server_roles = [str(urow[0]).upper()]
+                        server_user_ptype = str(urow[1] or "HUMAN").upper()
             except Exception:
-                server_roles = []
+                try:
+                    with db.get_connection() as conn:
+                        urow = conn.execute(
+                            "SELECT role FROM users WHERE user_id = ? AND tenant_id = ?",
+                            (principal_id, envelope.tenant_id),
+                        ).fetchone()
+                        if urow and urow[0]:
+                            server_roles = [str(urow[0]).upper()]
+                            server_user_ptype = "HUMAN"
+                except Exception:
+                    server_roles = []
         else:
             try:
                 with db.get_connection() as conn:
@@ -382,6 +591,7 @@ class ZonataActionGateway:
 
         verified_human_owner = (
             principal_type not in governed_types
+            and server_user_ptype not in governed_types
             and "OWNER" in server_roles
         )
         is_owner_saas_checkout = (
@@ -495,7 +705,7 @@ class ZonataActionGateway:
                 try:
                     from core.ports import capability_truth_table
                     cap_st = capability_truth_table.get_status(envelope.capability_id)
-                    server_is_new_cap = str(cap_st or "").upper() in ("SHADOW", "SANDBOX", "NEW", "EXPERIMENTAL")
+                    server_is_new_cap = str(cap_st or "").upper() in ("SHADOW", "NEW", "EXPERIMENTAL")
                 except Exception:
                     server_is_new_cap = True
 
@@ -528,12 +738,16 @@ class ZonataActionGateway:
             ))
             if p_res.decision in (
                 PolicyDecision.DENY,
-                PolicyDecision.ESCALATE,
                 PolicyDecision.SANDBOX_ONLY,
                 PolicyDecision.REDACT,
             ):
                 return self._record_and_reject(
                     decision_id, envelope, step=5, rule_id=f"POLICY_{p_res.decision}",
+                    reason="; ".join(p_res.reasons), steps_path=steps_path,
+                )
+            if p_res.decision == PolicyDecision.ESCALATE and not envelope.approval_id:
+                return self._record_and_reject(
+                    decision_id, envelope, step=5, rule_id="POLICY_ESCALATE",
                     reason="; ".join(p_res.reasons), steps_path=steps_path,
                 )
             if p_res.decision == PolicyDecision.REQUIRE_APPROVAL and not envelope.approval_id:
@@ -627,12 +841,12 @@ class ZonataActionGateway:
 
         steps_path.append({"step": 8, "gate": "APPROVAL_REQUIREMENT", "status": "PASSED"})
 
-        # Step 8b: Scoped, revocable, non-transferable AuthorityGateway grant verification.
-        # Accept grant_id via dedicated envelope.authorization_contract_id (preferred, keeps
-        # envelope.parameters pure for SHA-256 approval digest binding) or parameters["grant_id"].
+        # Step 8b: Scoped, revocable, non-transferable, single-use AuthorityGateway grant verification.
+        # Accept grant_id via dedicated envelope.authorization_contract_id (ignoring legacy
+        # auto-generated 'auth_contract_*' labels from ActionEnvelope.create()) or parameters["grant_id"].
         # Governed principals executing ANY side effect (anything other than READ_INTERNAL)
         # MUST present a valid persisted grant; omitting grant_id NEVER skips this check.
-        grant_id = envelope.authorization_contract_id or (envelope.parameters or {}).get("grant_id")
+        grant_id = self._extract_grant_id(envelope)
         is_side_effect = act_class != ActionClass.READ_INTERNAL.value
         if principal_type in governed_types and is_side_effect and not grant_id:
             return self._record_and_reject(
@@ -940,8 +1154,9 @@ class ZonataActionGateway:
         # Step 15 (pre-flight): Reserve budget immediately before costed execution.
         spend_amount_cents = self._spend_amount_minor_units(envelope)
         budget_category = self._budget_category(envelope)
+        is_owner_checkout = self._is_verified_owner_saas_checkout(envelope)
         budget_reserved = False
-        if spend_amount_cents > 0:
+        if spend_amount_cents > 0 and not is_owner_checkout:
             budget_reserved = spend_budget_guard.reserve(
                 envelope.tenant_id, envelope.company_id, budget_category, spend_amount_cents
             )
@@ -950,6 +1165,16 @@ class ZonataActionGateway:
                     6, "BUDGET_EXHAUSTED",
                     f"Unable to reserve {spend_amount_cents} minor units in '{budget_category}'.",
                 )
+
+        # Step 14b: Atomically consume approval & single-use grant before execution
+        try:
+            self._consume_single_use_authorizations(envelope)
+        except Exception:
+            if budget_reserved:
+                spend_budget_guard.release(
+                    envelope.tenant_id, envelope.company_id, budget_category, spend_amount_cents
+                )
+            raise
 
         try:
             # Step 15: Execute

@@ -2562,8 +2562,12 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         elif path == "/api/approvals":
-            approvals = ApprovalPipeline.list_approvals(tenant_id)
-            self._send_json({"approvals": approvals})
+            from core.authority.approvals import approvals_manager
+            governed = approvals_manager.list_approvals(tenant_id, company_id=company_id)
+            legacy = ApprovalPipeline.list_approvals(tenant_id)
+            for item in legacy:
+                item.setdefault("kind", "legacy")
+            self._send_json({"approvals": governed + legacy, "governed": governed, "legacy": legacy})
             return
 
         elif path == "/api/knowledge":
@@ -6667,12 +6671,8 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         elif path == "/api/approvals":
-            desc = req_data.get("action_desc", "Automated system operation")
-            reason = req_data.get("reason", "Required operational step")
-            risk = req_data.get("risk_level", "MEDIUM")
-            consequence = req_data.get("consequence", "Production state change")
             companies = get_portfolio(tenant_id).list_companies()
-            cid = req_data.get("company_id") or (companies[0].company_id if companies else "")
+            cid = company_id or (companies[0].company_id if companies else "")
             if not cid or not get_portfolio(tenant_id).get_company(cid):
                 self._send_json({
                     "error": "No company is onboarded for this tenant",
@@ -6681,10 +6681,44 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 }, status=409)
                 return
 
+            # Governed ActionGateway approval request (creates action_approvals record bound to payload SHA-256)
+            if req_data.get("action_class"):
+                from core.authority.approvals import approvals_manager
+                req_actor = str((auth_context or {}).get("user_id") or (auth_context or {}).get("agent_id") or "unknown")
+                action_class = str(req_data.get("action_class") or "").strip().upper()
+                payload = req_data.get("payload") if isinstance(req_data.get("payload"), dict) else {}
+                resource = str(req_data.get("resource") or "").strip() or None
+                ttl = float(req_data.get("expires_in_seconds") or 3600.0)
+                if ttl <= 0 or ttl > 86400.0 * 30:
+                    self._send_json({"success": False, "code": "INVALID_TTL", "error": "expires_in_seconds must be between 1 and 2592000."}, status=400)
+                    return
+                approver_role = str(req_data.get("approver_role") or "OWNER").upper()
+                if action_class in ("COMMIT_SPEND", "POST_LEDGER", "CHANGE_PERMISSION", "DELETE_DATA", "LEGAL_COMMITMENT"):
+                    approver_role = "OWNER"
+                action_id = str(req_data.get("action_id") or f"act_{uuid.uuid4().hex[:12]}")
+                req = approvals_manager.create_approval_request(
+                    tenant_id=tenant_id,
+                    company_id=cid,
+                    action_id=action_id,
+                    action_class=action_class,
+                    payload=payload,
+                    requester_id=req_actor,
+                    maker_id=req_actor,
+                    approver_role=approver_role,
+                    expires_in_seconds=ttl,
+                    resource=resource,
+                )
+                self._send_json({"success": True, "kind": "governed", "request_id": req["approval_id"], **req}, status=201)
+                return
+
+            desc = req_data.get("action_desc", "Automated system operation")
+            reason = req_data.get("reason", "Required operational step")
+            risk = req_data.get("risk_level", "MEDIUM")
+            consequence = req_data.get("consequence", "Production state change")
             req = ApprovalPipeline.create_request(
                 tenant_id=tenant_id,
                 company_id=cid,
-                agent_id="agent_requester",
+                agent_id=str((auth_context or {}).get("user_id") or "agent_requester"),
                 action_desc=desc,
                 reason=reason,
                 risk_level=risk,
@@ -6698,10 +6732,90 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 return
             parts = path.strip("/").split("/")
             req_id = parts[2]
-            approved = req_data.get("approved", True)
+            raw_dec = str(req_data.get("decision") or "").upper()
+            if raw_dec in ("APPROVE", "APPROVED"):
+                approved = True
+            elif raw_dec in ("DENY", "DENIED", "REJECT", "REJECTED", "CANCEL", "CANCELLED"):
+                approved = False
+            else:
+                approved = bool(req_data.get("approved", True))
+
+            user_id = str((auth_context or {}).get("user_id") or "")
+            role = str((auth_context or {}).get("role") or "").upper()
+            ptype_raw = str((auth_context or {}).get("principal_type") or "HUMAN").upper()
+            if role in ("AGENT", "AI_EMPLOYEE", "MODEL", "EXTERNAL_AGENT", "WORKER") or ptype_raw in ("AGENT", "AI_EMPLOYEE", "MODEL"):
+                self._send_json({
+                    "success": False,
+                    "code": "RULE_15_VIOLATION",
+                    "error": "AI agents and governed principals cannot decide approvals or issue grants.",
+                }, status=403)
+                return
+
+            # Unified governed approvals (action_approvals) -> automatically issue short-lived single-use grant on APPROVE
+            if req_id.startswith("appr_"):
+                from core.authority.approvals import approvals_manager
+                from core.authority.grants import authority_gateway
+                from core.authority.types import AIApprovalError, SelfApprovalError
+
+                existing = approvals_manager.get_approval(req_id, tenant_id, company_id=company_id)
+                if not existing:
+                    self._send_json({"success": False, "code": "APPROVAL_NOT_FOUND", "error": f"Approval '{req_id}' not found."}, status=404)
+                    return
+                cid_eff = existing["company_id"]
+                try:
+                    if raw_dec in ("CANCEL", "CANCELLED"):
+                        dec = approvals_manager.cancel(
+                            req_id, tenant_id, cid_eff, actor_id=user_id,
+                            reason=str(req_data.get("reason") or "Cancelled by owner"),
+                        )
+                        self._send_json({"success": True, "kind": "governed", **dec})
+                        return
+                    if not approved:
+                        dec = approvals_manager.reject(
+                            req_id, tenant_id, cid_eff, actor_id=user_id,
+                            reason=str(req_data.get("reason") or "Declined by owner"),
+                        )
+                        self._send_json({"success": True, "kind": "governed", **dec})
+                        return
+
+                    approver_type = "OWNER" if role == "OWNER" else "HUMAN"
+                    dec = approvals_manager.approve(
+                        req_id, tenant_id, cid_eff,
+                        approver_id=user_id,
+                        approver_type=approver_type,
+                        approver_role=role,
+                        decision_reason=str(req_data.get("reason") or "Approved by owner"),
+                    )
+                    resp_body: Dict[str, Any] = {"success": True, "kind": "governed", **dec}
+                    if dec.get("status") == "APPROVED" and dec.get("resource"):
+                        grant_ttl = float(req_data.get("grant_ttl_seconds") or 300.0)
+                        if grant_ttl <= 0 or grant_ttl > 3600.0:
+                            grant_ttl = 300.0
+                        grant = authority_gateway.issue_grant(
+                            tenant_id=tenant_id,
+                            identity_id=str(dec["requester_id"]),
+                            operation=str(dec["action_class"]),
+                            resource=str(dec["resource"]),
+                            granted_by=user_id,
+                            granted_by_type=approver_type,
+                            ttl_seconds=grant_ttl,
+                            single_use=True,
+                            metadata={"approval_id": req_id},
+                        )
+                        resp_body["grant_id"] = grant.grant_id
+                        resp_body["grant_expires_at"] = grant.expires_at
+                    self._send_json(resp_body, status=200)
+                    return
+                except (SelfApprovalError, AIApprovalError) as exc:
+                    self._send_json({"success": False, "code": "APPROVAL_FORBIDDEN", "error": str(exc)}, status=403)
+                    return
+                except ValueError as exc:
+                    self._send_json({"success": False, "code": "APPROVAL_INVALID", "error": str(exc)}, status=400)
+                    return
+
             user = {
-                "user_id": (auth_context or {}).get("user_id"),
-                "role": (auth_context or {}).get("role"),
+                "user_id": user_id,
+                "role": role,
             }
             res = ApprovalPipeline.decide_request(
                 tenant_id=tenant_id,
@@ -11943,7 +12057,13 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             elif _role_up == "OWNER":
                 _bill_ptype = "OWNER"
             else:
-                _bill_ptype = "HUMAN"
+                self._send_json({
+                    "success": False,
+                    "error": "Only the workspace Owner can complete payments.",
+                    "code": "OWNER_ONLY_BILLING",
+                    "detail": "Ask your workspace Owner to complete checkout or upgrade the plan.",
+                }, status=403)
+                return
             _bill_pid = str((auth_context or {}).get("user_id") or (auth_context or {}).get("agent_id") or "")
             _bill_approval = req_data.get("approval_id")
             _bill_grant = req_data.get("grant_id")
@@ -11952,9 +12072,19 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             _bill_cid = company_id or ""
 
             if provider == "stripe":
-                existing_customer_id = str(req_data.get("customer_id") or "").strip()
-                if existing_customer_id:
-                    cust = {"success": True, "stripe_customer_id": existing_customer_id}
+                # Never trust customer_id from the browser; always use the one stored for this tenant.
+                stored_customer_id = saas_billing_engine.get_provider_customer_id(tenant_id, "stripe")
+                supplied_customer_id = str(req_data.get("customer_id") or "").strip()
+                if supplied_customer_id and supplied_customer_id != (stored_customer_id or ""):
+                    self._send_json({
+                        "success": False,
+                        "error": "Cannot override billing customer_id from request.",
+                        "code": "CUSTOMER_ID_OVERRIDE_FORBIDDEN",
+                        "detail": "Billing customer identity is bound server-side to this tenant.",
+                    }, status=403)
+                    return
+                if stored_customer_id:
+                    cust = {"success": True, "stripe_customer_id": stored_customer_id}
                 else:
                     cust = saas_billing_engine.stripe.create_customer(
                         tenant_id=tenant_id,
@@ -11976,6 +12106,10 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                             "required_env": cust.get("required_env", []),
                         }, status=_st)
                         return
+                    if cust.get("stripe_customer_id"):
+                        saas_billing_engine.set_provider_customer_id(
+                            tenant_id, str(cust["stripe_customer_id"]), "stripe"
+                        )
                 session = saas_billing_engine.stripe.create_checkout_session(
                     tenant_id=tenant_id,
                     customer_id=cust.get("stripe_customer_id"),

@@ -15,8 +15,15 @@ CREATE TABLE IF NOT EXISTS authority_grants (
     revoked_reason TEXT NOT NULL DEFAULT '',
     revoked_by TEXT NOT NULL DEFAULT '',
     revoked_at DOUBLE PRECISION,
+    used_at DOUBLE PRECISION,
+    used_by_action_id TEXT NOT NULL DEFAULT '',
+    single_use INTEGER NOT NULL DEFAULT 1,
     metadata_json TEXT NOT NULL DEFAULT '{}'
 );
+
+ALTER TABLE authority_grants ADD COLUMN IF NOT EXISTS used_at DOUBLE PRECISION;
+ALTER TABLE authority_grants ADD COLUMN IF NOT EXISTS used_by_action_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE authority_grants ADD COLUMN IF NOT EXISTS single_use INTEGER NOT NULL DEFAULT 1;
 
 CREATE INDEX IF NOT EXISTS idx_authority_grants_tenant_identity
     ON authority_grants(tenant_id, identity_id, operation, resource, revoked);
@@ -32,5 +39,18 @@ BEGIN
     ) THEN
         CREATE POLICY tenant_isolation_authority_grants ON authority_grants
             FOR ALL USING (tenant_id = current_setting('zonata.tenant_id', true));
+    END IF;
+END $$;
+
+-- Additive columns on action_approvals for atomic single-use consumption and resource binding
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = 'action_approvals'
+    ) THEN
+        ALTER TABLE action_approvals ADD COLUMN IF NOT EXISTS used_at DOUBLE PRECISION;
+        ALTER TABLE action_approvals ADD COLUMN IF NOT EXISTS used_by_action_id TEXT;
+        ALTER TABLE action_approvals ADD COLUMN IF NOT EXISTS resource TEXT;
     END IF;
 END $$;

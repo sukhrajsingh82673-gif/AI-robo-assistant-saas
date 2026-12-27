@@ -250,10 +250,12 @@
         '<h2 style="margin:0;font-size:1rem;flex:1;">Decisions waiting</h2>' +
         (waiting.length ? pill(String(waiting.length) + ' waiting', 'warn') : pill('Clear', 'good')) + '</div>' +
         (waiting.length ? waiting.slice(0, 4).map(function (item) {
+          var wid = item.id || item.approval_id || item.request_id || '';
+          var wkind = item.kind || '';
           return '<div class="ura-row"><div class="rt"><b>' + h(item.what || 'Approval requested') + '</b>' +
-            '<small>' + riskPill(item.risk_level) + ' ' + h(item.why || '') + '</small></div>' +
-            '<div class="ura-head-actions"><button class="ura-btn small" type="button" data-approve="' + h(item.approval_id) + '">Approve</button>' +
-            '<button class="ura-btn small plain" type="button" data-deny="' + h(item.approval_id) + '">Decline</button></div></div>';
+            '<small>' + riskPill(item.risk || item.risk_level) + ' ' + h(item.why || '') + '</small></div>' +
+            '<div class="ura-head-actions"><button class="ura-btn small" type="button" data-approve="' + h(wid) + '" data-appkind="' + h(wkind) + '">' + (wkind === 'governed' ? 'Approve &amp; grant' : 'Approve') + '</button>' +
+            '<button class="ura-btn small plain" type="button" data-deny="' + h(wid) + '" data-appkind="' + h(wkind) + '">Decline</button></div></div>';
         }).join('') + '<div style="margin-top:8px;"><button class="ura-btn plain small" type="button" data-go="/approvals">See all approvals ' +
           (window.Icon ? window.Icon({ name: 'arrow-right', size: 14, tone: 'muted' }) : '') + '</button></div>'
           : emptyCard('Nothing needs you', 'Routine work is running under your autonomy setting. New decisions appear here and in the bell.')) +
@@ -367,14 +369,22 @@
     });
   }
 
+  async function fetchGovernedApprovals() {
+    var data = await C.api('/api/approvals');
+    return C.toArray(data && data.governed ? data.governed : data).filter(function (a) {
+      return a.kind === 'governed' && String(a.status || 'PENDING').toUpperCase() === 'PENDING';
+    });
+  }
+
   function normalizeApproval(a) {
     return {
       raw: a,
+      kind: a.kind || 'coworker',
       id: a.approval_id || a.request_id || a.id,
-      what: a.what || a.action_desc || 'Approval requested',
-      why: a.why || a.reason || '',
-      risk: a.risk_level || 'LOW',
-      worker: a.worker || a.agent_id || '',
+      what: a.what || a.action_desc || (a.action_class ? a.action_class + (a.resource ? ' · ' + a.resource : '') : 'Approval requested'),
+      why: a.why || a.reason || (a.payload_digest ? 'Payload SHA-256: ' + String(a.payload_digest).slice(0, 16) + '…' : ''),
+      risk: a.risk_level || (a.action_class && /SPEND|DELETE|LEGAL|PERMISSION/.test(a.action_class) ? 'HIGH' : 'MEDIUM'),
+      worker: a.worker || a.requester_id || a.agent_id || '',
       when: a.created_at || a.requested_at,
       amount: a.cost_estimate_usd !== undefined ? a.cost_estimate_usd : a.amount,
       currency: a.cost_estimate_usd !== undefined ? 'USD' : (a.currency || null)
@@ -383,10 +393,12 @@
 
   async function ownerApprovals() {
     var items = await fetchCoworkerApprovals();
-    return items.map(normalizeApproval).filter(function (a) { return C.needsOwner(a); });
+    var gov = [];
+    try { gov = await fetchGovernedApprovals(); } catch (e) { gov = []; }
+    return gov.map(normalizeApproval).concat(items.map(normalizeApproval).filter(function (a) { return C.needsOwner(a); }));
   }
 
-  var approvalsState = { tab: 'waiting' };
+  var approvalsState = { tab: 'waiting', lastGrant: null };
 
   async function renderApprovals(el) {
     el.innerHTML = pageHead('Workspace', 'Approvals', 'Decisions that need the owner. Lower-risk work runs under your autonomy setting.') +
@@ -405,27 +417,39 @@
         var hist = await C.api('/api/approvals');
         var decided = C.toArray(hist).filter(function (a) { return String(a.status || '').toUpperCase() !== 'PENDING'; });
         body.innerHTML = decided.length ? '<div class="ura-card">' + decided.map(function (a) {
-          var ok = String(a.status).toUpperCase() === 'APPROVED';
-          return '<div class="ura-row"><div class="rt"><b>' + h(a.action_desc || a.request_id || 'Request') + '</b>' +
-            '<small>' + h(a.reason || '') + '</small></div>' +
-            '<div class="rmeta">' + pill(ok ? 'Approved' : 'Declined', ok ? 'good' : 'bad') +
+          var st = String(a.status || '').toUpperCase();
+          var ok = st === 'APPROVED' || st === 'USED';
+          var label = st === 'USED' ? 'Used' : (st === 'APPROVED' ? 'Approved' : 'Declined');
+          return '<div class="ura-row"><div class="rt"><b>' + h(a.action_desc || (a.action_class ? a.action_class + (a.resource ? ' · ' + a.resource : '') : a.request_id || 'Request')) + '</b>' +
+            '<small>' + h(a.reason || a.decision_reason || (a.used_by_action_id ? 'Consumed by ' + a.used_by_action_id : '')) + '</small></div>' +
+            '<div class="rmeta">' + pill(label, ok ? 'good' : 'bad') +
             '<div style="margin-top:4px;">' + h(a.decided_at ? C.timeAgo(toDate(a.decided_at)) : '') + '</div></div></div>';
         }).join('') + '</div>' : emptyCard('No history yet', 'Decided approvals appear here from the approvals ledger.');
         return;
       }
 
       var all = await fetchCoworkerApprovals();
-      var waiting = all.map(normalizeApproval).filter(function (a) { return C.needsOwner(a); });
-      var auto = all.length - waiting.length;
-      body.innerHTML = (waiting.length ? '<div class="ura-grid k2" style="align-items:start;">' + waiting.map(function (a) {
+      var gov = [];
+      try { gov = await fetchGovernedApprovals(); } catch (e) { gov = []; }
+      var waiting = gov.map(normalizeApproval).concat(all.map(normalizeApproval).filter(function (a) { return C.needsOwner(a); }));
+      var auto = all.length - all.map(normalizeApproval).filter(function (a) { return C.needsOwner(a); }).length;
+      var grantBanner = approvalsState.lastGrant ? (
+        '<div class="ura-suggest ok" style="margin-bottom:12px;">' + icon('check-circle') +
+        '<span><b>Single-use grant issued:</b> <code>' + h(approvalsState.lastGrant.grant_id) + '</code>' +
+        (approvalsState.lastGrant.resource ? ' for ' + h(approvalsState.lastGrant.resource) : '') +
+        '. Expires in about ' + Math.max(1, Math.round((approvalsState.lastGrant.grant_expires_at - Date.now() / 1000) / 60)) + ' min.</span></div>'
+      ) : '';
+      body.innerHTML = grantBanner + (waiting.length ? '<div class="ura-grid k2" style="align-items:start;">' + waiting.map(function (a) {
+        var btnLabel = a.kind === 'governed' ? 'Approve &amp; issue grant' : 'Approve';
         return '<div class="ura-card"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">' +
           riskPill(a.risk) + '<span class="ura-pill">' + h(a.worker || 'AI workforce') + '</span>' +
+          (a.kind === 'governed' ? '<span class="ura-pill">Single-use</span>' : '') +
           '<span style="margin-inline-start:auto;color:var(--ura-fg-3);font-size:11px;">' + h(a.when ? C.timeAgo(toDate(a.when)) : '') + '</span></div>' +
           '<h3 style="margin:0 0 5px;font-size:0.95rem;line-height:1.3;">' + h(a.what) + '</h3>' +
           '<p style="margin:0 0 8px;color:var(--ura-fg-2);font-size:12px;line-height:1.5;">' + h(a.why) + '</p>' +
           (a.amount !== undefined && a.amount !== null ? '<div style="margin-bottom:10px;font-size:12px;">Amount <b>' + money(a.amount, a.currency) + '</b></div>' : '') +
-          '<div class="ura-head-actions"><button class="ura-btn primary small" type="button" data-approve="' + h(a.id) + '">' + icon('check') + 'Approve</button>' +
-          '<button class="ura-btn small" type="button" data-deny="' + h(a.id) + '">' + icon('x') + 'Decline</button></div></div>';
+          '<div class="ura-head-actions"><button class="ura-btn primary small" type="button" data-approve="' + h(a.id) + '" data-appkind="' + h(a.kind) + '">' + icon('check') + btnLabel + '</button>' +
+          '<button class="ura-btn small" type="button" data-deny="' + h(a.id) + '" data-appkind="' + h(a.kind) + '">' + icon('x') + 'Decline</button></div></div>';
       }).join('') + '</div>' : emptyCard('No decisions waiting', 'Everything inside your autonomy and payment limits has been handled. New decisions appear here.')) +
         (auto > 0 ? '<div class="ura-suggest ok" style="margin-top:12px;">' + icon('info') + '<span><b>' + auto + ' lower-risk item' + (auto === 1 ? '' : 's') + '</b> did not need you under the current autonomy setting.</span></div>' : '');
     } catch (err) {
@@ -439,7 +463,20 @@
     return new Date(value);
   }
 
-  async function decideApproval(id, decision) {
+  async function decideApproval(id, decision, kind) {
+    if (kind === 'governed' || String(id || '').indexOf('appr_') === 0) {
+      var res = await C.api('/api/approvals/' + encodeURIComponent(id) + '/decide', {
+        method: 'POST',
+        body: { decision: decision, approved: decision === 'APPROVE' }
+      });
+      if (decision === 'APPROVE' && res && res.grant_id) {
+        approvalsState.lastGrant = res;
+        C.toast('Approved. Short-lived grant issued.', 'success');
+      } else {
+        C.toast(decision === 'APPROVE' ? 'Approved' : 'Declined', 'success');
+      }
+      return res;
+    }
     await C.api('/api/coworker/approvals/' + encodeURIComponent(id) + '/decide', {
       method: 'POST',
       body: { decision: decision }
@@ -845,7 +882,7 @@
     var approve = e.target.closest('[data-approve]');
     if (approve) {
       e.preventDefault();
-      decideApproval(approve.getAttribute('data-approve'), 'APPROVE').then(function () {
+      decideApproval(approve.getAttribute('data-approve'), 'APPROVE', approve.getAttribute('data-appkind')).then(function () {
         var el = document.querySelector('.view-section.active');
         if (el && el.id === 'view-approvals') paintApprovals(el);
         if (el && el.id === 'view-overview') renderOverview(el);
@@ -855,7 +892,7 @@
     var deny = e.target.closest('[data-deny]');
     if (deny) {
       e.preventDefault();
-      decideApproval(deny.getAttribute('data-deny'), 'DENY').then(function () {
+      decideApproval(deny.getAttribute('data-deny'), 'DENY', deny.getAttribute('data-appkind')).then(function () {
         var el = document.querySelector('.view-section.active');
         if (el && el.id === 'view-approvals') paintApprovals(el);
         if (el && el.id === 'view-overview') renderOverview(el);

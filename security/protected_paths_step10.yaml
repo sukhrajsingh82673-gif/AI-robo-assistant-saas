@@ -624,3 +624,4 @@ remediated_step10_paths:
 - tests/test_step6_coworker_execution.py
 - tests/test_step7_company_memory.py
 - docs/baselines/STEP1-9_BASELINE.json
+- core/ledger/kernel.py

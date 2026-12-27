@@ -298,25 +298,28 @@ class StripeBillingAdapter:
             principal_id=principal_id,
             spend_amount_minor_units=int(amount_minor_units),
         )
-        decision = action_gateway.evaluate_decision_gate(env)
-        if not decision.allowed:
-            raise ActionGatewayRejection(decision.step_number, decision.rule_id, decision.reason)
-        req = urllib.request.Request(
-            f"{self.API_BASE}{path}",
-            data=self._encode(form).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/x-www-form-urlencoded",
-                "Idempotency-Key": f"zonata-{uuid.uuid4().hex[:24]}",
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                return json.loads(resp.read().decode("utf-8") or "{}")
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", "replace")[:500]
-            raise RuntimeError(f"Stripe HTTP {exc.code}: {body}") from exc
+        def _do_stripe_http() -> Dict[str, Any]:
+            req = urllib.request.Request(
+                f"{self.API_BASE}{path}",
+                data=self._encode(form).encode("utf-8"),
+                headers={
+                    "Authorization": f"Bearer {self.api_key}",
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "Idempotency-Key": env.idempotency_key,
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    return json.loads(resp.read().decode("utf-8") or "{}")
+            except urllib.error.HTTPError as exc:
+                body = exc.read().decode("utf-8", "replace")[:500]
+                err = RuntimeError(f"Stripe HTTP {exc.code}: {body}")
+                if 400 <= exc.code < 500:
+                    setattr(err, "definitive_failure", True)
+                raise err from exc
+
+        return action_gateway.execute_governed_operation(env, _do_stripe_http)
 
     def create_customer(
         self,
@@ -541,22 +544,25 @@ class RazorpayBillingAdapter:
             principal_id=principal_id,
             spend_amount_minor_units=int(amount_minor_units),
         )
-        decision = action_gateway.evaluate_decision_gate(env)
-        if not decision.allowed:
-            raise ActionGatewayRejection(decision.step_number, decision.rule_id, decision.reason)
-        token = base64.b64encode(f"{self.key_id}:{self.key_secret}".encode("utf-8")).decode("ascii")
-        req = urllib.request.Request(
-            f"{self.API_BASE}{path}",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Authorization": f"Basic {token}", "Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                return json.loads(resp.read().decode("utf-8") or "{}")
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", "replace")[:500]
-            raise RuntimeError(f"Razorpay HTTP {exc.code}: {body}") from exc
+        def _do_rzp_http() -> Dict[str, Any]:
+            token = base64.b64encode(f"{self.key_id}:{self.key_secret}".encode("utf-8")).decode("ascii")
+            req = urllib.request.Request(
+                f"{self.API_BASE}{path}",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Authorization": f"Basic {token}", "Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    return json.loads(resp.read().decode("utf-8") or "{}")
+            except urllib.error.HTTPError as exc:
+                body = exc.read().decode("utf-8", "replace")[:500]
+                err = RuntimeError(f"Razorpay HTTP {exc.code}: {body}")
+                if 400 <= exc.code < 500:
+                    setattr(err, "definitive_failure", True)
+                raise err from exc
+
+        return action_gateway.execute_governed_operation(env, _do_rzp_http)
 
     def create_customer(
         self,
@@ -765,6 +771,42 @@ class SaasBillingEngine:
     # =========================================================================
     # 1. SUBSCRIPTION LIFECYCLE & STATE MACHINE
     # =========================================================================
+
+    def get_provider_customer_id(self, tenant_id: str, provider: str = "stripe") -> Optional[str]:
+        """Return the stored payment provider customer_id for this tenant (never from browser)."""
+        if not tenant_id:
+            return None
+        with self._lock:
+            try:
+                with db.get_connection() as conn:
+                    row = conn.execute(
+                        """
+                        SELECT provider_customer_id FROM tenant_subscriptions
+                        WHERE tenant_id = ? AND payment_provider = ?
+                          AND provider_customer_id IS NOT NULL AND provider_customer_id <> ''
+                        ORDER BY updated_at DESC LIMIT 1
+                        """,
+                        (tenant_id, provider.lower()),
+                    ).fetchone()
+                    if row and row[0]:
+                        return str(row[0])
+            except Exception as e:
+                logger.debug("Provider customer lookup note: %s", e)
+            sub = self._subscriptions.get(tenant_id)
+            if sub and sub.payment_provider == provider.lower() and sub.provider_customer_id:
+                return sub.provider_customer_id
+        return None
+
+    def set_provider_customer_id(self, tenant_id: str, customer_id: str, provider: str = "stripe") -> None:
+        """Persist the provider-issued customer_id strictly under this tenant."""
+        if not tenant_id or not customer_id:
+            return
+        with self._lock:
+            sub = self.get_or_create_subscription(tenant_id, payment_provider=provider.lower())
+            sub.payment_provider = provider.lower()
+            sub.provider_customer_id = customer_id
+            sub.updated_at = time.time()
+            self._persist_subscription(sub)
 
     def get_or_create_subscription(
         self,
