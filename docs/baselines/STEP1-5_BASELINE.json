@@ -7797,8 +7797,8 @@
     },
     "scripts/step4_scenario.py": {
       "is_symlink": false,
-      "sha256": "920094dd3724071acebd6eceedde49645eaf7de87558016491fd3e65d9249e2f",
-      "size": 16022
+      "sha256": "aebd01549e988c1b78937faa9675ecf3e696509a46e8a0997b6480cf263ca33e",
+      "size": 16069
     },
     "scripts/step5_scenario.py": {
       "is_symlink": false,
