@@ -352,8 +352,8 @@
     },
     "core/action_gateway.py": {
       "is_symlink": false,
-      "sha256": "a13f485d40eca7d5335e45d7ca5701ac5ee0dbefec555bfff499b6917fa6c0b7",
-      "size": 49651
+      "sha256": "fde14c2aeef272f0463cbf69aaab9aecc2a47ecf8ba687c57e875e247036c49c",
+      "size": 50878
     },
     "core/adapters/ports.py": {
       "is_symlink": false,
@@ -2877,8 +2877,8 @@
     },
     "core/saas_billing.py": {
       "is_symlink": false,
-      "sha256": "2b781a38a5bc1617a850fd9bd8d5b52bd282c619cafa8ab3425777b02c7447dd",
-      "size": 53827
+      "sha256": "b17581cff2c4024b4fc5931ba970b553c1f2611505b5e7c77a33e7c83b7d68d9",
+      "size": 53967
     },
     "core/sales_workforce.py": {
       "is_symlink": false,
@@ -5367,8 +5367,8 @@
     },
     "docs/reports/CAPABILITY_STATUS.md": {
       "is_symlink": false,
-      "sha256": "98b523bb586bdb1910d6d36df6518601c55dc49f43c6a64fa1f1e263d715f538",
-      "size": 3805
+      "sha256": "456f84934ce0db32deb381e86ea3c951ae071f0742d61f6b8c0aa66527e0c3c8",
+      "size": 3756
     },
     "docs/reports/CLEAN_PRODUCT_DATA_INVENTORY.md": {
       "is_symlink": false,
@@ -7787,8 +7787,8 @@
     },
     "scripts/step2_scenario.py": {
       "is_symlink": false,
-      "sha256": "c4a2408f2ddf8625f89f2e85905517007d25250332a43513fe81bd4aa092ec3f",
-      "size": 31228
+      "sha256": "a17437c4e60574ff579d72bdff41a7f9dc4667a56aba77a30861b18a9bffd81e",
+      "size": 32016
     },
     "scripts/step3_scenario.py": {
       "is_symlink": false,

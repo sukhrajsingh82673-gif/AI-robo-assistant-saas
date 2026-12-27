@@ -275,12 +275,33 @@ def _run_scenario_stages(run_id: str, tenant_id: str, company_id: str, scorecard
         currency="USD",
         memo="AP Liability",
     )
+    je_payload = {"entry_id": je_id, "amount_minor_units": 100000}
+    je_approval = approvals_manager.create_approval_request(
+        tenant_id=tenant_id,
+        company_id=company_id,
+        action_id=f"journal:{je_id}",
+        action_class=ActionClass.POST_LEDGER.value,
+        payload=je_payload,
+        requester_id="usr_seed",
+        maker_id="usr_seed",
+        approver_role="MANAGER",
+    )
+    approvals_manager.approve(
+        approval_id=je_approval["approval_id"],
+        tenant_id=tenant_id,
+        company_id=company_id,
+        approver_id="usr_owner",
+        approver_type=PrincipalType.HUMAN.value,
+        approver_role="MANAGER",
+        decision_reason="Qualification journal entry approved by owner",
+    )
     kernel.post_journal_entry(
         tenant_id=tenant_id,
         company_id=company_id,
         entry_id=je_id,
         principal_id="usr_seed",
         principal_grade="G5",
+        approval_id=je_approval["approval_id"],
     )
 
     # Seed historical completed work tasks with duration data: 40.0, 36.0, 38.0 days

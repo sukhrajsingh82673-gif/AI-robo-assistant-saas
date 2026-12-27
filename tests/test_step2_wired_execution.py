@@ -123,6 +123,22 @@ def test_action_gateway_enforces_grants_policy_and_new_killswitch_scopes() -> No
     res_new = action_gateway.evaluate_decision_gate(env_new)
     assert res_new.allowed is False and res_new.rule_id == "POLICY_SANDBOX_ONLY"
 
+    # 6a. PolicyEngineV2 REDACT decision fails closed instead of bypassing
+    env_redact = _make_env(
+        intent="forward", target="doc_2",
+        parameters={"data_sensitivities": ["SSN"]},
+    )
+    res_redact = action_gateway.evaluate_decision_gate(env_redact)
+    assert res_redact.allowed is False and res_redact.rule_id == "POLICY_REDACT"
+
+    # 6b. Governed principals cannot self-assert OWNER/SECURITY_ADMIN via parameters
+    env_spoof = _make_env(
+        intent="read restricted", target="doc_hr",
+        parameters={"data_classification": "HIGHLY_RESTRICTED", "roles": ["OWNER"]},
+    )
+    res_spoof = action_gateway.evaluate_decision_gate(env_spoof)
+    assert res_spoof.allowed is False and res_spoof.rule_id == "POLICY_DENY"
+
     # 7. FINANCE kill switch halts spend action through ActionGateway
     ks = KillSwitchMatrix(tenant_id=tid)
     sid = ks.activate(KillSwitchLevel.FINANCE, "*", "freeze spend", activated_by="HUMAN_OWNER")
@@ -135,6 +151,24 @@ def test_action_gateway_enforces_grants_policy_and_new_killswitch_scopes() -> No
         assert res_fin.allowed is False and res_fin.rule_id == "KILL_SWITCH_ACTIVE"
     finally:
         ks.deactivate(sid, deactivated_by="HUMAN_OWNER")
+
+    # 8. SESSION, EXECUTION, DOMAIN, and TOOL kill switches are enforced
+    scope_cases = [
+        ("SESSION", "sess_1", "session_id"),
+        ("EXECUTION", "exec_1", "execution_id"),
+        ("DOMAIN", "example.com", "domain"),
+        ("TOOL", "tool_1", "tool_id"),
+    ]
+    for level_name, target_id, param_name in scope_cases:
+        scope_sid = ks.activate(level_name, target_id, f"halt {level_name}", activated_by="HUMAN_OWNER")
+        try:
+            env_scope = _make_env(parameters={param_name: target_id})
+            res_scope = action_gateway.evaluate_decision_gate(env_scope)
+            assert res_scope.allowed is False and res_scope.rule_id == "KILL_SWITCH_ACTIVE", (
+                f"{level_name} kill switch was not enforced"
+            )
+        finally:
+            ks.deactivate(scope_sid, deactivated_by="HUMAN_OWNER")
 
 
 def test_migrated_billing_and_github_paths_obey_killswitch_before_urlopen(
@@ -163,6 +197,13 @@ def test_migrated_billing_and_github_paths_obey_killswitch_before_urlopen(
             RazorpayBillingAdapter(key_id="rzp_test_dummy", key_secret="sec")._post("/customers", {"email": "a@b.c"}, tenant_id=tid)
         with pytest.raises(KillSwitchEngagedException):
             _gh_request("POST", "/repos/org/repo/pulls", "ghp_dummy", {"title": "x"}, tenant_id=tid)
+
+        stripe = StripeBillingAdapter(api_key="sk_test_dummy")
+        razorpay = RazorpayBillingAdapter(key_id="rzp_test_dummy", key_secret="sec")
+        assert stripe.create_customer(tid, "a@b.c")["success"] is False
+        assert stripe.sync_metered_usage("si_1", 1, tenant_id=tid)["success"] is False
+        assert razorpay.create_customer(tid, "a@b.c")["success"] is False
+        assert razorpay.create_order(10.0, tid, "rcpt_1")["success"] is False
         assert called["count"] == 0
     finally:
         ks.deactivate(sid_fin, deactivated_by="HUMAN_OWNER")

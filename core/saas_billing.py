@@ -281,7 +281,7 @@ class StripeBillingAdapter:
                 "email": email,
                 "name": company_name,
                 "metadata[tenant_id]": tenant_id,
-            })
+            }, tenant_id=tenant_id)
         except Exception as exc:
             logger.error("STRIPE: create_customer failed: %s", exc)
             return {"success": False, "code": "PROVIDER_ERROR", "provider": "stripe",
@@ -322,7 +322,7 @@ class StripeBillingAdapter:
                 "line_items[0][price_data][product_data][name]": f"ZONATA {tier.title()} plan",
                 "line_items[0][price_data][recurring][interval]": "month",
                 "metadata[tenant_id]": tenant_id,
-            })
+            }, tenant_id=tenant_id)
         except Exception as exc:
             logger.error("STRIPE: checkout session failed: %s", exc)
             return {"success": False, "code": "PROVIDER_ERROR", "provider": "stripe",
@@ -334,14 +334,14 @@ class StripeBillingAdapter:
             "provider": "stripe",
         }
 
-    def sync_metered_usage(self, stripe_subscription_item_id: str, quantity: int) -> Dict[str, Any]:
+    def sync_metered_usage(self, stripe_subscription_item_id: str, quantity: int, *, tenant_id: str = "tnt_primary") -> Dict[str, Any]:
         if not self.is_configured():
             return {"success": False, "code": "NOT_CONFIGURED", "provider": "stripe"}
         try:
             body = self._post(f"/subscription_items/{stripe_subscription_item_id}/usage_records", {
                 "quantity": int(quantity),
                 "action": "set",
-            })
+            }, tenant_id=tenant_id)
         except Exception as exc:
             return {"success": False, "code": "PROVIDER_ERROR", "detail": str(exc)[:400]}
         return {"success": True, "quantity": quantity, "provider": "stripe", "raw_id": body.get("id")}
@@ -430,7 +430,7 @@ class RazorpayBillingAdapter:
                 "email": email,
                 "notes": {"tenant_id": tenant_id},
                 "fail_existing": "0",
-            })
+            }, tenant_id=tenant_id)
         except Exception as exc:
             logger.error("RAZORPAY: create_customer failed: %s", exc)
             return {"success": False, "code": "PROVIDER_ERROR", "provider": "razorpay",
@@ -457,7 +457,7 @@ class RazorpayBillingAdapter:
                 "currency": "INR",
                 "receipt": receipt[:40],
                 "notes": {"tenant_id": tenant_id},
-            })
+            }, tenant_id=tenant_id)
         except Exception as exc:
             logger.error("RAZORPAY: create_order failed: %s", exc)
             return {"success": False, "code": "PROVIDER_ERROR", "provider": "razorpay",

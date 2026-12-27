@@ -117,6 +117,11 @@ class ZonataActionGateway:
         # ---------------------------------------------------------------------
         # Step 1: Kill switch check
         # ---------------------------------------------------------------------
+        ks_params = envelope.parameters or {}
+        ks_session_id = str(ks_params.get("session_id") or "")
+        ks_execution_id = str(ks_params.get("execution_id") or "")
+        ks_domain = str(ks_params.get("domain") or "")
+        ks_tool_id = str(ks_params.get("tool_id") or envelope.capability_id or "")
         try:
             with db.get_connection() as conn:
                 cur = conn.cursor()
@@ -134,7 +139,11 @@ class ZonataActionGateway:
                         (level = 'MODEL_PROVIDER' AND (target_id = ? OR target_id = '*')) OR
                         (level = 'FINANCE' AND ? = 1) OR
                         (level = 'BROWSER_TERMINAL' AND ? = 1) OR
-                        (level = 'EXTERNAL_COMMUNICATION' AND ? = 1)
+                        (level = 'EXTERNAL_COMMUNICATION' AND ? = 1) OR
+                        (level = 'SESSION' AND ? <> '' AND (target_id = ? OR target_id = '*')) OR
+                        (level = 'EXECUTION' AND ? <> '' AND (target_id = ? OR target_id = '*')) OR
+                        (level = 'DOMAIN' AND ? <> '' AND (target_id = ? OR target_id = '*')) OR
+                        (level = 'TOOL' AND ? <> '' AND (target_id = ? OR target_id = '*'))
                     )
                     LIMIT 1
                     """,
@@ -143,15 +152,19 @@ class ZonataActionGateway:
                         envelope.company_id,
                         envelope.agent_id,
                         envelope.principal_id or envelope.agent_id,
-                        (envelope.parameters or {}).get("mission_id") or envelope.mission_id or "",
-                        (envelope.parameters or {}).get("integration_id") or "",
-                        (envelope.parameters or {}).get("model_provider") or "",
+                        ks_params.get("mission_id") or envelope.mission_id or "",
+                        ks_params.get("integration_id") or "",
+                        ks_params.get("model_provider") or "",
                         1 if (
                             self._spend_amount_minor_units(envelope) > 0
                             or (envelope.action_class or "") in ("COMMIT_SPEND", "POST_LEDGER", "FINANCIAL_TRANSFER")
                         ) else 0,
                         1 if (envelope.action_class or "").startswith(("BROWSER", "TERMINAL", "HOST")) else 0,
                         1 if (envelope.action_class or "") in ("SEND_EXTERNAL", "EXTERNAL_COMMUNICATION") else 0,
+                        ks_session_id, ks_session_id,
+                        ks_execution_id, ks_execution_id,
+                        ks_domain, ks_domain,
+                        ks_tool_id, ks_tool_id,
                     ),
                 )
                 ks_row = cur.fetchone()
@@ -391,10 +404,16 @@ class ZonataActionGateway:
         try:
             from core.policy_engine_v2 import PolicyContext, PolicyDecision, policy_engine_v2
             params = envelope.parameters or {}
+            requester_roles = list(params.get("roles") or [])
+            if principal_type in governed_types:
+                requester_roles = [
+                    r for r in requester_roles
+                    if str(r).upper() not in ("OWNER", "SECURITY_ADMIN")
+                ]
             p_res = policy_engine_v2.evaluate(PolicyContext(
                 requester_id=principal_id,
                 requester_type=principal_type,
-                requester_roles=list(params.get("roles") or []),
+                requester_roles=requester_roles,
                 requester_departments=list(params.get("departments") or []),
                 tenant_id=envelope.tenant_id,
                 company_id=envelope.company_id,
@@ -411,7 +430,12 @@ class ZonataActionGateway:
                 requested_spend_usd=spend_usd,
                 employee_remaining_budget_usd=float(params.get("remaining_budget_usd", 1_000_000.0)),
             ))
-            if p_res.decision in (PolicyDecision.DENY, PolicyDecision.ESCALATE, PolicyDecision.SANDBOX_ONLY):
+            if p_res.decision in (
+                PolicyDecision.DENY,
+                PolicyDecision.ESCALATE,
+                PolicyDecision.SANDBOX_ONLY,
+                PolicyDecision.REDACT,
+            ):
                 return self._record_and_reject(
                     decision_id, envelope, step=5, rule_id=f"POLICY_{p_res.decision}",
                     reason="; ".join(p_res.reasons), steps_path=steps_path,

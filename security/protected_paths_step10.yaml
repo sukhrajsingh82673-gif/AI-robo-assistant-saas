@@ -573,6 +573,7 @@ remediated_step10_paths:
 - migrations/pg/0050_step2_authority_grants.down.sql
 - migrations/common/0050_step2_authority_grants.sql
 - tests/test_step2_wired_execution.py
+- docs/baseline/PR75_94_WIRING_AUDIT.md
 - core/saas_billing.py
 - core/agent_factory_runtime.py
 - core/approval_binder.py
