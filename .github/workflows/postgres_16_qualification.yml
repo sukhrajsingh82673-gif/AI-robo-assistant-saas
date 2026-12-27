@@ -181,3 +181,99 @@ jobs:
           name: postgres16-qualification-evidence
           path: storage/evidence/test_accounting_summary.json
           retention-days: 30
+
+  full_pytest_linux_pg16:
+    name: "Full Pytest Suite (Linux + PostgreSQL 16)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    services:
+      postgres16:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: zonata_full_suite
+          POSTGRES_USER: zonata_test_user
+          POSTGRES_PASSWORD: disposable_ci_password_498273
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U zonata_test_user -d zonata_full_suite"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout Source Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12 Runtime
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install Application & Test Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          fi
+          pip install pytest pyyaml
+
+      - name: Prepare PostgreSQL 16 Schema & Migration 0050
+        env:
+          DATABASE_URL: postgresql://zonata_test_user:disposable_ci_password_498273@localhost:5432/zonata_full_suite
+          APP_ENV: staging
+          ZONATA_DB_DIALECT: postgresql
+        run: |
+          python3 -c "
+          from core.db import db
+          from core.controlled_migration_engine import ControlledMigrationEngine
+          db.verify_readiness()
+          db._init_db()
+          ControlledMigrationEngine().apply_pending_migrations()
+          print('PG16 schema ready for full suite.')
+          "
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0050_step2_authority_grants.sql
+
+      - name: Run FULL Pytest Suite (SQLite isolated + live PG16 available)
+        env:
+          ZONATA_TEST_MODE: "1"
+          ZONATA_DB_DIALECT: sqlite
+          ZONATA_AUTH_SECRET: ci_disposable_auth_secret_0123456789abcdef
+          PG16_TEST_DATABASE_URL: postgresql://zonata_test_user:disposable_ci_password_498273@localhost:5432/zonata_full_suite
+        run: |
+          set -o pipefail
+          python3 -m pytest -ra --tb=short --junitxml=full_pytest_sqlite.xml tests/ 2>&1 | tee full_pytest_sqlite.log
+
+      - name: Print Every Skip Reason from Full Suite
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET, pathlib
+          p = pathlib.Path("full_pytest_sqlite.xml")
+          if not p.exists():
+              print("No JUnit XML produced.")
+              raise SystemExit(0)
+          tree = ET.parse(p)
+          skips = []
+          for tc in tree.findall(".//testcase"):
+              sk = tc.find("skipped")
+              if sk is not None:
+                  skips.append((tc.attrib.get("classname", ""), tc.attrib.get("name", ""), sk.attrib.get("message", "")))
+          print(f"TOTAL_SKIPS={len(skips)}")
+          for cls, name, msg in skips:
+              print(f"SKIP: {cls}::{name} -- {msg}")
+          PY
+
+      - name: Upload Full Suite Logs & JUnit XML
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-pytest-linux-pg16
+          path: |
+            full_pytest_sqlite.log
+            full_pytest_sqlite.xml
+          retention-days: 14
