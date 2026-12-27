@@ -457,11 +457,26 @@ class LedgerKernel:
                     f"Journal entry {entry_id} currency leg '{curr}' has zero total amount"
                 )
 
-        # Authority & ActionGateway evaluation (OpenCode Step 2C, Acceptance 11)
+        def _commit_posting() -> float:
+            posted_ts = time.time()
+            with db.get_connection() as conn:
+                cur = conn.cursor()
+                cur.execute(
+                    """
+                    UPDATE journal_entries
+                    SET status = 'POSTED', posted_at = ?
+                    WHERE entry_id = ? AND status = 'DRAFT'
+                    """,
+                    (_db_timestamp(posted_ts), entry_id),
+                )
+                conn.commit()
+            return posted_ts
+
+        # Authority & ActionGateway evaluation (atomic single-use approval & grant via execute_governed_operation)
         total_minor_units = sum(t["debits"] for t in currency_totals.values())
         if principal_id or principal_grade or (total_minor_units > 100_000 and principal_grade is not None):
             from core.action_envelope import ActionEnvelope
-            from core.action_gateway import action_gateway
+            from core.action_gateway import ActionGatewayRejection, action_gateway
             env = ActionEnvelope.create(
                 tenant_id=tenant_id,
                 company_id=company_id,
@@ -480,24 +495,14 @@ class LedgerKernel:
                 approval_id=approval_id,
                 authorization_contract_id=grant_id,
             )
-            decision = action_gateway.evaluate_decision_gate(env)
-            if not decision.allowed:
+            try:
+                now = action_gateway.execute_governed_operation(env, _commit_posting)
+            except ActionGatewayRejection as exc:
                 raise LedgerError(
-                    f"Ledger posting rejected by ActionGateway at Step {decision.step_number} [{decision.rule_id}]: {decision.reason}"
-                )
-
-        now = time.time()
-        with db.get_connection() as conn:
-            cur = conn.cursor()
-            cur.execute(
-                """
-                UPDATE journal_entries
-                SET status = 'POSTED', posted_at = ?
-                WHERE entry_id = ? AND status = 'DRAFT'
-                """,
-                (_db_timestamp(now), entry_id),
-            )
-            conn.commit()
+                    f"Ledger posting rejected by ActionGateway at Step {exc.step} [{exc.rule}]: {exc.message}"
+                ) from exc
+        else:
+            now = _commit_posting()
 
         entry["status"] = JournalEntryStatus.POSTED
         entry["posted_at"] = now

@@ -638,6 +638,13 @@ remediated_step5_paths:
 - tests/test_step6_coworker_execution.py
 - tests/test_step7_company_memory.py
 - core/simulation_fixtures.py
+- core/adk/tool_wrapper.py
+- core/tools/builtins/email_tools.py
+- core/tools/builtins/ledger_tools.py
+- migrations/common/0051_step2_action_permissions.sql
+- migrations/pg/0051_step2_action_permissions.down.sql
+- migrations/pg/0051_step2_action_permissions.sql
+- tests/test_step2_pr2_safe_agent_execution.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

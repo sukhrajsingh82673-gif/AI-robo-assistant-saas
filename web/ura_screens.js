@@ -377,17 +377,23 @@
   }
 
   function normalizeApproval(a) {
+    var amt = a.summary_amount_minor_units !== undefined && a.summary_amount_minor_units !== null
+      ? (Number(a.summary_amount_minor_units) / 100)
+      : (a.cost_estimate_usd !== undefined ? a.cost_estimate_usd : a.amount);
+    var cur = a.summary_currency || (a.cost_estimate_usd !== undefined ? 'USD' : (a.currency || null));
+    var toWhom = a.summary_to_whom || a.resource || a.target || '';
     return {
       raw: a,
       kind: a.kind || 'coworker',
       id: a.approval_id || a.request_id || a.id,
-      what: a.what || a.action_desc || (a.action_class ? a.action_class + (a.resource ? ' · ' + a.resource : '') : 'Approval requested'),
+      what: a.summary_what || a.what || a.action_desc || (a.action_class ? a.action_class + (a.resource ? ' · ' + a.resource : '') : 'Approval requested'),
+      toWhom: toWhom,
       why: a.why || a.reason || (a.payload_digest ? 'Payload SHA-256: ' + String(a.payload_digest).slice(0, 16) + '…' : ''),
       risk: a.risk_level || (a.action_class && /SPEND|DELETE|LEGAL|PERMISSION/.test(a.action_class) ? 'HIGH' : 'MEDIUM'),
       worker: a.worker || a.requester_id || a.agent_id || '',
       when: a.created_at || a.requested_at,
-      amount: a.cost_estimate_usd !== undefined ? a.cost_estimate_usd : a.amount,
-      currency: a.cost_estimate_usd !== undefined ? 'USD' : (a.currency || null)
+      amount: amt,
+      currency: cur
     };
   }
 
@@ -446,8 +452,12 @@
           (a.kind === 'governed' ? '<span class="ura-pill">Single-use</span>' : '') +
           '<span style="margin-inline-start:auto;color:var(--ura-fg-3);font-size:11px;">' + h(a.when ? C.timeAgo(toDate(a.when)) : '') + '</span></div>' +
           '<h3 style="margin:0 0 5px;font-size:0.95rem;line-height:1.3;">' + h(a.what) + '</h3>' +
-          '<p style="margin:0 0 8px;color:var(--ura-fg-2);font-size:12px;line-height:1.5;">' + h(a.why) + '</p>' +
-          (a.amount !== undefined && a.amount !== null ? '<div style="margin-bottom:10px;font-size:12px;">Amount <b>' + money(a.amount, a.currency) + '</b></div>' : '') +
+          '<div style="display:grid;gap:3px;margin:0 0 8px;font-size:12px;color:var(--ura-fg-2);">' +
+            '<div><b>What:</b> ' + h(a.what) + '</div>' +
+            (a.toWhom ? '<div><b>To whom:</b> ' + h(a.toWhom) + '</div>' : '') +
+            '<div><b>How much:</b> ' + (a.amount !== undefined && a.amount !== null && Number(a.amount) > 0 ? money(a.amount, a.currency) : 'No money') + '</div>' +
+          '</div>' +
+          '<p style="margin:0 0 10px;color:var(--ura-fg-3);font-size:11px;line-height:1.5;">' + h(a.why) + '</p>' +
           '<div class="ura-head-actions"><button class="ura-btn primary small" type="button" data-approve="' + h(a.id) + '" data-appkind="' + h(a.kind) + '">' + icon('check') + btnLabel + '</button>' +
           '<button class="ura-btn small" type="button" data-deny="' + h(a.id) + '" data-appkind="' + h(a.kind) + '">' + icon('x') + 'Decline</button></div></div>';
       }).join('') + '</div>' : emptyCard('No decisions waiting', 'Everything inside your autonomy and payment limits has been handled. New decisions appear here.')) +

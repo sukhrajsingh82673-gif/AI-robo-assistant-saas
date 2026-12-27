@@ -193,6 +193,8 @@ class LangGraphRuntimeAdapter(AgentRuntimePort):
                             act_class_str = act_class_val.value
                         else:
                             act_class_str = str(act_class_val)
+                        from core.action_gateway import ActionGatewayRejection
+                        _clean_args = {k: v for k, v in tool_args.items() if k not in ("approval_id", "grant_id")} if isinstance(tool_args, dict) else tool_args
                         action_env = ActionEnvelope.create(
                             tenant_id=tenant_id,
                             company_id=company_id,
@@ -200,20 +202,27 @@ class LangGraphRuntimeAdapter(AgentRuntimePort):
                             capability_id=getattr(tool, "required_capability", "database"),
                             target=requested_tool,
                             intent=f"Execute tool {requested_tool}",
-                            parameters=tool_args,
+                            parameters=_clean_args,
                             action_class=act_class_str,
                             idempotency_key=tool_idem_key,
+                            approval_id=tool_args.get("approval_id") if isinstance(tool_args, dict) else None,
+                            authorization_contract_id=tool_args.get("grant_id") if isinstance(tool_args, dict) else None,
                         )
-                        dec = action_gateway.evaluate_decision_gate(action_env)
-                        if dec.allowed:
-                            tool_out = tool_registry.execute(
-                                name=requested_tool,
-                                tenant_id=tenant_id,
-                                company_id=company_id,
-                                principal_id=actor_id,
-                                arguments=tool_args,
-                                idempotency_key=tool_idem_key,
+                        try:
+                            tool_out = action_gateway.execute_governed_operation(
+                                action_env,
+                                lambda: tool_registry.execute(
+                                    name=requested_tool,
+                                    tenant_id=tenant_id,
+                                    company_id=company_id,
+                                    principal_id=actor_id,
+                                    arguments=tool_args,
+                                    idempotency_key=tool_idem_key,
+                                ),
                             )
+                        except ActionGatewayRejection:
+                            tool_out = None
+                        if tool_out is not None:
                             state.tool_outputs[requested_tool] = tool_out
                             state.record_idempotency_key(idem_key)
                             state.record_idempotency_key(tool_idem_key)

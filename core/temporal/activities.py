@@ -100,7 +100,10 @@ class TemporalActivities:
             else str(tool.required_action_class)
         )
 
-        # Build constitutional envelope
+        from core.action_gateway import ActionGatewayRejection
+
+        # Build constitutional envelope (keep approval_id/grant_id out of SHA-256 bound parameters)
+        _clean_params = {k: v for k, v in tool_args.items() if k not in ("approval_id", "grant_id")} if isinstance(tool_args, dict) else tool_args
         envelope = ActionEnvelope.create(
             tenant_id=tenant_id,
             company_id=company_id,
@@ -108,27 +111,30 @@ class TemporalActivities:
             capability_id=getattr(tool, "required_capability", "database"),
             target=tool_name,
             intent=f"Temporal activity execute {tool_name}",
-            parameters=tool_args,
+            parameters=_clean_params,
             action_class=resolved_act_class,
             idempotency_key=idempotency_key,
+            approval_id=tool_args.get("approval_id") if isinstance(tool_args, dict) else None,
+            authorization_contract_id=tool_args.get("grant_id") if isinstance(tool_args, dict) else None,
         )
 
-        # Policy Gate Evaluation
-        decision = action_gateway.evaluate_decision_gate(envelope)
-        if not decision.allowed:
-            raise NonRetryableActivityError(
-                f"ActionGateway rejected activity: {decision.rule_id} - {decision.reason}"
+        # Atomic single-use Policy Gate + Execution through sovereign ToolRegistry
+        try:
+            result = action_gateway.execute_governed_operation(
+                envelope,
+                lambda: tool_registry.execute(
+                    name=tool_name,
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    principal_id=actor_id,
+                    arguments=tool_args,
+                    idempotency_key=idempotency_key,
+                ),
             )
-
-        # Execution through sovereign ToolRegistry
-        result = tool_registry.execute(
-            name=tool_name,
-            tenant_id=tenant_id,
-            company_id=company_id,
-            principal_id=actor_id,
-            arguments=tool_args,
-            idempotency_key=idempotency_key,
-        )
+        except ActionGatewayRejection as exc:
+            raise NonRetryableActivityError(
+                f"ActionGateway rejected activity: {exc.rule} - {exc.message}"
+            ) from exc
 
         outcome = {
             "tool": tool_name,

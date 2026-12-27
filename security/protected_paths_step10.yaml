@@ -626,3 +626,10 @@ remediated_step10_paths:
 - docs/baselines/STEP1-9_BASELINE.json
 - core/ledger/kernel.py
 - core/simulation_fixtures.py
+- core/adk/tool_wrapper.py
+- core/tools/builtins/email_tools.py
+- core/tools/builtins/ledger_tools.py
+- migrations/common/0051_step2_action_permissions.sql
+- migrations/pg/0051_step2_action_permissions.down.sql
+- migrations/pg/0051_step2_action_permissions.sql
+- tests/test_step2_pr2_safe_agent_execution.py

@@ -282,20 +282,19 @@ class LocalAgentRuntimeAdapter(AgentRuntimePort):
                     idempotency_key=f"{idem_key}_{requested_tool}",
                 )
                 try:
-                    action_decision = action_gateway.evaluate_decision_gate(action_env)
-                    if action_decision.allowed:
-                        tool_res = _tool_registry().execute(
+                    tool_res = action_gateway.execute_governed_operation(
+                        action_env,
+                        lambda: _tool_registry().execute(
                             name=requested_tool,
                             tenant_id=context.tenant_id,
                             company_id=context.company_id,
                             principal_id=context.actor_id,
                             arguments=tool_args,
                             idempotency_key=f"{idem_key}_{requested_tool}",
-                        )
-                        tool_output = {"tool": requested_tool, "result": tool_res}
-                        tool_calls_executed.append(tool_output)
-                    else:
-                        tool_output = {"tool": requested_tool, "error": f"ActionGateway rejected tool execution: {action_decision.reason}"}
+                        ),
+                    )
+                    tool_output = {"tool": requested_tool, "result": tool_res}
+                    tool_calls_executed.append(tool_output)
                 except Exception as e:
                     tool_output = {"tool": requested_tool, "error": str(e)}
 

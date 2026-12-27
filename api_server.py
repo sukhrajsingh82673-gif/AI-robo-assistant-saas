@@ -2570,6 +2570,12 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             self._send_json({"approvals": governed + legacy, "governed": governed, "legacy": legacy})
             return
 
+        elif path == "/api/authority/permissions":
+            from core.authority.autonomy_ladder_v2 import action_autonomy_registry
+            policies = action_autonomy_registry.list_policies(tenant_id, company_id)
+            self._send_json({"policies": policies, "company_id": company_id})
+            return
+
         elif path == "/api/knowledge":
             companies = get_portfolio(tenant_id).list_companies()
             cid = companies[0].company_id if companies else ""
@@ -6668,6 +6674,226 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 "department": contract.department,
                 "authority_ceiling": "AUTOMATIC_IDEMPOTENT"
             })
+            return
+
+        elif path == "/api/authority/permissions":
+            from core.authority.autonomy_ladder_v2 import action_autonomy_registry
+            from core.authority.types import Rule15Violation
+            _role_up = str((auth_context or {}).get("role") or "").upper()
+            _ptype_raw = str((auth_context or {}).get("principal_type") or "HUMAN").upper()
+            if _ptype_raw in ("AGENT", "AI_EMPLOYEE", "MODEL") or _role_up != "OWNER":
+                self._send_json({
+                    "success": False,
+                    "code": "OWNER_ONLY_PERMISSIONS",
+                    "error": "Only the workspace Owner may change action permission levels or daily limits.",
+                }, status=403)
+                return
+            try:
+                pol = action_autonomy_registry.set_policy(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    action_class=str(req_data.get("action_class") or ""),
+                    mode=str(req_data.get("mode") or "ASK_OWNER"),
+                    daily_limit=req_data.get("daily_limit"),
+                    enabled=bool(req_data.get("enabled", True)),
+                    actor_id=str((auth_context or {}).get("user_id") or ""),
+                    actor_type="OWNER",
+                )
+                self._send_json({"success": True, "policy": pol}, status=200)
+            except Rule15Violation as exc:
+                self._send_json({"success": False, "code": "RULE_15_VIOLATION", "error": str(exc)}, status=403)
+            except ValueError as exc:
+                self._send_json({"success": False, "code": "PERMISSION_INVALID", "error": str(exc)}, status=400)
+            return
+
+        elif path == "/api/agent/email/draft":
+            import hashlib as _hl
+            from core.authority.approvals import approvals_manager
+            to_raw = req_data.get("to") or []
+            to_list = [str(x).strip() for x in (to_raw if isinstance(to_raw, list) else [to_raw]) if str(x).strip()]
+            subject = str(req_data.get("subject") or "").strip()
+            body_text = str(req_data.get("body") or "")
+            from_addr = str(req_data.get("from_addr") or "").strip()
+            if not to_list or not subject:
+                self._send_json({"success": False, "code": "INVALID_EMAIL_DRAFT", "error": "Recipient 'to' and 'subject' are required."}, status=400)
+                return
+            body_sha = _hl.sha256(body_text.encode("utf-8")).hexdigest()
+            req_actor = str((auth_context or {}).get("user_id") or (auth_context or {}).get("agent_id") or "agent")
+            resource = f"email:{','.join(to_list)}"
+            payload_bound = {"to": to_list, "subject": subject, "body_sha256": body_sha}
+            appr = approvals_manager.create_approval_request(
+                tenant_id=tenant_id,
+                company_id=company_id,
+                action_id=f"act_email_{uuid.uuid4().hex[:12]}",
+                action_class="SEND_EXTERNAL_MESSAGE",
+                payload=payload_bound,
+                requester_id=req_actor,
+                maker_id=req_actor,
+                approver_role="OWNER",
+                resource=resource,
+            )
+            draft_id = f"drf_{uuid.uuid4().hex[:14]}"
+            now_ts = time.time()
+            with db.get_connection() as conn:
+                if not db.is_postgresql():
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS email_drafts (
+                            draft_id TEXT PRIMARY KEY,
+                            tenant_id TEXT NOT NULL,
+                            company_id TEXT NOT NULL,
+                            approval_id TEXT NOT NULL,
+                            requester_id TEXT NOT NULL,
+                            to_json TEXT NOT NULL,
+                            subject TEXT NOT NULL,
+                            body TEXT NOT NULL,
+                            body_sha256 TEXT NOT NULL,
+                            from_addr TEXT NOT NULL DEFAULT '',
+                            status TEXT NOT NULL DEFAULT 'DRAFT',
+                            message_id TEXT,
+                            sent_at DOUBLE PRECISION,
+                            created_at DOUBLE PRECISION NOT NULL
+                        )
+                    """)
+                conn.execute(
+                    """
+                    INSERT INTO email_drafts (
+                        draft_id, tenant_id, company_id, approval_id, requester_id,
+                        to_json, subject, body, body_sha256, from_addr, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?)
+                    """,
+                    (
+                        draft_id, tenant_id, company_id, appr["approval_id"], req_actor,
+                        json.dumps(to_list), subject, body_text, body_sha, from_addr, now_ts,
+                    ),
+                )
+                conn.commit()
+            self._send_json({
+                "success": True,
+                "draft_id": draft_id,
+                "approval_id": appr["approval_id"],
+                "status": "DRAFT",
+                "resource": resource,
+                "summary_what": appr.get("summary_what"),
+                "summary_to_whom": appr.get("summary_to_whom"),
+                "summary_amount_minor_units": appr.get("summary_amount_minor_units"),
+                "summary_currency": appr.get("summary_currency"),
+                "emails_sent": 0,
+            }, status=201)
+            return
+
+        elif path == "/api/agent/email/send":
+            from core.action_gateway import ActionGatewayRejection
+            from core.tools.builtins.email_tools import EmailSendInput, EmailSendTool
+            draft_id = str(req_data.get("draft_id") or "").strip()
+            if not draft_id:
+                self._send_json({"success": False, "code": "MISSING_DRAFT_ID", "error": "draft_id is required."}, status=400)
+                return
+            with db.get_connection() as conn:
+                if not db.is_postgresql():
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS email_drafts (
+                            draft_id TEXT PRIMARY KEY,
+                            tenant_id TEXT NOT NULL,
+                            company_id TEXT NOT NULL,
+                            approval_id TEXT NOT NULL,
+                            requester_id TEXT NOT NULL,
+                            to_json TEXT NOT NULL,
+                            subject TEXT NOT NULL,
+                            body TEXT NOT NULL,
+                            body_sha256 TEXT NOT NULL,
+                            from_addr TEXT NOT NULL DEFAULT '',
+                            status TEXT NOT NULL DEFAULT 'DRAFT',
+                            message_id TEXT,
+                            sent_at DOUBLE PRECISION,
+                            created_at DOUBLE PRECISION NOT NULL
+                        )
+                    """)
+                row = conn.execute(
+                    """
+                    SELECT to_json, subject, body, from_addr, status
+                    FROM email_drafts
+                    WHERE draft_id = ? AND tenant_id = ? AND company_id = ?
+                    """,
+                    (draft_id, tenant_id, company_id),
+                ).fetchone()
+                if not row:
+                    self._send_json({"success": False, "code": "DRAFT_NOT_FOUND", "error": "Email draft not found in this tenant."}, status=404)
+                    return
+                if str(row[4]).upper() in ("SENT", "SENDING"):
+                    self._send_json({"success": False, "code": "DRAFT_ALREADY_SENT", "error": "Email draft was already sent or is sending."}, status=409)
+                    return
+                _claim = conn.execute(
+                    """
+                    UPDATE email_drafts
+                    SET status = 'SENDING'
+                    WHERE draft_id = ? AND tenant_id = ? AND company_id = ? AND status = 'DRAFT'
+                    """,
+                    (draft_id, tenant_id, company_id),
+                )
+                conn.commit()
+                if (_claim.rowcount or 0) != 1:
+                    self._send_json({"success": False, "code": "DRAFT_ALREADY_SENT", "error": "Email draft was already claimed for sending."}, status=409)
+                    return
+            to_list = json.loads(row[0] or "[]")
+            subject = str(row[1] or "")
+            body_text = str(row[2] or "")
+            from_addr = str(row[3] or "") or None
+            actor_id = str((auth_context or {}).get("user_id") or (auth_context or {}).get("agent_id") or "agent")
+            tool = EmailSendTool()
+            try:
+                out = tool.execute(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    principal_id=actor_id,
+                    args=EmailSendInput(
+                        to=to_list,
+                        subject=subject,
+                        body=body_text,
+                        from_addr=from_addr,
+                        approval_id=req_data.get("approval_id"),
+                        grant_id=req_data.get("grant_id"),
+                    ),
+                    idempotency_key=f"email-draft-{draft_id}",
+                )
+            except ActionGatewayRejection as exc:
+                with db.get_connection() as conn:
+                    conn.execute(
+                        "UPDATE email_drafts SET status = 'DRAFT' WHERE draft_id = ? AND tenant_id = ? AND company_id = ? AND status = 'SENDING'",
+                        (draft_id, tenant_id, company_id),
+                    )
+                    conn.commit()
+                self._send_json({
+                    "success": False,
+                    "code": f"GATEWAY_DENIED:{exc.rule}",
+                    "rule": exc.rule,
+                    "error": exc.message,
+                    "emails_sent": 0,
+                }, status=403)
+                return
+            except Exception:
+                with db.get_connection() as conn:
+                    conn.execute(
+                        "UPDATE email_drafts SET status = 'DRAFT' WHERE draft_id = ? AND tenant_id = ? AND company_id = ? AND status = 'SENDING'",
+                        (draft_id, tenant_id, company_id),
+                    )
+                    conn.commit()
+                raise
+            with db.get_connection() as conn:
+                conn.execute(
+                    "UPDATE email_drafts SET status = 'SENT', message_id = ?, sent_at = ? WHERE draft_id = ? AND tenant_id = ? AND company_id = ?",
+                    (out.message_id, time.time(), draft_id, tenant_id, company_id),
+                )
+                conn.commit()
+            self._send_json({
+                "success": True,
+                "draft_id": draft_id,
+                "status": out.status,
+                "provider": out.provider,
+                "message_id": out.message_id,
+                "to": out.to,
+                "subject": out.subject,
+                "emails_sent": 1,
+            }, status=200)
             return
 
         elif path == "/api/approvals":

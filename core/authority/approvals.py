@@ -44,6 +44,64 @@ def compute_payload_digest(payload: Any) -> str:
     return hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
 
 
+def derive_approval_summary(
+    action_class: str,
+    payload: Optional[Dict[str, Any]],
+    resource: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Derive honest human-readable (what, to_whom, amount, currency) strictly from the bound payload."""
+    p = payload if isinstance(payload, dict) else {}
+    cls_up = str(action_class or "").upper()
+    res = str(resource or "")
+
+    what = f"{cls_up}" + (f" · {res}" if res else "")
+    to_whom = res or "Internal workspace"
+    amount_minor: Optional[int] = None
+    currency: Optional[str] = None
+
+    if cls_up == "SEND_EXTERNAL_MESSAGE" or "to" in p:
+        recips = p.get("to")
+        if isinstance(recips, list):
+            to_whom = ", ".join(str(x) for x in recips)
+        elif recips:
+            to_whom = str(recips)
+        subj = str(p.get("subject") or "").strip()
+        what = f"Send email: {subj}" if subj else "Send external message"
+        amount_minor = 0
+        currency = "USD"
+    elif "repo" in p and "branch" in p:
+        repo = str(p.get("repo") or "")
+        branch = str(p.get("branch") or "")
+        title = str(p.get("title") or "").strip()
+        what = f"Open GitHub PR: {title}" if title else f"Open GitHub PR on {repo}"
+        to_whom = f"{repo} ({branch})"
+        amount_minor = 0
+        currency = "USD"
+    elif "amount" in p and p.get("currency"):
+        amount_minor = int(p.get("amount") or 0)
+        currency = str(p.get("currency") or "USD").upper()
+        what = f"Payment ({currency})"
+        to_whom = res or "Payment gateway"
+    elif "line_items[0][price_data][unit_amount]" in p:
+        amount_minor = int(p.get("line_items[0][price_data][unit_amount]") or 0)
+        currency = str(p.get("line_items[0][price_data][currency]") or "USD").upper()
+        plan_name = str(p.get("line_items[0][price_data][product_data][name]") or "Subscription")
+        what = f"Charge: {plan_name}"
+        to_whom = str(p.get("customer") or res or "Stripe")
+    elif "amount_minor_units" in p:
+        amount_minor = int(p.get("amount_minor_units") or 0)
+        currency = str(p.get("currency") or "USD").upper()
+        what = str(p.get("description") or p.get("intent") or f"{cls_up} ({currency})")
+        to_whom = str(p.get("vendor") or p.get("journal_entry_id") or p.get("entry_id") or res or "Ledger")
+
+    return {
+        "summary_what": what[:240],
+        "summary_to_whom": to_whom[:240],
+        "summary_amount_minor_units": amount_minor,
+        "summary_currency": currency,
+    }
+
+
 @tenant_scoped_class
 class ApprovalsManager:
     """Manages cryptographic approval requests, quorum chains, payload digest verification, and atomic single-use consumption."""
@@ -62,6 +120,10 @@ class ApprovalsManager:
             "ALTER TABLE action_approvals ADD COLUMN used_at DOUBLE PRECISION",
             "ALTER TABLE action_approvals ADD COLUMN used_by_action_id TEXT",
             "ALTER TABLE action_approvals ADD COLUMN resource TEXT",
+            "ALTER TABLE action_approvals ADD COLUMN summary_what TEXT",
+            "ALTER TABLE action_approvals ADD COLUMN summary_to_whom TEXT",
+            "ALTER TABLE action_approvals ADD COLUMN summary_amount_minor_units INTEGER",
+            "ALTER TABLE action_approvals ADD COLUMN summary_currency TEXT",
         ):
             try:
                 conn.execute(sql)
@@ -105,6 +167,7 @@ class ApprovalsManager:
             except Exception:
                 notification_status = "FAILED"
 
+        summary = derive_approval_summary(action_class, payload, resource)
         with _APPROVAL_LOCK, db.get_connection() as conn:
             self._ensure_columns(conn)
             cur = conn.cursor()
@@ -113,13 +176,16 @@ class ApprovalsManager:
                 INSERT INTO action_approvals (
                     approval_id, tenant_id, company_id, action_id, action_class,
                     payload_digest, requester_id, maker_id, approver_role, status,
-                    quorum_required, approvals_received, expires_at, created_at, resource
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, '[]', ?, ?, ?)
+                    quorum_required, approvals_received, expires_at, created_at, resource,
+                    summary_what, summary_to_whom, summary_amount_minor_units, summary_currency
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, '[]', ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     approval_id, tenant_id, company_id, action_id, action_class,
                     payload_digest, requester_id, maker_id, approver_role,
                     quorum_required, expires_at, now, resource,
+                    summary["summary_what"], summary["summary_to_whom"],
+                    summary["summary_amount_minor_units"], summary["summary_currency"],
                 ),
             )
             conn.commit()
@@ -133,6 +199,7 @@ class ApprovalsManager:
             "status": "PENDING",
             "expires_at": expires_at,
             "notification_status": notification_status,
+            **summary,
         }
 
     def get_approval(self, approval_id: str, tenant_id: str, company_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -144,7 +211,8 @@ class ApprovalsManager:
                     SELECT approval_id, tenant_id, company_id, action_id, action_class,
                            payload_digest, requester_id, maker_id, approver_role, approver_id,
                            approver_type, status, quorum_required, expires_at, created_at,
-                           decided_at, decision_reason, used_at, used_by_action_id, resource
+                           decided_at, decision_reason, used_at, used_by_action_id, resource,
+                           summary_what, summary_to_whom, summary_amount_minor_units, summary_currency
                     FROM action_approvals
                     WHERE approval_id = ? AND tenant_id = ? AND company_id = ?
                     """,
@@ -156,7 +224,8 @@ class ApprovalsManager:
                     SELECT approval_id, tenant_id, company_id, action_id, action_class,
                            payload_digest, requester_id, maker_id, approver_role, approver_id,
                            approver_type, status, quorum_required, expires_at, created_at,
-                           decided_at, decision_reason, used_at, used_by_action_id, resource
+                           decided_at, decision_reason, used_at, used_by_action_id, resource,
+                           summary_what, summary_to_whom, summary_amount_minor_units, summary_currency
                     FROM action_approvals
                     WHERE approval_id = ? AND tenant_id = ?
                     """,
@@ -186,6 +255,10 @@ class ApprovalsManager:
             "used_at": row[17],
             "used_by_action_id": row[18],
             "resource": row[19],
+            "summary_what": row[20],
+            "summary_to_whom": row[21],
+            "summary_amount_minor_units": row[22],
+            "summary_currency": row[23],
             "kind": "governed",
         }
 
@@ -201,7 +274,8 @@ class ApprovalsManager:
                 SELECT approval_id, tenant_id, company_id, action_id, action_class,
                        payload_digest, requester_id, maker_id, approver_role, approver_id,
                        approver_type, status, quorum_required, expires_at, created_at,
-                       decided_at, decision_reason, used_at, used_by_action_id, resource
+                       decided_at, decision_reason, used_at, used_by_action_id, resource,
+                       summary_what, summary_to_whom, summary_amount_minor_units, summary_currency
                 FROM action_approvals
                 WHERE tenant_id = ?
             """
@@ -238,6 +312,10 @@ class ApprovalsManager:
                 "used_at": row[17],
                 "used_by_action_id": row[18],
                 "resource": row[19],
+                "summary_what": row[20],
+                "summary_to_whom": row[21],
+                "summary_amount_minor_units": row[22],
+                "summary_currency": row[23],
                 "kind": "governed",
             })
         return out

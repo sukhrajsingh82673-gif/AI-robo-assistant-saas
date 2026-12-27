@@ -301,6 +301,9 @@ class GovernedMCPClient:
         else:
             cap_id = "tool_mcp"
 
+        from core.action_gateway import ActionGatewayRejection
+
+        _clean_params = {k: v for k, v in arguments.items() if k not in ("approval_id", "grant_id")} if isinstance(arguments, dict) else arguments
         envelope = ActionEnvelope.create(
             tenant_id=tenant_id,
             company_id=company_id,
@@ -308,31 +311,34 @@ class GovernedMCPClient:
             capability_id=cap_id,
             target=f"mcp:{server_id}:{tool_name}",
             intent=f"Execute governed MCP tool {tool_name}",
-            parameters=arguments,
+            parameters=_clean_params,
             action_class=act_class_str,
             idempotency_key=idempotency_key,
+            approval_id=arguments.get("approval_id") if isinstance(arguments, dict) else None,
+            authorization_contract_id=arguments.get("grant_id") if isinstance(arguments, dict) else None,
         )
 
-        decision = action_gateway.evaluate_decision_gate(envelope)
-        if not decision.allowed:
-            raise PermissionError(f"ActionGateway rejected MCP tool: {decision.rule_id} - {decision.reason}")
-
-        # Execute through sovereign tool registry if mapped, or sandboxed invocation
+        # Execute through sovereign tool registry inside execute_governed_operation (single-use approval & grant)
         registered_tool = tool_registry.get(tool_name)
-        if registered_tool:
-            raw_result = tool_registry.execute(
-                name=tool_name,
-                tenant_id=tenant_id,
-                company_id=company_id,
-                principal_id=actor_id,
-                arguments=arguments,
-                idempotency_key=idempotency_key,
-            )
-        else:
+        if not registered_tool:
             raise UnpinnedToolError(
                 f"MCP tool '{tool_name}' from server '{server_id}' is approved but has no "
                 "registered sovereign implementation. Refusing to fabricate an echo result."
             )
+        try:
+            raw_result = action_gateway.execute_governed_operation(
+                envelope,
+                lambda: tool_registry.execute(
+                    name=tool_name,
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    principal_id=actor_id,
+                    arguments=arguments,
+                    idempotency_key=idempotency_key,
+                ),
+            )
+        except ActionGatewayRejection as exc:
+            raise PermissionError(f"ActionGateway rejected MCP tool: {exc.rule} - {exc.message}") from exc
 
         outcome = {
             "server_id": server_id,

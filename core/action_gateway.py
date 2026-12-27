@@ -14,8 +14,11 @@ Guarantees:
 import time
 import json
 import logging
+import threading
 import uuid
 from typing import Dict, Any, Optional, Tuple, Callable, List
+
+_ACTIVE_EXEC_CTX = threading.local()
 
 from core.action_envelope import ActionEnvelope, RiskClass
 from core.evidence_service import evidence_service
@@ -162,6 +165,42 @@ class ZonataActionGateway:
         enforces single-use approvals/grants and real budget reduction under parallel races.
         """
         with tenant_scope(envelope.tenant_id, envelope.company_id):
+            # Avoid double-consuming single-use approval/grant when a governed outer call
+            # (e.g. ZonataAgentRuntime / ADK / LangGraph / Temporal / EmailSendTool) invokes
+            # an inner governed helper (e.g. LedgerKernel.post_journal_entry) on the same thread.
+            # Guard strictly by (tenant_id, company_id, action_class) AND either the exact same
+            # non-empty idempotency_key (propagating the inner target for 2-hop tool->kernel) or
+            # a single matching-target handoff so sibling calls cannot piggyback.
+            active_ctx = getattr(_ACTIVE_EXEC_CTX, "current", None)
+            _cur_cls = envelope.action_class or ActionClass.READ_INTERNAL.value
+            _cur_idem = envelope.idempotency_key or ""
+            _cur_target = str(envelope.target or "")
+            if (
+                active_ctx
+                and active_ctx["tenant_id"] == envelope.tenant_id
+                and active_ctx["company_id"] == envelope.company_id
+                and active_ctx["action_class"] == _cur_cls
+                and active_ctx["depth"] < 2
+            ):
+                _idem_match = bool(_cur_idem and active_ctx["idempotency_key"] and _cur_idem == active_ctx["idempotency_key"])
+                _target_match = bool(_cur_target and active_ctx["target"] and _cur_target == active_ctx["target"])
+                if (_idem_match or _target_match) and not active_ctx["handoff_used"]:
+                    active_ctx["handoff_used"] = True
+                    _child_ctx = {
+                        "tenant_id": envelope.tenant_id,
+                        "company_id": envelope.company_id,
+                        "action_class": _cur_cls,
+                        "idempotency_key": _cur_idem or active_ctx["idempotency_key"],
+                        "target": _cur_target or active_ctx["target"],
+                        "depth": active_ctx["depth"] + 1,
+                        "handoff_used": False,
+                    }
+                    _ACTIVE_EXEC_CTX.current = _child_ctx
+                    try:
+                        return executor_fn()
+                    finally:
+                        _ACTIVE_EXEC_CTX.current = active_ctx
+
             gate_result = self._evaluate_decision_gate(envelope)
             if not gate_result.allowed:
                 raise ActionGatewayRejection(
@@ -194,8 +233,30 @@ class ZonataActionGateway:
                         f"Unable to reserve {spend_amount_cents} minor units in '{budget_category}'.",
                     )
 
+            # Atomic single-use authorization: either consume approval+grant OR consume 1 routine daily slot.
             try:
-                self._consume_single_use_authorizations(envelope)
+                grant_id = self._extract_grant_id(envelope)
+                act_cls_str = envelope.action_class or ActionClass.READ_INTERNAL.value
+                ptype_str = envelope.principal_type or PrincipalType.AGENT.value
+                if envelope.approval_id or grant_id:
+                    self._consume_single_use_authorizations(envelope)
+                elif (
+                    ptype_str in {p.value for p in GOVERNED_PRINCIPAL_TYPES}
+                    and act_cls_str != ActionClass.READ_INTERNAL.value
+                ):
+                    from core.authority.autonomy_ladder_v2 import (
+                        ALWAYS_ASK_CLASSES,
+                        DEFAULT_ALONE_CLASSES,
+                        action_autonomy_registry,
+                    )
+                    if act_cls_str in ALWAYS_ASK_CLASSES:
+                        raise ActionGatewayRejection(8, "MISSING_AUTHORITY_GRANT", f"'{act_cls_str}' always requires owner approval.")
+                    if act_cls_str not in DEFAULT_ALONE_CLASSES:
+                        ok_d, code_d = action_autonomy_registry.try_consume_daily_allowance(
+                            envelope.tenant_id, envelope.company_id, act_cls_str
+                        )
+                        if not ok_d:
+                            raise ActionGatewayRejection(8, code_d, f"Daily routine permission denied for '{act_cls_str}': {code_d}")
             except Exception:
                 if budget_reserved:
                     spend_budget_guard.release(
@@ -204,6 +265,16 @@ class ZonataActionGateway:
                 raise
 
             # Once execution starts, approval & grant stay consumed so retries can never double-pay.
+            prev_ctx = getattr(_ACTIVE_EXEC_CTX, "current", None)
+            _ACTIVE_EXEC_CTX.current = {
+                "tenant_id": envelope.tenant_id,
+                "company_id": envelope.company_id,
+                "action_class": envelope.action_class or ActionClass.READ_INTERNAL.value,
+                "idempotency_key": envelope.idempotency_key or "",
+                "target": str(envelope.target or ""),
+                "depth": 0,
+                "handoff_used": False,
+            }
             try:
                 result = executor_fn()
             except Exception as exc:
@@ -231,6 +302,8 @@ class ZonataActionGateway:
                 except Exception:
                     pass
                 raise
+            finally:
+                _ACTIVE_EXEC_CTX.current = prev_ctx
 
             if budget_reserved:
                 spend_budget_guard.settle(
@@ -845,16 +918,44 @@ class ZonataActionGateway:
         # Accept grant_id via dedicated envelope.authorization_contract_id (ignoring legacy
         # auto-generated 'auth_contract_*' labels from ActionEnvelope.create()) or parameters["grant_id"].
         # Governed principals executing ANY side effect (anything other than READ_INTERNAL)
-        # MUST present a valid persisted grant; omitting grant_id NEVER skips this check.
+        # MUST present a valid persisted grant unless Owner policy explicitly allows that routine
+        # (non-money, non-delete, non-legal, non-access-change) action type with remaining daily quota.
         grant_id = self._extract_grant_id(envelope)
         is_side_effect = act_class != ActionClass.READ_INTERNAL.value
-        if principal_type in governed_types and is_side_effect and not grant_id:
+        routine_alone_allowed = False
+        routine_deny_code = "MISSING_AUTHORITY_GRANT"
+        routine_deny_reason = (
+            f"Governed principal '{principal_id}' ({principal_type}) must present a valid "
+            f"AuthorityGateway grant for side effect '{act_class}'."
+        )
+        if principal_type in governed_types and is_side_effect and not grant_id and not envelope.approval_id:
+            try:
+                from core.authority.autonomy_ladder_v2 import (
+                    ALWAYS_ASK_CLASSES,
+                    DEFAULT_ALONE_CLASSES,
+                    action_autonomy_registry,
+                )
+                if act_class not in ALWAYS_ASK_CLASSES:
+                    if act_class in DEFAULT_ALONE_CLASSES:
+                        routine_alone_allowed = True
+                    else:
+                        pol = action_autonomy_registry.get_policy(envelope.tenant_id, envelope.company_id, act_class)
+                        limit = pol.get("daily_limit")
+                        if pol.get("enabled") and pol.get("can_run_alone") and limit is not None:
+                            if pol.get("used_today", 0) < int(limit):
+                                routine_alone_allowed = True
+                            else:
+                                routine_deny_code = "DAILY_LIMIT_REACHED"
+                                routine_deny_reason = (
+                                    f"Daily autonomous limit ({limit}) reached for '{act_class}'; "
+                                    "owner approval is required to continue today."
+                                )
+            except Exception:
+                routine_alone_allowed = False
+        if principal_type in governed_types and is_side_effect and not grant_id and not routine_alone_allowed:
             return self._record_and_reject(
-                decision_id, envelope, step=8, rule_id="MISSING_AUTHORITY_GRANT",
-                reason=(
-                    f"Governed principal '{principal_id}' ({principal_type}) must present a valid "
-                    f"AuthorityGateway grant for side effect '{act_class}'."
-                ),
+                decision_id, envelope, step=8, rule_id=routine_deny_code,
+                reason=routine_deny_reason,
                 steps_path=steps_path,
             )
         if grant_id:
