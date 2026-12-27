@@ -637,6 +637,7 @@ remediated_step5_paths:
 - tests/test_step5_model_gateway_routing.py
 - tests/test_step6_coworker_execution.py
 - tests/test_step7_company_memory.py
+- core/simulation_fixtures.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true
