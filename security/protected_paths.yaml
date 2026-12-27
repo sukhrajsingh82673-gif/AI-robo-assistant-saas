@@ -649,6 +649,14 @@ remediated_step5_paths:
 - migrations/pg/0052_mcp_default_require_approval.down.sql
 - migrations/pg/0052_mcp_default_require_approval.sql
 - tests/ui_shell_smoke.js
+- core/ports/workflow.py
+- core/work/dbos_engine.py
+- core/work/mission_runner.py
+- migrations/common/0053_durable_missions_dbos.sql
+- migrations/pg/0053_durable_missions_dbos.down.sql
+- migrations/pg/0053_durable_missions_dbos.sql
+- requirements/dbos.txt
+- tests/test_step4_pr1_durable_missions_dbos.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

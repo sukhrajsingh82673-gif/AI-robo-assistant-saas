@@ -2539,6 +2539,33 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 self._send_json({"grants": grants_out})
             return
 
+        elif path == "/api/missions/durable":
+            from core.work.missions import durable_mission_coordinator
+            from core.ports.workflow import resolve_workflow_provider
+            wf_probe = resolve_workflow_provider().probe()
+            missions = [m.to_dict() for m in durable_mission_coordinator.list_missions(tenant_id=tenant_id, company_id=company_id)]
+            self._send_json({
+                "missions": missions,
+                "workflow_engine": wf_probe.to_dict() if hasattr(wf_probe, "to_dict") else {"status": str(wf_probe.status)},
+            })
+            return
+
+        elif path.startswith("/api/missions/durable/"):
+            from core.work.missions import durable_mission_coordinator
+            mid = path.strip("/").split("/")[3]
+            rec = durable_mission_coordinator.get_mission(mid, tenant_id=tenant_id)
+            if not rec or (company_id and rec.company_id and rec.company_id != company_id):
+                self._send_json({"success": False, "code": "MISSION_NOT_FOUND", "error": f"Durable mission '{mid}' not found."}, status=404)
+                return
+            steps = durable_mission_coordinator.get_steps(mid, tenant_id=tenant_id)
+            lease = durable_mission_coordinator.get_lease(mid, tenant_id=tenant_id)
+            self._send_json({
+                "mission": rec.to_dict(),
+                "steps": steps,
+                "lease": lease.to_dict() if lease else None,
+            })
+            return
+
         elif path == "/api/missions":
             missions_list = []
             for c in get_portfolio(tenant_id).list_companies():
@@ -6916,6 +6943,95 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             }, status=200)
             return
 
+        elif path == "/api/missions/durable":
+            from core.action_gateway import ActionGatewayRejection
+            from core.work.mission_runner import durable_mission_runner
+            to_raw = req_data.get("to") or []
+            to_list = [str(x).strip() for x in (to_raw if isinstance(to_raw, list) else [to_raw]) if str(x).strip()]
+            objective = str(req_data.get("objective") or "").strip()
+            subject = str(req_data.get("subject") or objective).strip()
+            body_text = str(req_data.get("body") or f"Regarding: {objective}")
+            if not objective or not to_list:
+                self._send_json({
+                    "success": False,
+                    "code": "INVALID_MISSION",
+                    "error": "'objective' and at least one recipient in 'to' are required.",
+                }, status=400)
+                return
+            req_actor = str((auth_context or {}).get("user_id") or (auth_context or {}).get("agent_id") or "agent")
+            crash_pt = req_data.get("crash_after_point") if os.environ.get("ZONATA_TEST_MODE") == "1" else None
+            _ttl_override = float(req_data.get("lease_ttl_seconds") or 60.0) if os.environ.get("ZONATA_TEST_MODE") == "1" else 60.0
+            try:
+                res = durable_mission_runner.start_mission(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    objective=objective,
+                    requester_id=req_actor,
+                    owner_id=str(req_data.get("owner_id") or req_actor),
+                    to_list=to_list,
+                    subject=subject,
+                    body=body_text,
+                    use_adk_team=bool(req_data.get("use_adk_team", False)),
+                    mission_id=str(req_data.get("mission_id")).strip() if req_data.get("mission_id") else None,
+                    lease_ttl_seconds=_ttl_override,
+                    crash_after_point=int(crash_pt) if crash_pt is not None else None,
+                )
+            except ActionGatewayRejection as exc:
+                self._send_json({
+                    "success": False,
+                    "code": f"GATEWAY_DENIED:{exc.rule}",
+                    "rule": exc.rule,
+                    "error": exc.message,
+                }, status=403)
+                return
+            self._send_json({"success": True, "mission": res}, status=201)
+            return
+
+        elif path.startswith("/api/missions/durable/") and path.endswith("/resume"):
+            from core.action_gateway import ActionGatewayRejection
+            from core.work.mission_runner import durable_mission_runner
+            mid = path.strip("/").split("/")[3]
+            crash_pt = req_data.get("crash_after_point") if os.environ.get("ZONATA_TEST_MODE") == "1" else None
+            _ttl_override = float(req_data.get("lease_ttl_seconds") or 60.0) if os.environ.get("ZONATA_TEST_MODE") == "1" else 60.0
+            try:
+                res = durable_mission_runner.advance_mission(
+                    mission_id=mid,
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    approval_id=req_data.get("approval_id"),
+                    grant_id=req_data.get("grant_id"),
+                    lease_ttl_seconds=_ttl_override,
+                    crash_after_point=int(crash_pt) if crash_pt is not None else None,
+                )
+            except KeyError as exc:
+                self._send_json({"success": False, "code": "MISSION_NOT_FOUND", "error": str(exc)}, status=404)
+                return
+            except ActionGatewayRejection as exc:
+                self._send_json({
+                    "success": False,
+                    "code": f"GATEWAY_DENIED:{exc.rule}",
+                    "rule": exc.rule,
+                    "error": exc.message,
+                }, status=403)
+                return
+            status_code = 409 if res.get("lease_conflict") else 200
+            self._send_json({"success": not res.get("lease_conflict"), "mission": res}, status=status_code)
+            return
+
+        elif path.startswith("/api/missions/durable/") and path.endswith("/cancel"):
+            from core.work.mission_runner import durable_mission_runner
+            from core.work.dbos_engine import dbos_workflow_engine
+            mid = path.strip("/").split("/")[3]
+            reason = str(req_data.get("reason") or "Cancelled by owner")
+            res = durable_mission_runner.cancel_mission(mid, tenant_id=tenant_id, reason=reason)
+            if not res:
+                self._send_json({"success": False, "code": "MISSION_NOT_FOUND", "error": f"Durable mission '{mid}' not found."}, status=404)
+                return
+            if res.get("workflow_id") and dbos_workflow_engine.is_live_pg_ready():
+                dbos_workflow_engine.cancel(str(res["workflow_id"]), reason=reason)
+            self._send_json({"success": True, "mission": res}, status=200)
+            return
+
         elif path == "/api/approvals":
             companies = get_portfolio(tenant_id).list_companies()
             cid = company_id or (companies[0].company_id if companies else "")
@@ -7050,6 +7166,26 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                         )
                         resp_body["grant_id"] = grant.grant_id
                         resp_body["grant_expires_at"] = grant.expires_at
+                    # Wake up any suspended DBOS durable mission workflow waiting on this approval
+                    try:
+                        from core.work.missions import durable_mission_coordinator
+                        from core.work.dbos_engine import dbos_workflow_engine
+                        linked_msn = durable_mission_coordinator.get_mission_by_approval(req_id, tenant_id=tenant_id)
+                        if linked_msn:
+                            resp_body["mission_id"] = linked_msn.mission_id
+                            if linked_msn.workflow_id and dbos_workflow_engine.is_live_pg_ready():
+                                signalled = dbos_workflow_engine.send_signal(
+                                    linked_msn.workflow_id,
+                                    "approval",
+                                    {
+                                        "decision": "APPROVE",
+                                        "approval_id": req_id,
+                                        "grant_id": resp_body.get("grant_id"),
+                                    },
+                                )
+                                resp_body["dbos_signalled"] = signalled
+                    except Exception:
+                        pass
                     self._send_json(resp_body, status=200)
                     return
                 except (SelfApprovalError, AIApprovalError) as exc:

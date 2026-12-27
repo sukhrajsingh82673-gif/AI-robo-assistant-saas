@@ -2,9 +2,9 @@ name: PostgreSQL 16 CI Qualification Pipeline
 
 on:
   push:
-    branches: [ main, ui-redesign, engineering/*, release/*, step2-wire/* ]
+    branches: [ main, ui-redesign, engineering/*, release/*, step2-wire/*, step4-wire/* ]
   pull_request:
-    branches: [ main, engineering/*, step16-20/* ]
+    branches: [ main, engineering/*, step16-20/*, step2-wire/* ]
   workflow_dispatch:
 
 permissions:
@@ -150,8 +150,12 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0052_mcp_default_require_approval.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0052_mcp_default_require_approval.down.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0052_mcp_default_require_approval.sql
-          pip install -q pytest
-          python3 -m pytest -q tests/test_step2_wired_execution.py tests/test_step2_pr2_safe_agent_execution.py --tb=short
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0053_durable_missions_dbos.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0053_durable_missions_dbos.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0053_durable_missions_dbos.down.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0053_durable_missions_dbos.sql
+          pip install -q pytest dbos==3.9.0
+          python3 -m pytest -q tests/test_step2_wired_execution.py tests/test_step2_pr2_safe_agent_execution.py tests/test_step4_pr1_durable_missions_dbos.py --tb=short
 
       - name: Generate Reconciled Test Accounting Artifact
         env:
@@ -253,6 +257,7 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0050_step2_authority_grants.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0051_step2_action_permissions.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0052_mcp_default_require_approval.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0053_durable_missions_dbos.sql
 
       - name: Run FULL Pytest Suite (SQLite isolated + live PG16 available)
         env:

@@ -1,8 +1,10 @@
 # ADR-0058: Business Workflow Engine — Temporal vs DBOS
 
-- **Status:** `PROPOSED — OWNER DECISION REQUIRED` (Step 4)
-- **Date:** 2026-12-26
+- **Status:** `ACCEPTED — DBOS Transact 3.9.0` (prior status: `PROPOSED — OWNER DECISION REQUIRED`)
+- **Date:** 2026-12-26 (accepted 2026-12-27 in PR #97)
 - **Port Contract:** `core/ports/workflow.py` (`WorkflowEnginePort`) — swappable without Kernel changes.
+- **Pinned Library:** `dbos==3.9.0` (MIT License, PyPI release `2026-12-18T16:52:47Z`, Python `>=3.10`, zero `orjson` dependency; see `requirements/dbos.txt`).
+- **Incremental Cost:** `$0` beyond the existing PostgreSQL 16 database (no Temporal cluster, no DBOS Cloud required).
 
 ## Context
 
