@@ -136,6 +136,7 @@ jobs:
           DATABASE_URL: postgresql://zonata_test_user:disposable_ci_password_498273@localhost:5432/zonata_staging_qualification
           APP_ENV: staging
           ZONATA_DB_DIALECT: postgresql
+          ZONATA_AUTH_SECRET: ci_disposable_auth_secret_0123456789abcdef
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0050_step2_authority_grants.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0050_step2_authority_grants.sql
