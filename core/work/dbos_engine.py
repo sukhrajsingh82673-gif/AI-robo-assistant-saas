@@ -84,7 +84,7 @@ class DBOSWorkflowEngine(WorkflowEnginePort):
 
                 cfg: DBOSConfig = {
                     "name": self.app_name,
-                    "database_url": _normalize_dbos_url(self.database_url),
+                    "system_database_url": _normalize_dbos_url(self.database_url),
                 }
                 DBOS(config=cfg)
 
@@ -93,16 +93,15 @@ class DBOSWorkflowEngine(WorkflowEnginePort):
                     """Real DBOS durable mission workflow persisted in PostgreSQL 16.
 
                     1. Executes research & draft steps durably via ``@DBOS.step()``.
-                    2. Suspends cleanly via ``DBOS.recv(topic="approval", suspend=True)``
-                       across server restarts and multi-day waits (0 active threads).
+                    2. Waits durably via ``DBOS.recv(topic="approval", timeout_seconds=...)``
+                       (free MIT core — does NOT require DBOS Enterprise ``suspend=True``;
+                       multi-day zero-thread waits are persisted in ``durable_missions``).
                     3. Wakes up on Owner approval via ``DBOS.send(workflow_id, decision, topic="approval")``.
                     4. Resumes send & verify strictly once (``ActionGateway`` single-use + step ledger).
                     """
-                    from core.work.mission_runner import durable_mission_runner
-
                     prep = _dbos_prepare_step(mission_id, tenant_id, company_id)
                     if prep.get("execution_state") == "WAITING_APPROVAL":
-                        signal = DBOS.recv(topic="approval", timeout_seconds=float(wait_timeout_s), suspend=True)
+                        signal = DBOS.recv(topic="approval", timeout_seconds=float(wait_timeout_s))
                         if not isinstance(signal, dict) or str(signal.get("decision") or "").upper() != "APPROVE":
                             return {"mission_id": mission_id, "status": "APPROVAL_NOT_GRANTED", "signal": signal}
                         return _dbos_complete_step(

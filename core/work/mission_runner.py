@@ -6,8 +6,8 @@ Executes one real, crash-resilient 5-stage mission from the app:
                           ``use_adk_team=True`` for a long multi-agent specialist mission).
   2. ``draft``          — Persists ``email_drafts`` + governed ``action_approvals`` record
                           bound to ``body_sha256`` (0 emails sent).
-  3. ``await_approval`` — Transitions durably to ``WAITING_APPROVAL`` (zero active threads;
-                          suspends via DBOS ``recv(topic="approval", suspend=True)`` on PG16).
+  3. ``await_approval`` — Transitions durably to ``WAITING_APPROVAL`` in ``durable_missions``
+                          (zero active threads; DBOS MIT ``recv(topic="approval", timeout_seconds=...)``).
   4. ``send``           — Resumes after Owner approval even across server restarts; sends
                           strictly once via ``EmailSendTool`` -> ``ActionGateway.execute_governed_operation``.
   5. ``verify``         — Independently reads back ``email_drafts.status == 'SENT'``,

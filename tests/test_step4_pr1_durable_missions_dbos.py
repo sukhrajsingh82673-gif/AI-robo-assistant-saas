@@ -456,3 +456,41 @@ def test_live_dbos_transact_on_postgresql_16() -> None:
     assert pr.metadata["backend"] == "postgresql"
     assert pr.metadata["version"] == getattr(dbos, "__version__", "3.9.0")
     assert eng._ensure_launched() is not None
+
+    # Prove real DBOS 3.9.0 workflow launch, DBOS.recv wait, DBOS.send wake-up & PG16 status!
+    from core.db import db
+    from core.ports.workflow import WorkflowRunSpec
+    from core.work.missions import durable_mission_coordinator
+
+    tid = f"tnt_dbos_{uuid.uuid4().hex[:8]}"
+    cid = f"cmp_dbos_{uuid.uuid4().hex[:8]}"
+    now = time.time()
+    with db.get_connection() as conn:
+        conn.execute("INSERT INTO tenants (tenant_id, name, plan, status, created_at) VALUES (?, 'DBOS T', 'pilot', 'ACTIVE', ?)", (tid, now))
+        conn.execute("INSERT INTO companies (company_id, tenant_id, name, industry, company_type, status, created_at) VALUES (?, ?, 'DBOS Co', 'TECH', 'PRIVATE', 'OPERATIONAL', ?)", (cid, tid, now))
+        conn.commit()
+
+    mid = f"msn_dbos_{uuid.uuid4().hex[:8]}"
+    durable_mission_coordinator.create_mission(
+        mission_id=mid, tenant_id=tid, company_id=cid,
+        objective="Real DBOS PG16 roundtrip", requester_id="agt_dbos_1", owner_id="own_dbos_1",
+        to_list=["dbos@example.test"], subject="DBOS Live", body="Hello from DBOS 3.9.0 on PG16.",
+        workflow_id=f"wf_{mid}", workflow_engine="dbos",
+    )
+    sub = eng.submit(WorkflowRunSpec(
+        workflow_id="zonata_durable_mission_wf",
+        tenant_id=tid, company_id=cid, run_id=f"wf_{mid}",
+        payload={"mission_id": mid},
+    ))
+    assert sub.status == PortStatus.OK and sub.provider == "dbos", sub
+    # Send rejection signal so workflow exits cleanly without touching real email provider
+    assert eng.send_signal(sub.run_id, "approval", {"decision": "DENY"}) is True
+    deadline = time.time() + 20.0
+    final_state = "UNKNOWN"
+    while time.time() < deadline:
+        st_res = eng.get_status(sub.run_id)
+        final_state = str(st_res.state).upper()
+        if final_state in ("SUCCESS", "COMPLETED", "ERROR", "CANCELLED"):
+            break
+        time.sleep(0.25)
+    assert final_state == "SUCCESS", (sub.run_id, final_state)
