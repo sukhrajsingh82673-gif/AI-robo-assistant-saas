@@ -571,6 +571,27 @@ remediated_step5_paths:
 - core/authority/autonomy_ladder_v2.py
 - scripts/check_outbound_side_effects.py
 - tests/test_step2_governance_authority.py
+- agent_factory/lifecycle_engine.py
+- core/ceo_brain/operating_loop.py
+- core/company_setup/from_zero_gate.py
+- core/departments/flow_contracts.py
+- core/outcomes_brief.py
+- core/release/qualification_contracts.py
+- tests/test_step8_agent_factory.py
+- tests/test_step9_ai_ceo_workforce.py
+- tests/test_step10_company_from_zero.py
+- tests/test_step11_12_departments.py
+- tests/test_step14_15_outcomes_and_ux.py
+- tests/test_step16_20_qualification.py
+- core/agent_factory_runtime.py
+- core/approval_binder.py
+- core/approval_revocation.py
+- core/browser_robot.py
+- core/coworker/agent_factory_v2.py
+- core/coworker/template_factory.py
+- core/factory_integration.py
+- core/policy_engine_v2.py
+- core/ports/__init__.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true
