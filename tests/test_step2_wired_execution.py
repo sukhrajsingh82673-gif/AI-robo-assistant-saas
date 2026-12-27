@@ -306,3 +306,470 @@ def test_real_api_route_blocks_unauthenticated_approval_and_reports_health() -> 
                 proc.wait(timeout=5.0)
             except subprocess.TimeoutExpired:
                 proc.kill()
+
+
+def _start_inproc_server(monkeypatch: pytest.MonkeyPatch):
+    """Start api_server.RoboAssistantRequestHandler on an ephemeral port with mocked external HTTP."""
+    import hashlib
+    import http.server
+    import io
+    import threading
+    import urllib.parse
+
+    import api_server
+    import core.coworker.github_pr as gh_mod
+
+    provider_calls: list[dict[str, Any]] = []
+    real_urlopen = urllib.request.urlopen
+
+    class _FakeResp:
+        def __init__(self, body: dict[str, Any], status: int = 200) -> None:
+            self._data = json.dumps(body).encode("utf-8")
+            self.status = status
+
+        def read(self, n: int = -1) -> bytes:
+            return self._data if n < 0 else self._data[:n]
+
+        def __enter__(self) -> "_FakeResp":
+            return self
+
+        def __exit__(self, *args: Any) -> bool:
+            return False
+
+    def _mock_urlopen(req: Any, *args: Any, **kwargs: Any) -> Any:
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        parsed = urllib.parse.urlparse(url)
+        if parsed.netloc in ("api.stripe.com", "api.razorpay.com", "api.github.com"):
+            method = getattr(req, "get_method", lambda: "GET")()
+            raw_body = req.data.decode("utf-8", "replace") if getattr(req, "data", None) else ""
+            provider_calls.append({
+                "host": parsed.netloc,
+                "method": method,
+                "path": parsed.path,
+                "body": raw_body,
+            })
+            if parsed.netloc == "api.stripe.com":
+                if parsed.path == "/v1/customers":
+                    return _FakeResp({"id": "cus_mock_123", "email": "owner@example.com"})
+                if parsed.path == "/v1/checkout/sessions":
+                    return _FakeResp({"id": "cs_mock_456", "url": "https://checkout.stripe.mock/cs_mock_456"})
+            if parsed.netloc == "api.razorpay.com":
+                if parsed.path == "/v1/orders":
+                    form = json.loads(raw_body or "{}")
+                    return _FakeResp({
+                        "id": "order_mock_789",
+                        "amount": form.get("amount"),
+                        "currency": form.get("currency", "INR"),
+                        "status": "created",
+                    })
+            if parsed.netloc == "api.github.com":
+                if method == "GET" and "/git/ref/heads/" in parsed.path:
+                    return _FakeResp({"object": {"sha": "abc123def456"}})
+                if method == "POST" and parsed.path.endswith("/git/refs"):
+                    return _FakeResp({"ref": "refs/heads/feat/test"}, status=201)
+                if method == "PUT" and "/contents/" in parsed.path:
+                    return _FakeResp({"content": {"sha": "file_sha_1"}}, status=201)
+                if method == "POST" and parsed.path.endswith("/pulls"):
+                    return _FakeResp({"number": 42, "html_url": "https://github.mock/org/repo/pull/42"}, status=201)
+            raise AssertionError(f"Unexpected mocked provider call: {method} {url}")
+        return real_urlopen(req, *args, **kwargs)
+
+    monkeypatch.setattr(urllib.request, "urlopen", _mock_urlopen)
+    # Non-mock-prefixed fake keys so adapters pass is_configured() without touching real providers
+    monkeypatch.setattr(api_server.saas_billing_engine.stripe, "api_key", "sk_live_unit_stub_000")
+    monkeypatch.setattr(api_server.saas_billing_engine.razorpay, "key_id", "rzp_live_unit_stub")
+    monkeypatch.setattr(api_server.saas_billing_engine.razorpay, "key_secret", "sec_unit_stub")
+    monkeypatch.setattr(gh_mod, "_resolve_github_token", lambda tid, cid: "ghp_unit_stub_token")
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), api_server.RoboAssistantRequestHandler)
+    port = int(srv.server_address[1])
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    base = f"http://127.0.0.1:{port}"
+
+    def _http(method: str, path: str, body: dict | None = None, token: str | None = None) -> tuple[int, dict[str, Any]]:
+        hdrs = {"Content-Type": "application/json", "Host": f"127.0.0.1:{port}"}
+        if token:
+            hdrs["Authorization"] = f"Bearer {token}"
+        req = urllib.request.Request(
+            base + path,
+            data=json.dumps(body).encode("utf-8") if body is not None else None,
+            headers=hdrs,
+            method=method,
+        )
+        try:
+            with real_urlopen(req, timeout=10.0) as resp:
+                return int(resp.status), json.loads(resp.read().decode("utf-8") or "{}")
+        except urllib.error.HTTPError as exc:
+            return int(exc.code), json.loads(exc.read().decode("utf-8") or "{}")
+
+    return srv, base, _http, provider_calls
+
+
+def _seed_owner_and_agent(tid: str, cid: str) -> tuple[str, str, str, str]:
+    from core.auth import UserManager, UserRole
+
+    _seed_tenant_company(tid, cid)
+    owner = UserManager.create_user_with_credentials(
+        tenant_id=tid,
+        email=f"owner_{uuid.uuid4().hex[:8]}@example.com",
+        name="Owner",
+        password="StrongPassword!123",
+        role=UserRole.OWNER,
+        company_id=cid,
+        principal_type="HUMAN",
+        email_verified=1,
+    )
+    owner_uid = owner["user_id"]
+    agent_uid = f"agt_wrk_{uuid.uuid4().hex[:8]}"
+    owner_tok = UserManager.generate_token({
+        "user_id": owner_uid, "tenant_id": tid, "company_id": cid,
+        "role": UserRole.OWNER, "principal_type": "HUMAN", "permissions": ["*"],
+    })
+    agent_tok = UserManager.generate_token({
+        "user_id": agent_uid, "tenant_id": tid, "company_id": cid,
+        "role": "AGENT", "principal_type": "AGENT", "permissions": ["*"],
+    })
+    return owner_uid, owner_tok, agent_uid, agent_tok
+
+
+def test_real_routes_customer_checkout_and_agent_approval_flow(monkeypatch: pytest.MonkeyPatch) -> None:
+    import hashlib
+    from core.authority.approvals import approvals_manager
+    from core.authority.budget_guard import spend_budget_guard
+    from core.authority.grants import authority_gateway
+    from core.authority.types import PrincipalType
+
+    srv, base, _http, calls = _start_inproc_server(monkeypatch)
+    try:
+        tid = f"tnt_e2e_{uuid.uuid4().hex[:8]}"
+        cid = f"cmp_e2e_{uuid.uuid4().hex[:8]}"
+        owner_uid, owner_tok, agent_uid, agent_tok = _seed_owner_and_agent(tid, cid)
+
+        # CASE 1: Logged-in human OWNER customer pays on Stripe & Razorpay across ALL paid tiers
+        # (no pre-seeded company_spend_budgets row, no approval_id, no grant_id required!)
+        for tier in ("STARTER", "PRO", "ENTERPRISE"):
+            calls.clear()
+            st, data = _http("POST", "/api/billing/checkout", {"provider": "stripe", "tier": tier}, token=owner_tok)
+            assert st == 200, f"Human OWNER Stripe {tier} failed ({st}): {data}"
+            assert data["success"] is True and data["checkout_session_id"] == "cs_mock_456"
+            assert [(c["host"], c["path"]) for c in calls] == [
+                ("api.stripe.com", "/v1/customers"),
+                ("api.stripe.com", "/v1/checkout/sessions"),
+            ]
+
+            calls.clear()
+            st, data = _http("POST", "/api/billing/checkout", {"provider": "razorpay", "tier": tier}, token=owner_tok)
+            assert st == 200, f"Human OWNER Razorpay {tier} failed ({st}): {data}"
+            assert data["success"] is True and data["order_id"] == "order_mock_789"
+            assert [(c["host"], c["path"]) for c in calls] == [("api.razorpay.com", "/v1/orders")]
+
+        # CASE 2: AI Agent MUST be blocked without approval + grant (0 provider calls)
+        calls.clear()
+        st, d_stripe = _http(
+            "POST", "/api/billing/checkout",
+            {"provider": "stripe", "tier": "STARTER", "customer_id": "cus_existing_1"},
+            token=agent_tok,
+        )
+        assert st == 403 and str(d_stripe.get("code", "")).startswith("GATEWAY_DENIED"), (st, d_stripe)
+        assert calls == []
+
+        st, d_rzp = _http(
+            "POST", "/api/billing/checkout",
+            {"provider": "razorpay", "tier": "STARTER"},
+            token=agent_tok,
+        )
+        assert st == 403 and str(d_rzp.get("code", "")).startswith("GATEWAY_DENIED"), (st, d_rzp)
+        assert calls == []
+
+        gh_files = [{"path": "docs/note.md", "content": "hello world\n"}]
+        st, d_gh = _http(
+            "POST", "/api/coworker/nodes/github/pr",
+            {
+                "repo": "acme/demo", "branch": "feat/agent-pr", "base_branch": "main",
+                "title": "Add note", "body": "Automated change", "files": gh_files,
+            },
+            token=agent_tok,
+        )
+        assert st == 403 and str(d_gh.get("code", "")).startswith("GATEWAY_DENIED"), (st, d_gh)
+        assert calls == []
+
+        # Fund tenant operating budget so agent payment can proceed AFTER owner approval
+        spend_budget_guard.set_budget(tid, cid, "OPERATING", 100_000)
+
+        # Even WITH a funded budget, AI agent omitting approval/grant is STILL denied (MISSING_AUTHORITY_GRANT)
+        calls.clear()
+        st, d_ng_s = _http(
+            "POST", "/api/billing/checkout",
+            {"provider": "stripe", "tier": "STARTER", "customer_id": "cus_existing_1"},
+            token=agent_tok,
+        )
+        assert st == 403 and "MISSING_AUTHORITY_GRANT" in str(d_ng_s.get("code", "")), (st, d_ng_s)
+        assert calls == []
+        st, d_ng_r = _http(
+            "POST", "/api/billing/checkout",
+            {"provider": "razorpay", "tier": "STARTER"},
+            token=agent_tok,
+        )
+        assert st == 403 and "MISSING_AUTHORITY_GRANT" in str(d_ng_r.get("code", "")), (st, d_ng_r)
+        assert calls == []
+
+        # 2a. Stripe checkout AFTER owner approval + persisted grant (using existing customer_id)
+        stripe_payload = {
+            "mode": "subscription",
+            "customer": "cus_existing_1",
+            "success_url": f"{base}/?billing=success",
+            "cancel_url": f"{base}/?billing=cancelled",
+            "line_items[0][quantity]": 1,
+            "line_items[0][price_data][currency]": "usd",
+            "line_items[0][price_data][unit_amount]": 4900,
+            "line_items[0][price_data][product_data][name]": "ZONATA Starter plan",
+            "line_items[0][price_data][recurring][interval]": "month",
+            "metadata[tenant_id]": tid,
+        }
+        appr_s = approvals_manager.create_approval_request(
+            tid, cid, "act_s1", "COMMIT_SPEND", stripe_payload, agent_uid, agent_uid, approver_role="OWNER"
+        )
+        approvals_manager.approve(appr_s["approval_id"], tid, cid, owner_uid, PrincipalType.OWNER.value, "OWNER")
+        grt_s = authority_gateway.issue_grant(
+            tenant_id=tid, identity_id=agent_uid, operation="COMMIT_SPEND",
+            resource="stripe:/checkout/sessions", granted_by=owner_uid,
+            granted_by_type=PrincipalType.OWNER.value, ttl_seconds=120.0,
+        )
+        calls.clear()
+        st, d_s_ok = _http(
+            "POST", "/api/billing/checkout",
+            {
+                "provider": "stripe", "tier": "STARTER", "customer_id": "cus_existing_1",
+                "approval_id": appr_s["approval_id"], "grant_id": grt_s.grant_id,
+            },
+            token=agent_tok,
+        )
+        assert st == 200, f"Approved agent Stripe failed ({st}): {d_s_ok}"
+        assert [(c["host"], c["path"]) for c in calls] == [("api.stripe.com", "/v1/checkout/sessions")]
+
+        # 2b. Razorpay order AFTER owner approval + persisted grant
+        rzp_payload = {
+            "amount": 416500,
+            "currency": "INR",
+            "receipt": f"rcpt_{tid}"[:40],
+            "notes": {"tenant_id": tid},
+        }
+        appr_r = approvals_manager.create_approval_request(
+            tid, cid, "act_r1", "COMMIT_SPEND", rzp_payload, agent_uid, agent_uid, approver_role="OWNER"
+        )
+        approvals_manager.approve(appr_r["approval_id"], tid, cid, owner_uid, PrincipalType.OWNER.value, "OWNER")
+        grt_r = authority_gateway.issue_grant(
+            tenant_id=tid, identity_id=agent_uid, operation="COMMIT_SPEND",
+            resource="razorpay:/orders", granted_by=owner_uid,
+            granted_by_type=PrincipalType.OWNER.value, ttl_seconds=120.0,
+        )
+        calls.clear()
+        st, d_r_ok = _http(
+            "POST", "/api/billing/checkout",
+            {
+                "provider": "razorpay", "tier": "STARTER",
+                "approval_id": appr_r["approval_id"], "grant_id": grt_r.grant_id,
+            },
+            token=agent_tok,
+        )
+        assert st == 200, f"Approved agent Razorpay failed ({st}): {d_r_ok}"
+        assert [(c["host"], c["path"]) for c in calls] == [("api.razorpay.com", "/v1/orders")]
+
+        # 2c. GitHub PR AFTER owner approval + persisted grant
+        gh_payload = {
+            "repo": "acme/demo", "branch": "feat/agent-pr", "base_branch": "main",
+            "title": "Add note", "body": "Automated change",
+            "files": [{"path": "docs/note.md", "sha256": hashlib.sha256(b"hello world\n").hexdigest()}],
+        }
+        appr_g = approvals_manager.create_approval_request(
+            tid, cid, "act_g1", "EXTERNAL_API_WRITE", gh_payload, agent_uid, agent_uid, approver_role="OWNER"
+        )
+        approvals_manager.approve(appr_g["approval_id"], tid, cid, owner_uid, PrincipalType.OWNER.value, "OWNER")
+        grt_g = authority_gateway.issue_grant(
+            tenant_id=tid, identity_id=agent_uid, operation="EXTERNAL_API_WRITE",
+            resource="github:pr:acme/demo:feat/agent-pr", granted_by=owner_uid,
+            granted_by_type=PrincipalType.OWNER.value, ttl_seconds=120.0,
+        )
+        calls.clear()
+        st, d_g_ok = _http(
+            "POST", "/api/coworker/nodes/github/pr",
+            {
+                "repo": "acme/demo", "branch": "feat/agent-pr", "base_branch": "main",
+                "title": "Add note", "body": "Automated change", "files": gh_files,
+                "approval_id": appr_g["approval_id"], "grant_id": grt_g.grant_id,
+            },
+            token=agent_tok,
+        )
+        assert st == 201 and d_g_ok.get("pr_number") == 42, f"Approved agent GitHub PR failed ({st}): {d_g_ok}"
+        assert [(c["method"], c["path"]) for c in calls] == [
+            ("GET", "/repos/acme/demo/git/ref/heads/main"),
+            ("POST", "/repos/acme/demo/git/refs"),
+            ("PUT", "/repos/acme/demo/contents/docs/note.md"),
+            ("POST", "/repos/acme/demo/pulls"),
+        ]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_adversarial_self_break_on_real_routes(monkeypatch: pytest.MonkeyPatch) -> None:
+    import hashlib
+    from core.authority.approvals import approvals_manager
+    from core.authority.budget_guard import spend_budget_guard
+    from core.authority.grants import authority_gateway
+    from core.authority.types import PrincipalType
+    from core.db import db
+    from core.killswitch_matrix import KillSwitchLevel, KillSwitchMatrix
+
+    srv, base, _http, calls = _start_inproc_server(monkeypatch)
+    try:
+        tid = f"tnt_adv_{uuid.uuid4().hex[:8]}"
+        cid = f"cmp_adv_{uuid.uuid4().hex[:8]}"
+        tid2 = f"tnt_adv2_{uuid.uuid4().hex[:8]}"
+        cid2 = f"cmp_adv2_{uuid.uuid4().hex[:8]}"
+        owner_uid, owner_tok, agent_uid, agent_tok = _seed_owner_and_agent(tid, cid)
+        owner2_uid, owner2_tok, agent2_uid, agent2_tok = _seed_owner_and_agent(tid2, cid2)
+        spend_budget_guard.set_budget(tid, cid, "OPERATING", 500_000)
+        spend_budget_guard.set_budget(tid2, cid2, "OPERATING", 500_000)
+
+        # 1. Spoofing principal_type="OWNER" / role="OWNER" in JSON body MUST NOT bypass gate
+        calls.clear()
+        st, d = _http(
+            "POST", "/api/billing/checkout",
+            {"provider": "razorpay", "tier": "STARTER", "principal_type": "OWNER", "role": "OWNER"},
+            token=agent_tok,
+        )
+        assert st == 403 and calls == [], (st, d, calls)
+        st, d = _http(
+            "POST", "/api/coworker/nodes/github/pr",
+            {
+                "repo": "acme/demo", "branch": "feat/spoof", "title": "t", "body": "b",
+                "files": [], "principal_type": "OWNER", "role": "OWNER",
+            },
+            token=agent_tok,
+        )
+        assert st == 403 and calls == [], (st, d, calls)
+
+        # 2. INTEGRATION kill switch derived from envelope.target MUST still block Stripe, Razorpay, GitHub
+        ks = KillSwitchMatrix(tenant_id=tid)
+        for integ, req_path, body, tok in (
+            ("stripe", "/api/billing/checkout", {"provider": "stripe", "tier": "STARTER"}, owner_tok),
+            ("razorpay", "/api/billing/checkout", {"provider": "razorpay", "tier": "STARTER"}, owner_tok),
+            ("github", "/api/coworker/nodes/github/pr", {"repo": "acme/demo", "branch": "feat/ks", "title": "t", "body": "b", "files": []}, owner_tok),
+        ):
+            sid = ks.activate(KillSwitchLevel.INTEGRATION, integ, f"block {integ}", activated_by="HUMAN_OWNER")
+            try:
+                calls.clear()
+                st, d = _http("POST", req_path, body, token=tok)
+                assert st == 403 and "KILL_SWITCH_ACTIVE" in str(d.get("code", "")), (integ, st, d)
+                assert calls == [], (integ, calls)
+            finally:
+                ks.deactivate(sid, deactivated_by="HUMAN_OWNER")
+
+        # 3. Prepare valid GitHub approval & grant, then try to tamper file content, cross-tenant, and revoke
+        gh_payload = {
+            "repo": "acme/demo", "branch": "feat/tamper", "base_branch": "main",
+            "title": "Safe", "body": "Safe",
+            "files": [{"path": "README.md", "sha256": hashlib.sha256(b"safe\n").hexdigest()}],
+        }
+        appr_g = approvals_manager.create_approval_request(
+            tid, cid, "act_gt", "EXTERNAL_API_WRITE", gh_payload, agent_uid, agent_uid, approver_role="OWNER"
+        )
+        approvals_manager.approve(appr_g["approval_id"], tid, cid, owner_uid, PrincipalType.OWNER.value, "OWNER")
+        grt_g = authority_gateway.issue_grant(
+            tenant_id=tid, identity_id=agent_uid, operation="EXTERNAL_API_WRITE",
+            resource="github:pr:acme/demo:feat/tamper", granted_by=owner_uid,
+            granted_by_type=PrincipalType.OWNER.value, ttl_seconds=120.0,
+        )
+        # 3a. Tampered file content -> APPROVAL_PAYLOAD_MISMATCH (0 GitHub calls!)
+        calls.clear()
+        st, d = _http(
+            "POST", "/api/coworker/nodes/github/pr",
+            {
+                "repo": "acme/demo", "branch": "feat/tamper", "base_branch": "main",
+                "title": "Safe", "body": "Safe",
+                "files": [{"path": "README.md", "content": "EVIL BACKDOOR\n"}],
+                "approval_id": appr_g["approval_id"], "grant_id": grt_g.grant_id,
+            },
+            token=agent_tok,
+        )
+        assert st == 403 and "APPROVAL_PAYLOAD_MISMATCH" in str(d.get("code", "")), (st, d)
+        assert calls == []
+
+        # 3b. Cross-tenant replay -> 403 (0 GitHub calls!)
+        st, d = _http(
+            "POST", "/api/coworker/nodes/github/pr",
+            {
+                "repo": "acme/demo", "branch": "feat/tamper", "base_branch": "main",
+                "title": "Safe", "body": "Safe",
+                "files": [{"path": "README.md", "content": "safe\n"}],
+                "approval_id": appr_g["approval_id"], "grant_id": grt_g.grant_id,
+            },
+            token=agent2_tok,
+        )
+        assert st == 403 and calls == [], (st, d)
+
+        # 3c. Revoked grant -> 403 (0 GitHub calls!)
+        authority_gateway.revoke_grant(grt_g.grant_id, tenant_id=tid, revoked_by=owner_uid, reason="revoked")
+        st, d = _http(
+            "POST", "/api/coworker/nodes/github/pr",
+            {
+                "repo": "acme/demo", "branch": "feat/tamper", "base_branch": "main",
+                "title": "Safe", "body": "Safe",
+                "files": [{"path": "README.md", "content": "safe\n"}],
+                "approval_id": appr_g["approval_id"], "grant_id": grt_g.grant_id,
+            },
+            token=agent_tok,
+        )
+        assert st == 403 and "GRANT_REVOKED" in str(d.get("code", "")), (st, d)
+        assert calls == []
+
+        # 4. Expired approval + altered tier on Razorpay -> 403 (0 calls!)
+        rzp_starter = {"amount": 416500, "currency": "INR", "receipt": f"rcpt_{tid}"[:40], "notes": {"tenant_id": tid}}
+        appr_exp = approvals_manager.create_approval_request(
+            tid, cid, "act_rexp", "COMMIT_SPEND", rzp_starter, agent_uid, agent_uid,
+            approver_role="OWNER", expires_in_seconds=-5.0,
+        )
+        with db.get_connection() as conn:
+            conn.execute(
+                "UPDATE action_approvals SET status='APPROVED', approver_id=?, approver_type='OWNER' WHERE approval_id=?",
+                (owner_uid, appr_exp["approval_id"]),
+            )
+            conn.commit()
+        grt_r = authority_gateway.issue_grant(
+            tenant_id=tid, identity_id=agent_uid, operation="COMMIT_SPEND",
+            resource="razorpay:/orders", granted_by=owner_uid,
+            granted_by_type=PrincipalType.OWNER.value, ttl_seconds=120.0,
+        )
+        st, d = _http(
+            "POST", "/api/billing/checkout",
+            {"provider": "razorpay", "tier": "STARTER", "approval_id": appr_exp["approval_id"], "grant_id": grt_r.grant_id},
+            token=agent_tok,
+        )
+        assert st == 403 and "APPROVAL_EXPIRED" in str(d.get("code", "")), (st, d)
+        assert calls == []
+
+        # Altered tier (STARTER approved -> PRO requested)
+        appr_ok = approvals_manager.create_approval_request(
+            tid, cid, "act_rpro", "COMMIT_SPEND", rzp_starter, agent_uid, agent_uid, approver_role="OWNER"
+        )
+        approvals_manager.approve(appr_ok["approval_id"], tid, cid, owner_uid, PrincipalType.OWNER.value, "OWNER")
+        st, d = _http(
+            "POST", "/api/billing/checkout",
+            {"provider": "razorpay", "tier": "PRO", "approval_id": appr_ok["approval_id"], "grant_id": grt_r.grant_id},
+            token=agent_tok,
+        )
+        assert st == 403 and "APPROVAL_PAYLOAD_MISMATCH" in str(d.get("code", "")), (st, d)
+        assert calls == []
+
+        # 5. Stripe without existing customer_id and only ONE approval fails closed at create_customer (0 calls!)
+        st, d = _http(
+            "POST", "/api/billing/checkout",
+            {"provider": "stripe", "tier": "STARTER", "approval_id": appr_ok["approval_id"], "grant_id": grt_r.grant_id},
+            token=agent_tok,
+        )
+        assert st == 403 and calls == [], (st, d)
+    finally:
+        srv.shutdown()
+        srv.server_close()

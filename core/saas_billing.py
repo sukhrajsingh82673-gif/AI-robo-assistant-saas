@@ -267,10 +267,9 @@ class StripeBillingAdapter:
             raise ValueError("tenant_id is mandatory for Stripe writes (no default tenant allowed)")
         resolved_company = company_id or f"cmp_{tenant_id}"
         now = time.time()
-        params = dict(form)
-        params["integration_id"] = "stripe"
-        if grant_id:
-            params["grant_id"] = grant_id
+        # Keep envelope.parameters strictly equal to the approved business payload so
+        # SHA-256 approval digest verification matches cleanly; carry grant_id on
+        # authorization_contract_id instead of mutating parameters.
         env = ActionEnvelope(
             action_id=f"act_stripe_{uuid.uuid4().hex[:10]}",
             tenant_id=tenant_id,
@@ -284,7 +283,7 @@ class StripeBillingAdapter:
             intent=f"Stripe POST {path}",
             parameters_hash="",
             risk_class="HIGH",
-            authorization_contract_id=None,
+            authorization_contract_id=grant_id,
             approval_id=approval_id,
             credential_handle=None,
             idempotency_key=f"stripe-{uuid.uuid4().hex[:20]}",
@@ -293,7 +292,7 @@ class StripeBillingAdapter:
             causality_id="stripe_post",
             created_at=now,
             expires_at=now + 60.0,
-            parameters=params,
+            parameters=dict(form),
             action_class="COMMIT_SPEND" if amount_minor_units > 0 else "EXTERNAL_API_WRITE",
             principal_type=principal_type,
             principal_id=principal_id,
@@ -319,7 +318,19 @@ class StripeBillingAdapter:
             body = exc.read().decode("utf-8", "replace")[:500]
             raise RuntimeError(f"Stripe HTTP {exc.code}: {body}") from exc
 
-    def create_customer(self, tenant_id: str, email: str, company_name: str = "Enterprise") -> Dict[str, Any]:
+    def create_customer(
+        self,
+        tenant_id: str,
+        email: str,
+        company_name: str = "Enterprise",
+        *,
+        company_id: str = "",
+        principal_id: str = "agt_billing",
+        principal_type: str = "AGENT",
+        approval_id: Optional[str] = None,
+        grant_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from core.action_gateway import ActionGatewayRejection
         if not self.is_configured():
             return {
                 "success": False,
@@ -333,7 +344,11 @@ class StripeBillingAdapter:
                 "email": email,
                 "name": company_name,
                 "metadata[tenant_id]": tenant_id,
-            }, tenant_id=tenant_id)
+            }, tenant_id=tenant_id, company_id=company_id, principal_id=principal_id,
+               principal_type=principal_type, approval_id=approval_id, grant_id=grant_id)
+        except ActionGatewayRejection as exc:
+            return {"success": False, "code": f"GATEWAY_DENIED:{exc.rule}", "provider": "stripe",
+                    "rule": exc.rule, "step": exc.step, "detail": exc.message}
         except Exception as exc:
             logger.error("STRIPE: create_customer failed: %s", exc)
             return {"success": False, "code": "PROVIDER_ERROR", "provider": "stripe",
@@ -353,7 +368,14 @@ class StripeBillingAdapter:
         tier: str,
         success_url: str,
         cancel_url: str,
+        *,
+        company_id: str = "",
+        principal_id: str = "agt_billing",
+        principal_type: str = "AGENT",
+        approval_id: Optional[str] = None,
+        grant_id: Optional[str] = None,
     ) -> Dict[str, Any]:
+        from core.action_gateway import ActionGatewayRejection
         if not self.is_configured():
             return {
                 "success": False,
@@ -362,6 +384,7 @@ class StripeBillingAdapter:
                 "required_env": ["STRIPE_SECRET_KEY"],
                 "detail": "Set STRIPE_SECRET_KEY to open a real Stripe checkout session.",
             }
+        amount_minor = int(round(amount_usd * 100))
         try:
             body = self._post("/checkout/sessions", {
                 "mode": "subscription" if tier else "payment",
@@ -370,11 +393,16 @@ class StripeBillingAdapter:
                 "cancel_url": cancel_url,
                 "line_items[0][quantity]": 1,
                 "line_items[0][price_data][currency]": "usd",
-                "line_items[0][price_data][unit_amount]": int(round(amount_usd * 100)),
+                "line_items[0][price_data][unit_amount]": amount_minor,
                 "line_items[0][price_data][product_data][name]": f"ZONATA {tier.title()} plan",
                 "line_items[0][price_data][recurring][interval]": "month",
                 "metadata[tenant_id]": tenant_id,
-            }, tenant_id=tenant_id)
+            }, tenant_id=tenant_id, company_id=company_id, principal_id=principal_id,
+               principal_type=principal_type, approval_id=approval_id, grant_id=grant_id,
+               amount_minor_units=amount_minor)
+        except ActionGatewayRejection as exc:
+            return {"success": False, "code": f"GATEWAY_DENIED:{exc.rule}", "provider": "stripe",
+                    "rule": exc.rule, "step": exc.step, "detail": exc.message}
         except Exception as exc:
             logger.error("STRIPE: checkout session failed: %s", exc)
             return {"success": False, "code": "PROVIDER_ERROR", "provider": "stripe",
@@ -396,6 +424,7 @@ class StripeBillingAdapter:
         approval_id: Optional[str] = None,
         grant_id: Optional[str] = None,
     ) -> Dict[str, Any]:
+        from core.action_gateway import ActionGatewayRejection
         if not tenant_id or tenant_id == "default":
             raise ValueError("tenant_id is mandatory for sync_metered_usage")
         if not self.is_configured():
@@ -405,6 +434,9 @@ class StripeBillingAdapter:
                 "quantity": int(quantity),
                 "action": "set",
             }, tenant_id=tenant_id, company_id=company_id, approval_id=approval_id, grant_id=grant_id)
+        except ActionGatewayRejection as exc:
+            return {"success": False, "code": f"GATEWAY_DENIED:{exc.rule}", "provider": "stripe",
+                    "rule": exc.rule, "step": exc.step, "detail": exc.message}
         except Exception as exc:
             return {"success": False, "code": "PROVIDER_ERROR", "detail": str(exc)[:400]}
         return {"success": True, "quantity": quantity, "provider": "stripe", "raw_id": body.get("id")}
@@ -481,10 +513,6 @@ class RazorpayBillingAdapter:
             raise ValueError("tenant_id is mandatory for Razorpay writes (no default tenant allowed)")
         resolved_company = company_id or f"cmp_{tenant_id}"
         now = time.time()
-        params = dict(payload)
-        params["integration_id"] = "razorpay"
-        if grant_id:
-            params["grant_id"] = grant_id
         env = ActionEnvelope(
             action_id=f"act_rzp_{uuid.uuid4().hex[:10]}",
             tenant_id=tenant_id,
@@ -498,7 +526,7 @@ class RazorpayBillingAdapter:
             intent=f"Razorpay POST {path}",
             parameters_hash="",
             risk_class="HIGH",
-            authorization_contract_id=None,
+            authorization_contract_id=grant_id,
             approval_id=approval_id,
             credential_handle=None,
             idempotency_key=f"rzp-{uuid.uuid4().hex[:20]}",
@@ -507,7 +535,7 @@ class RazorpayBillingAdapter:
             causality_id="razorpay_post",
             created_at=now,
             expires_at=now + 60.0,
-            parameters=params,
+            parameters=dict(payload),
             action_class="COMMIT_SPEND" if amount_minor_units > 0 else "EXTERNAL_API_WRITE",
             principal_type=principal_type,
             principal_id=principal_id,
@@ -530,7 +558,19 @@ class RazorpayBillingAdapter:
             body = exc.read().decode("utf-8", "replace")[:500]
             raise RuntimeError(f"Razorpay HTTP {exc.code}: {body}") from exc
 
-    def create_customer(self, tenant_id: str, email: str, company_name: str = "Enterprise") -> Dict[str, Any]:
+    def create_customer(
+        self,
+        tenant_id: str,
+        email: str,
+        company_name: str = "Enterprise",
+        *,
+        company_id: str = "",
+        principal_id: str = "agt_billing",
+        principal_type: str = "AGENT",
+        approval_id: Optional[str] = None,
+        grant_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from core.action_gateway import ActionGatewayRejection
         if not self.is_configured():
             return {
                 "success": False,
@@ -545,7 +585,11 @@ class RazorpayBillingAdapter:
                 "email": email,
                 "notes": {"tenant_id": tenant_id},
                 "fail_existing": "0",
-            }, tenant_id=tenant_id)
+            }, tenant_id=tenant_id, company_id=company_id, principal_id=principal_id,
+               principal_type=principal_type, approval_id=approval_id, grant_id=grant_id)
+        except ActionGatewayRejection as exc:
+            return {"success": False, "code": f"GATEWAY_DENIED:{exc.rule}", "provider": "razorpay",
+                    "rule": exc.rule, "step": exc.step, "detail": exc.message}
         except Exception as exc:
             logger.error("RAZORPAY: create_customer failed: %s", exc)
             return {"success": False, "code": "PROVIDER_ERROR", "provider": "razorpay",
@@ -557,7 +601,19 @@ class RazorpayBillingAdapter:
             "tenant_id": tenant_id,
         }
 
-    def create_order(self, amount_inr: float, tenant_id: str, receipt: str) -> Dict[str, Any]:
+    def create_order(
+        self,
+        amount_inr: float,
+        tenant_id: str,
+        receipt: str,
+        *,
+        company_id: str = "",
+        principal_id: str = "agt_billing",
+        principal_type: str = "AGENT",
+        approval_id: Optional[str] = None,
+        grant_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from core.action_gateway import ActionGatewayRejection
         if not self.is_configured():
             return {
                 "success": False,
@@ -566,13 +622,25 @@ class RazorpayBillingAdapter:
                 "required_env": ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET"],
                 "detail": "Set Razorpay key id/secret to create real orders.",
             }
+        amount_paise = int(round(amount_inr * 100))
+        # Normalize INR -> USD cents for ActionGateway spend checks (matches api_server's 1 USD = 85 INR rate).
+        # Keep the exact INR amount in payload for Razorpay and SHA-256 approval digest binding.
+        inr_per_usd = float(os.environ.get("ZONATA_INR_PER_USD", "85.0") or "85.0")
+        if inr_per_usd <= 0:
+            inr_per_usd = 85.0
+        amount_usd_cents = int(round((amount_inr / inr_per_usd) * 100))
         try:
             body = self._post("/orders", {
-                "amount": int(round(amount_inr * 100)),
+                "amount": amount_paise,
                 "currency": "INR",
                 "receipt": receipt[:40],
                 "notes": {"tenant_id": tenant_id},
-            }, tenant_id=tenant_id)
+            }, tenant_id=tenant_id, company_id=company_id, principal_id=principal_id,
+               principal_type=principal_type, approval_id=approval_id, grant_id=grant_id,
+               amount_minor_units=amount_usd_cents)
+        except ActionGatewayRejection as exc:
+            return {"success": False, "code": f"GATEWAY_DENIED:{exc.rule}", "provider": "razorpay",
+                    "rule": exc.rule, "step": exc.step, "detail": exc.message}
         except Exception as exc:
             logger.error("RAZORPAY: create_order failed: %s", exc)
             return {"success": False, "code": "PROVIDER_ERROR", "provider": "razorpay",

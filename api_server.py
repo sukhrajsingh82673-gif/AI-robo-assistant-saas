@@ -11935,21 +11935,47 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             success_url = req_data.get("success_url") or f"{base}/?billing=success"
             cancel_url = req_data.get("cancel_url") or f"{base}/?billing=cancelled"
 
+            # Derive caller principal strictly from verified auth_context (never req_data)
+            _role_up = str((auth_context or {}).get("role") or "").upper()
+            _ptype_raw = str((auth_context or {}).get("principal_type") or "").upper()
+            if _ptype_raw in ("AGENT", "AI_EMPLOYEE", "MODEL") or _role_up in ("AGENT", "AI_EMPLOYEE", "MODEL"):
+                _bill_ptype = _ptype_raw if _ptype_raw in ("AGENT", "AI_EMPLOYEE", "MODEL") else _role_up
+            elif _role_up == "OWNER":
+                _bill_ptype = "OWNER"
+            else:
+                _bill_ptype = "HUMAN"
+            _bill_pid = str((auth_context or {}).get("user_id") or (auth_context or {}).get("agent_id") or "")
+            _bill_approval = req_data.get("approval_id")
+            _bill_grant = req_data.get("grant_id")
+            _cust_approval = req_data.get("customer_approval_id") or _bill_approval
+            _cust_grant = req_data.get("customer_grant_id") or _bill_grant
+            _bill_cid = company_id or ""
+
             if provider == "stripe":
-                cust = saas_billing_engine.stripe.create_customer(
-                    tenant_id=tenant_id,
-                    email=req_data.get("email") or f"{tenant_id}@example.com",
-                    company_name=req_data.get("company_name") or "Enterprise",
-                )
-                if not cust.get("success"):
-                    self._send_json({
-                        "error": "Stripe is not available",
-                        "code": cust.get("code", "PROVIDER_ERROR"),
-                        "provider": "stripe",
-                        "detail": cust.get("detail"),
-                        "required_env": cust.get("required_env", []),
-                    }, status=503)
-                    return
+                existing_customer_id = str(req_data.get("customer_id") or "").strip()
+                if existing_customer_id:
+                    cust = {"success": True, "stripe_customer_id": existing_customer_id}
+                else:
+                    cust = saas_billing_engine.stripe.create_customer(
+                        tenant_id=tenant_id,
+                        email=req_data.get("email") or f"{tenant_id}@example.com",
+                        company_name=req_data.get("company_name") or "Enterprise",
+                        company_id=_bill_cid,
+                        principal_id=_bill_pid or "unknown",
+                        principal_type=_bill_ptype,
+                        approval_id=_cust_approval,
+                        grant_id=_cust_grant,
+                    )
+                    if not cust.get("success"):
+                        _st = 403 if str(cust.get("code") or "").startswith("GATEWAY_DENIED") else 503
+                        self._send_json({
+                            "error": "Stripe is not available" if _st == 503 else "Action denied by governance gateway",
+                            "code": cust.get("code", "PROVIDER_ERROR"),
+                            "provider": "stripe",
+                            "detail": cust.get("detail"),
+                            "required_env": cust.get("required_env", []),
+                        }, status=_st)
+                        return
                 session = saas_billing_engine.stripe.create_checkout_session(
                     tenant_id=tenant_id,
                     customer_id=cust.get("stripe_customer_id"),
@@ -11957,15 +11983,21 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     tier=tier.value,
                     success_url=success_url,
                     cancel_url=cancel_url,
+                    company_id=_bill_cid,
+                    principal_id=_bill_pid or "unknown",
+                    principal_type=_bill_ptype,
+                    approval_id=_bill_approval,
+                    grant_id=_bill_grant,
                 )
                 if not session.get("success"):
+                    _st = 403 if str(session.get("code") or "").startswith("GATEWAY_DENIED") else 503
                     self._send_json({
-                        "error": "Stripe checkout could not be created",
+                        "error": "Stripe checkout could not be created" if _st == 503 else "Action denied by governance gateway",
                         "code": session.get("code", "PROVIDER_ERROR"),
                         "provider": "stripe",
                         "detail": session.get("detail"),
                         "required_env": session.get("required_env", []),
-                    }, status=503)
+                    }, status=_st)
                     return
                 self._send_json({
                     "success": True,
@@ -11982,15 +12014,21 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     amount_inr=plan.monthly_price_usd * 85.0,
                     tenant_id=tenant_id,
                     receipt=f"rcpt_{tenant_id}"[:40],
+                    company_id=_bill_cid,
+                    principal_id=_bill_pid or "unknown",
+                    principal_type=_bill_ptype,
+                    approval_id=_bill_approval,
+                    grant_id=_bill_grant,
                 )
                 if not order.get("success"):
+                    _st = 403 if str(order.get("code") or "").startswith("GATEWAY_DENIED") else 503
                     self._send_json({
-                        "error": "Razorpay is not available",
+                        "error": "Razorpay is not available" if _st == 503 else "Action denied by governance gateway",
                         "code": order.get("code", "PROVIDER_ERROR"),
                         "provider": "razorpay",
                         "detail": order.get("detail"),
                         "required_env": order.get("required_env", []),
-                    }, status=503)
+                    }, status=_st)
                     return
                 self._send_json({
                     "success": True,

@@ -122,6 +122,11 @@ class ZonataActionGateway:
         ks_execution_id = str(ks_params.get("execution_id") or "")
         ks_domain = str(ks_params.get("domain") or "")
         ks_tool_id = str(ks_params.get("tool_id") or envelope.capability_id or "")
+        ks_integration_id = str(ks_params.get("integration_id") or "")
+        if not ks_integration_id and envelope.target and ":" in str(envelope.target):
+            _tgt_prefix = str(envelope.target).split(":", 1)[0].strip().lower()
+            if _tgt_prefix and _tgt_prefix not in ("http", "https", "file"):
+                ks_integration_id = _tgt_prefix
         try:
             with db.get_connection() as conn:
                 cur = conn.cursor()
@@ -153,7 +158,7 @@ class ZonataActionGateway:
                         envelope.agent_id,
                         envelope.principal_id or envelope.agent_id,
                         ks_params.get("mission_id") or envelope.mission_id or "",
-                        ks_params.get("integration_id") or "",
+                        ks_integration_id,
                         ks_params.get("model_provider") or "",
                         1 if (
                             self._spend_amount_minor_units(envelope) > 0
@@ -348,12 +353,55 @@ class ZonataActionGateway:
                     steps_path=steps_path,
                 )
 
-        # 3. Resolve active delegation or profile
-        active_del = delegation_manager.get_active_delegation(
-            envelope.tenant_id, envelope.company_id, envelope.principal_id or envelope.agent_id
+        # 3. Resolve server-side user roles (never trust caller params or unverified principal_type)
+        principal_id = envelope.principal_id or envelope.agent_id
+        server_roles: List[str] = []
+        server_depts: List[str] = []
+        if principal_type not in governed_types:
+            try:
+                with db.get_connection() as conn:
+                    urow = conn.execute(
+                        "SELECT role FROM users WHERE user_id = ? AND tenant_id = ?",
+                        (principal_id, envelope.tenant_id),
+                    ).fetchone()
+                    if urow and urow[0]:
+                        server_roles = [str(urow[0]).upper()]
+            except Exception:
+                server_roles = []
+        else:
+            try:
+                with db.get_connection() as conn:
+                    erow = conn.execute(
+                        "SELECT department FROM ai_employees WHERE employee_id = ? AND tenant_id = ?",
+                        (principal_id, envelope.tenant_id),
+                    ).fetchone()
+                    if erow and erow[0]:
+                        server_depts = [str(erow[0]).lower()]
+            except Exception:
+                server_depts = []
+
+        verified_human_owner = (
+            principal_type not in governed_types
+            and "OWNER" in server_roles
         )
+        is_owner_saas_checkout = (
+            verified_human_owner
+            and envelope.workflow_id == "saas_billing"
+            and str(envelope.target or "") in (
+                "stripe:/customers",
+                "stripe:/checkout/sessions",
+                "razorpay:/customers",
+                "razorpay:/orders",
+            )
+        )
+
+        # 4. Resolve active delegation or profile
+        active_del = delegation_manager.get_active_delegation(
+            envelope.tenant_id, envelope.company_id, principal_id
+        )
+        default_grade = envelope.principal_grade or ("G1" if verified_human_owner else None)
         profile = authority_profile_manager.get_profile(
-            envelope.tenant_id, envelope.company_id, envelope.principal_id or envelope.agent_id, grade=envelope.principal_grade
+            envelope.tenant_id, envelope.company_id, principal_id, grade=default_grade
         )
 
         effective_single_limit = profile["single"]
@@ -404,31 +452,7 @@ class ZonataActionGateway:
         try:
             from core.policy_engine_v2 import PolicyContext, PolicyDecision, policy_engine_v2
 
-            # 1. Server-side roles & departments (never trust envelope.parameters!)
-            server_roles: List[str] = []
-            server_depts: List[str] = []
-            if principal_type not in governed_types:
-                try:
-                    with db.get_connection() as conn:
-                        urow = conn.execute(
-                            "SELECT role FROM users WHERE user_id = ? AND tenant_id = ?",
-                            (principal_id, envelope.tenant_id),
-                        ).fetchone()
-                        if urow and urow[0]:
-                            server_roles = [str(urow[0]).upper()]
-                except Exception:
-                    server_roles = []
-            else:
-                try:
-                    with db.get_connection() as conn:
-                        erow = conn.execute(
-                            "SELECT department FROM ai_employees WHERE employee_id = ? AND tenant_id = ?",
-                            (principal_id, envelope.tenant_id),
-                        ).fetchone()
-                        if erow and erow[0]:
-                            server_depts = [str(erow[0]).lower()]
-                except Exception:
-                    server_depts = []
+            # 1. Server-side roles & departments already loaded from DB above (never trust envelope.parameters!)
 
             # 2. Server-side tool risk class derived from authoritative ActionClass
             if act_class in ("DELETE_DATA", "LEGAL_COMMITMENT", "CHANGE_PERMISSION"):
@@ -452,12 +476,14 @@ class ZonataActionGateway:
             if act_class in ("COMMIT_SPEND", "POST_LEDGER", "FINANCIAL_TRANSFER", "DELETE_DATA", "CHANGE_PERMISSION"):
                 server_data_class = "HIGHLY_RESTRICTED" if server_is_external_model else "RESTRICTED"
 
-            # 5. Server-side remaining budget (never trust params["remaining_budget_usd"]!)
-            server_remaining_usd = 0.0
+            # 5. Server-side remaining budget in USD (monthly_cap is USD, NOT cents!)
             if spend_amount_cents > 0:
                 monthly_cap = profile.get("monthly")
                 if monthly_cap is not None:
-                    server_remaining_usd = max(0.0, float(monthly_cap) / 100.0)
+                    spent_minor = authority_profile_manager.get_monthly_spent(
+                        envelope.tenant_id, envelope.company_id, principal_id
+                    )
+                    server_remaining_usd = max(0.0, float(monthly_cap) - (float(spent_minor) / 100.0))
                 else:
                     server_remaining_usd = max(0.0, float(effective_single_limit))
             else:
@@ -511,10 +537,18 @@ class ZonataActionGateway:
                     reason="; ".join(p_res.reasons), steps_path=steps_path,
                 )
             if p_res.decision == PolicyDecision.REQUIRE_APPROVAL and not envelope.approval_id:
-                return self._record_and_reject(
-                    decision_id, envelope, step=5, rule_id="POLICY_REQUIRE_APPROVAL",
-                    reason="; ".join(p_res.reasons), steps_path=steps_path,
-                )
+                if is_owner_saas_checkout:
+                    steps_path.append({
+                        "step": 5,
+                        "gate": "OWNER_SELF_CHECKOUT_POLICY",
+                        "status": "PASSED",
+                        "reason": "Server-verified OWNER paying for own tenant SaaS subscription",
+                    })
+                else:
+                    return self._record_and_reject(
+                        decision_id, envelope, step=5, rule_id="POLICY_REQUIRE_APPROVAL",
+                        reason="; ".join(p_res.reasons), steps_path=steps_path,
+                    )
         except Exception as exc:
             return self._record_and_reject(
                 decision_id, envelope, step=5, rule_id="POLICY_ENGINE_UNAVAILABLE",
@@ -525,20 +559,26 @@ class ZonataActionGateway:
         # ---------------------------------------------------------------------
         # Step 6: Budget availability (Rule 20). Actual reservation happens
         # immediately before execution so rejected actions never consume budget.
+        # A server-verified OWNER paying for their own SaaS subscription via
+        # /api/billing/checkout does not need a pre-seeded AI operating budget.
         # ---------------------------------------------------------------------
         if spend_amount_cents > 0:
-            category = self._budget_category(envelope)
-            budget_ok = spend_budget_guard.check_available(
-                envelope.tenant_id, envelope.company_id, category, spend_amount_cents
-            )
-            if not budget_ok:
-                return self._record_and_reject(
-                    decision_id, envelope, step=6, rule_id="BUDGET_EXHAUSTED",
-                    reason=f"Insufficient budget remaining in category '{category}' for spend of {spend_amount_cents} minor units",
-                    steps_path=steps_path,
+            if is_owner_saas_checkout:
+                steps_path.append({"step": 6, "gate": "BUDGET_AVAILABILITY", "status": "SKIPPED_OWNER_SELF_CHECKOUT"})
+            else:
+                category = self._budget_category(envelope)
+                budget_ok = spend_budget_guard.check_available(
+                    envelope.tenant_id, envelope.company_id, category, spend_amount_cents
                 )
-
-        steps_path.append({"step": 6, "gate": "BUDGET_AVAILABILITY", "status": "PASSED"})
+                if not budget_ok:
+                    return self._record_and_reject(
+                        decision_id, envelope, step=6, rule_id="BUDGET_EXHAUSTED",
+                        reason=f"Insufficient budget remaining in category '{category}' for spend of {spend_amount_cents} minor units",
+                        steps_path=steps_path,
+                    )
+                steps_path.append({"step": 6, "gate": "BUDGET_AVAILABILITY", "status": "PASSED"})
+        else:
+            steps_path.append({"step": 6, "gate": "BUDGET_AVAILABILITY", "status": "PASSED"})
 
         # ---------------------------------------------------------------------
         # Step 7: Segregation of duties (requester != maker != approver)
@@ -588,9 +628,11 @@ class ZonataActionGateway:
         steps_path.append({"step": 8, "gate": "APPROVAL_REQUIREMENT", "status": "PASSED"})
 
         # Step 8b: Scoped, revocable, non-transferable AuthorityGateway grant verification.
+        # Accept grant_id via dedicated envelope.authorization_contract_id (preferred, keeps
+        # envelope.parameters pure for SHA-256 approval digest binding) or parameters["grant_id"].
         # Governed principals executing ANY side effect (anything other than READ_INTERNAL)
         # MUST present a valid persisted grant; omitting grant_id NEVER skips this check.
-        grant_id = (envelope.parameters or {}).get("grant_id")
+        grant_id = envelope.authorization_contract_id or (envelope.parameters or {}).get("grant_id")
         is_side_effect = act_class != ActionClass.READ_INTERNAL.value
         if principal_type in governed_types and is_side_effect and not grant_id:
             return self._record_and_reject(
