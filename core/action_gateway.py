@@ -168,9 +168,13 @@ class ZonataActionGateway:
             # Avoid double-consuming single-use approval/grant when a governed outer call
             # (e.g. ZonataAgentRuntime / ADK / LangGraph / Temporal / EmailSendTool) invokes
             # an inner governed helper (e.g. LedgerKernel.post_journal_entry) on the same thread.
-            # Guard strictly by (tenant_id, company_id, action_class) AND either the exact same
-            # non-empty idempotency_key (propagating the inner target for 2-hop tool->kernel) or
-            # a single matching-target handoff so sibling calls cannot piggyback.
+            # INVARIANT:
+            # 1. ALWAYS re-check kill switches and Owner "OFF" switch on EVERY nested call.
+            # 2. Share a mutable single-handoff state across the outer execution:
+            #    - at most ONE depth-1 handoff (matching idempotency_key or target),
+            #    - at most ONE depth-2 handoff (matching target ONLY, e.g. tool -> kernel).
+            #    Any second/sibling call falls through to normal full gate evaluation where
+            #    single-use approval & grant are already consumed (never sends twice).
             active_ctx = getattr(_ACTIVE_EXEC_CTX, "current", None)
             _cur_cls = envelope.action_class or ActionClass.READ_INTERNAL.value
             _cur_idem = envelope.idempotency_key or ""
@@ -184,8 +188,34 @@ class ZonataActionGateway:
             ):
                 _idem_match = bool(_cur_idem and active_ctx["idempotency_key"] and _cur_idem == active_ctx["idempotency_key"])
                 _target_match = bool(_cur_target and active_ctx["target"] and _cur_target == active_ctx["target"])
-                if (_idem_match or _target_match) and not active_ctx["handoff_used"]:
-                    active_ctx["handoff_used"] = True
+                _state = active_ctx["state"]
+                _allow_handoff = False
+                _slot_key = ""
+                if active_ctx["depth"] == 0 and (_idem_match or _target_match) and not _state["depth1_used"]:
+                    _allow_handoff = True
+                    _slot_key = "depth1_used"
+                elif active_ctx["depth"] == 1 and _target_match and not _state["depth2_used"]:
+                    _allow_handoff = True
+                    _slot_key = "depth2_used"
+                if _allow_handoff:
+                    # 1. Re-check kill switches before allowing ANY nested effect.
+                    ks_hit = self._check_kill_switches(envelope)
+                    if ks_hit:
+                        raise ActionGatewayRejection(1, ks_hit[0], ks_hit[1])
+                    # 2. Re-check Owner "OFF" switch before allowing ANY nested effect.
+                    try:
+                        from core.authority.autonomy_ladder_v2 import action_autonomy_registry
+                        if action_autonomy_registry.is_action_off(envelope.tenant_id, envelope.company_id, _cur_cls):
+                            raise ActionGatewayRejection(
+                                1,
+                                "ACTION_TYPE_OFF",
+                                f"Action type '{_cur_cls}' is switched OFF by the owner.",
+                            )
+                    except ActionGatewayRejection:
+                        raise
+                    except Exception:
+                        pass
+                    _state[_slot_key] = True
                     _child_ctx = {
                         "tenant_id": envelope.tenant_id,
                         "company_id": envelope.company_id,
@@ -193,7 +223,7 @@ class ZonataActionGateway:
                         "idempotency_key": _cur_idem or active_ctx["idempotency_key"],
                         "target": _cur_target or active_ctx["target"],
                         "depth": active_ctx["depth"] + 1,
-                        "handoff_used": False,
+                        "state": _state,
                     }
                     _ACTIVE_EXEC_CTX.current = _child_ctx
                     try:
@@ -273,7 +303,7 @@ class ZonataActionGateway:
                 "idempotency_key": envelope.idempotency_key or "",
                 "target": str(envelope.target or ""),
                 "depth": 0,
-                "handoff_used": False,
+                "state": {"depth1_used": False, "depth2_used": False},
             }
             try:
                 result = executor_fn()
@@ -364,29 +394,8 @@ class ZonataActionGateway:
         with tenant_scope(envelope.tenant_id, envelope.company_id):
             return self._evaluate_decision_gate(envelope)
 
-    def _evaluate_decision_gate(self, envelope: ActionEnvelope) -> PolicyDecisionResult:
-        """
-        Evaluates the fixed 9-step policy decision order.
-        First denial wins. Every decision is stored as a PolicyDecision and sealed in evidence.
-
-        Order:
-          Step 1: Kill switch
-          Step 2: Company and tenant status
-          Step 3: Capability truth table and reserved classes
-          Step 4: Principal type rules (Rule 15 principal separation; agents never call employees)
-          Step 5: Authority profile (G1-G9 semantics, single spend, hire, sops, constitution, autonomy ceiling)
-          Step 6: Budget reservation (Rule 20, concurrency-safe spend check)
-          Step 7: Segregation of duties (requester != maker != approver, self-approval blocked)
-          Step 8: Approval requirement (payload SHA-256 digest binding, timeouts, AI approver block)
-          Step 9: Rate limit throttle
-        """
-        decision_id = f"dec_{uuid.uuid4().hex[:16]}"
-        now = time.time()
-        steps_path: List[Dict[str, Any]] = []
-
-        # ---------------------------------------------------------------------
-        # Step 1: Kill switch check
-        # ---------------------------------------------------------------------
+    def _check_kill_switches(self, envelope: ActionEnvelope) -> Optional[Tuple[str, str]]:
+        """Evaluate active kill switches (matrix + coordination). Returns (rule_id, reason) if halted, else None."""
         ks_params = envelope.parameters or {}
         ks_session_id = str(ks_params.get("session_id") or "")
         ks_execution_id = str(ks_params.get("execution_id") or "")
@@ -435,7 +444,7 @@ class ZonataActionGateway:
                             or (envelope.action_class or "") in ("COMMIT_SPEND", "POST_LEDGER", "FINANCIAL_TRANSFER")
                         ) else 0,
                         1 if (envelope.action_class or "").startswith(("BROWSER", "TERMINAL", "HOST")) else 0,
-                        1 if (envelope.action_class or "") in ("SEND_EXTERNAL", "EXTERNAL_COMMUNICATION") else 0,
+                        1 if (envelope.action_class or "") in ("SEND_EXTERNAL", "SEND_EXTERNAL_MESSAGE", "EXTERNAL_COMMUNICATION") else 0,
                         ks_session_id, ks_session_id,
                         ks_execution_id, ks_execution_id,
                         ks_domain, ks_domain,
@@ -445,26 +454,67 @@ class ZonataActionGateway:
                 ks_row = cur.fetchone()
                 if ks_row:
                     level, target, reason = ks_row
-                    return self._record_and_reject(
-                        decision_id, envelope, step=1, rule_id="KILL_SWITCH_ACTIVE",
-                        reason=f"Execution halted by active {level} kill switch on '{target}': {reason}",
-                        steps_path=steps_path,
+                    return (
+                        "KILL_SWITCH_ACTIVE",
+                        f"Execution halted by active {level} kill switch on '{target}': {reason}",
                     )
         except Exception as e:
             if "no such table" not in str(e).lower():
-                return self._record_and_reject(
-                    decision_id, envelope, step=1, rule_id="KILL_SWITCH_UNAVAILABLE",
-                    reason=f"Unable to evaluate kill switch state: {e}",
-                    steps_path=steps_path,
-                )
+                return ("KILL_SWITCH_UNAVAILABLE", f"Unable to evaluate kill switch state: {e}")
 
         killed, reason = coordination.is_killed("AGENT", envelope.agent_id)
         if killed:
+            return ("KILL_SWITCH_ACTIVE", f"Agent execution killed by coordination coordinator: {reason}")
+        return None
+
+    def _evaluate_decision_gate(self, envelope: ActionEnvelope) -> PolicyDecisionResult:
+        """
+        Evaluates the fixed 9-step policy decision order.
+        First denial wins. Every decision is stored as a PolicyDecision and sealed in evidence.
+
+        Order:
+          Step 1: Kill switch (+ Owner OFF switch for ALL action types incl. READ/DRAFT/DOCUMENT)
+          Step 2: Company and tenant status
+          Step 3: Capability truth table and reserved classes
+          Step 4: Principal type rules (Rule 15 principal separation; agents never call employees)
+          Step 5: Authority profile (G1-G9 semantics, single spend, hire, sops, constitution, autonomy ceiling)
+          Step 6: Budget reservation (Rule 20, concurrency-safe spend check)
+          Step 7: Segregation of duties (requester != maker != approver, self-approval blocked)
+          Step 8: Approval requirement (payload SHA-256 digest binding, timeouts, AI approver block)
+          Step 9: Rate limit throttle
+        """
+        decision_id = f"dec_{uuid.uuid4().hex[:16]}"
+        now = time.time()
+        steps_path: List[Dict[str, Any]] = []
+
+        # ---------------------------------------------------------------------
+        # Step 1: Kill switch check
+        # ---------------------------------------------------------------------
+        ks_hit = self._check_kill_switches(envelope)
+        if ks_hit:
             return self._record_and_reject(
-                decision_id, envelope, step=1, rule_id="KILL_SWITCH_ACTIVE",
-                reason=f"Agent execution killed by coordination coordinator: {reason}",
-                steps_path=steps_path,
+                decision_id, envelope, step=1, rule_id=ks_hit[0],
+                reason=ks_hit[1], steps_path=steps_path,
             )
+
+        # Step 1b: Owner "Off" switch blocks EVERY action type (including READ_INTERNAL,
+        # CREATE_DOCUMENT, DRAFT, and even requests carrying an approval_id or grant_id).
+        _gate_cls = envelope.action_class or ActionClass.READ_INTERNAL.value
+        try:
+            from core.authority.autonomy_ladder_v2 import action_autonomy_registry
+            if action_autonomy_registry.is_action_off(envelope.tenant_id, envelope.company_id, _gate_cls):
+                return self._record_and_reject(
+                    decision_id, envelope, step=1, rule_id="ACTION_TYPE_OFF",
+                    reason=f"Action type '{_gate_cls}' is switched OFF by the owner.",
+                    steps_path=steps_path,
+                )
+        except Exception as e:
+            if "no such table" not in str(e).lower():
+                return self._record_and_reject(
+                    decision_id, envelope, step=1, rule_id="PERMISSION_STATE_UNAVAILABLE",
+                    reason=f"Unable to verify Owner permission state for '{_gate_cls}': {e}",
+                    steps_path=steps_path,
+                )
 
         steps_path.append({"step": 1, "gate": "KILL_SWITCH", "status": "PASSED"})
 

@@ -855,3 +855,97 @@ a { color: var(--ura-accent); }
 @media (max-width: 480px) {
   .ura-shell .ask-ura-bar-wrap { display: none; }
 }
+
+/* Action permissions screen — desktop & 390px phone-first */
+.ura-perm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+}
+.ura-perm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.ura-perm-head {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.ura-perm-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.ura-perm-title small {
+  color: var(--ura-fg-2);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.ura-perm-badges {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.ura-perm-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ura-perm-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.ura-perm-modes .ura-btn {
+  justify-content: center;
+  min-width: 0;
+  padding-inline: 8px;
+}
+.ura-perm-limit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.ura-perm-limit-input {
+  width: 96px;
+  min-width: 72px;
+}
+.ura-perm-used {
+  color: var(--ura-fg-3);
+  font-size: 11.5px;
+  margin-inline-start: auto;
+}
+.ura-perm-note {
+  color: var(--ura-fg-3);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+@media (max-width: 600px) {
+  .ura-perm-grid {
+    grid-template-columns: 1fr;
+  }
+  .ura-perm-modes .ura-btn,
+  .ura-perm-limit .ura-btn,
+  .ura-perm-limit-input {
+    min-height: 44px;
+  }
+  .ura-perm-limit {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .ura-perm-limit-input {
+    width: 100%;
+  }
+  .ura-perm-used {
+    margin-inline-start: 0;
+  }
+}

@@ -42,8 +42,8 @@
     },
     ".github/workflows/postgres_16_qualification.yml": {
       "is_symlink": false,
-      "sha256": "bd5ddfa4723a8cd9d8e8bd2932eeeb21b75d4f53b0c30380bd3e74a091b1cf83",
-      "size": 11773
+      "sha256": "5292a25420aa1514ed0ebff40d04bdacfe20a961fe78eef4c67ede6989d30112",
+      "size": 12303
     },
     ".gitignore": {
       "is_symlink": false,
@@ -302,8 +302,8 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "3492d64fc677ce08e2688b9d28d4b5bc79dd04e3c84fb6879e45b7802da61921",
-      "size": 647180
+      "sha256": "569bbce3cb020acf815d95c35ce8a7594bdb6f021a06e637f30163bfb8194594",
+      "size": 648332
     },
     "cli.py": {
       "is_symlink": false,
@@ -352,8 +352,8 @@
     },
     "core/action_gateway.py": {
       "is_symlink": false,
-      "sha256": "3598dd0c5325a170f99f0bdd579475ccebf7050a476ba55e0c6441e5835d36df",
-      "size": 73645
+      "sha256": "73a483e6f0e073d46b7be4956c29e6e83595eed8b15697c6f8f9212a083b7320",
+      "size": 76629
     },
     "core/adapters/ports.py": {
       "is_symlink": false,
@@ -2447,8 +2447,8 @@
     },
     "core/mcp/client.py": {
       "is_symlink": false,
-      "sha256": "3d06e956dfc9c660474dd76bd2cb1274d3ddebf0326f7fd8f7342bba36bed80f",
-      "size": 14596
+      "sha256": "ab7932afeb9225bbdeb551ebbe5a0b6516994c006dba3674b5b10250f5846aa9",
+      "size": 17819
     },
     "core/mcp/server.py": {
       "is_symlink": false,
@@ -9242,8 +9242,8 @@
     },
     "tests/ui_shell_smoke.js": {
       "is_symlink": false,
-      "sha256": "e47d68fa7e46f07c3dcdd3c861a10f57da5445997ce194d512d79971c09831f6",
-      "size": 13718
+      "sha256": "58457c5a836de63698c1c35663fed06f237b606507003a9d8139f3d0a2a28e4e",
+      "size": 18028
     },
     "tests/verify_live_staging_homepage.py": {
       "is_symlink": false,
@@ -9592,8 +9592,8 @@
     },
     "web/ura_screens.js": {
       "is_symlink": false,
-      "sha256": "5ba1ccf3a7eda6d06c16f5a0f1228cb21281c4aea0654a60ab6c549d1f956e22",
-      "size": 64672
+      "sha256": "29d551f31078cf63e6ad4633e9bf791b64829b0fab289dcb697b3be1ab50211f",
+      "size": 73581
     },
     "web/ura_settings.js": {
       "is_symlink": false,
@@ -9607,8 +9607,8 @@
     },
     "web/ura_ui.css": {
       "is_symlink": false,
-      "sha256": "b2bdba1b2e71fee14d9f4f23c0ba85d428095e7b529e55ba404ad2a6f0351423",
-      "size": 38031
+      "sha256": "fb620f259bd7bb1f8bf9e175069e1d0613c0ed42bfe3b609bf8988a5046633a6",
+      "size": 39714
     },
     "web/workflow_workspace.js": {
       "is_symlink": false,

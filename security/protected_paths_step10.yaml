@@ -633,3 +633,7 @@ remediated_step10_paths:
 - migrations/pg/0051_step2_action_permissions.down.sql
 - migrations/pg/0051_step2_action_permissions.sql
 - tests/test_step2_pr2_safe_agent_execution.py
+- migrations/common/0052_mcp_default_require_approval.sql
+- migrations/pg/0052_mcp_default_require_approval.down.sql
+- migrations/pg/0052_mcp_default_require_approval.sql
+- tests/ui_shell_smoke.js

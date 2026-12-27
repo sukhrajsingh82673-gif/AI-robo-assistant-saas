@@ -57,6 +57,7 @@ DEFAULT_ALONE_CLASSES = frozenset({
 MANAGED_ACTION_CLASSES = (
     "READ_INTERNAL",
     "CREATE_DOCUMENT",
+    "DRAFT",
     "SEND_EXTERNAL_MESSAGE",
     "EXTERNAL_API_WRITE",
     "COMMIT_SPEND",
@@ -154,6 +155,32 @@ class ActionAutonomyRegistry:
         self._tiers[(tenant_id, action_type)] = new_tier
         return new_tier
 
+    def is_action_off(self, tenant_id: str, company_id: str, action_class: str) -> bool:
+        """Return True when the Owner explicitly switched this action type OFF.
+
+        Applies to EVERY action class including READ_INTERNAL, CREATE_DOCUMENT, DRAFT,
+        and high-stakes classes (even if an approval or grant exists).
+        """
+        cls_up = str(action_class or "READ_INTERNAL").upper()
+        self._ensure_tables()
+        try:
+            with db.get_connection() as conn:
+                row = conn.execute(
+                    """
+                    SELECT tier, enabled FROM action_permission_policies
+                    WHERE tenant_id = ? AND company_id = ? AND action_class = ?
+                    """,
+                    (tenant_id, company_id, cls_up),
+                ).fetchone()
+            if not row:
+                return False
+            return int(row[0]) == int(ActionAutonomyTier.L0_DRAFT) and not bool(row[1])
+        except Exception as exc:
+            if "no such table" in str(exc).lower() or "does not exist" in str(exc).lower():
+                return False
+            # Fail closed on unexpected DB errors
+            return True
+
     def get_policy(
         self,
         tenant_id: str,
@@ -175,47 +202,49 @@ class ActionAutonomyRegistry:
         updated_at = 0.0
         has_row = False
 
-        if not locked:
-            self._ensure_tables()
-            try:
-                with db.get_connection() as conn:
-                    row = conn.execute(
-                        """
-                        SELECT tier, enabled, daily_limit, updated_by, updated_at
-                        FROM action_permission_policies
-                        WHERE tenant_id = ? AND company_id = ? AND action_class = ?
-                        """,
-                        (tenant_id, company_id, cls_up),
-                    ).fetchone()
-                if row:
-                    has_row = True
-                    tier = ActionAutonomyTier(int(row[0]))
-                    enabled = bool(row[1])
-                    daily_limit = int(row[2]) if row[2] is not None else None
-                    updated_by = str(row[3] or "")
-                    updated_at = float(row[4] or 0.0)
-            except Exception:
-                pass
-        else:
+        self._ensure_tables()
+        try:
+            with db.get_connection() as conn:
+                row = conn.execute(
+                    """
+                    SELECT tier, enabled, daily_limit, updated_by, updated_at
+                    FROM action_permission_policies
+                    WHERE tenant_id = ? AND company_id = ? AND action_class = ?
+                    """,
+                    (tenant_id, company_id, cls_up),
+                ).fetchone()
+            if row:
+                has_row = True
+                tier = ActionAutonomyTier(int(row[0]))
+                enabled = bool(row[1])
+                daily_limit = int(row[2]) if row[2] is not None else None
+                updated_by = str(row[3] or "")
+                updated_at = float(row[4] or 0.0)
+        except Exception:
+            pass
+
+        is_off = has_row and (not enabled) and tier == ActionAutonomyTier.L0_DRAFT
+        if locked and not is_off:
             enabled = False
             tier = ActionAutonomyTier.L1_ASK
 
         used_today = self.get_daily_usage(tenant_id, company_id, cls_up)
         can_run_alone = (
-            not locked
+            not is_off
+            and not locked
             and (
                 cls_up in DEFAULT_ALONE_CLASSES
                 or (enabled and tier >= ActionAutonomyTier.L2_ACT_AND_REPORT and (daily_limit is not None and daily_limit >= 1))
             )
         )
-        if cls_up in DEFAULT_ALONE_CLASSES and not locked:
+        if is_off:
+            mode = "OFF"
+        elif cls_up in DEFAULT_ALONE_CLASSES and not locked:
             mode = "ALONE"
         elif locked:
             mode = "ASK_OWNER"
         elif can_run_alone:
             mode = "ALONE"
-        elif has_row and not enabled and tier == ActionAutonomyTier.L0_DRAFT:
-            mode = "OFF"
         else:
             mode = "ASK_OWNER"
 
@@ -235,8 +264,105 @@ class ActionAutonomyRegistry:
             "updated_at": updated_at,
         }
 
+    def _format_policy(
+        self,
+        tenant_id: str,
+        company_id: str,
+        cls_up: str,
+        row: Optional[Tuple[Any, ...]],
+        used_today: int,
+    ) -> Dict[str, Any]:
+        locked = cls_up in ALWAYS_ASK_CLASSES
+        default_tier = (
+            ActionAutonomyTier.L2_ACT_AND_REPORT
+            if (cls_up in DEFAULT_ALONE_CLASSES and not locked)
+            else ActionAutonomyTier.L1_ASK
+        )
+        tier = default_tier
+        enabled = cls_up in DEFAULT_ALONE_CLASSES
+        daily_limit: Optional[int] = None
+        updated_by = "default"
+        updated_at = 0.0
+        has_row = row is not None
+        if row is not None:
+            tier = ActionAutonomyTier(int(row[0]))
+            enabled = bool(row[1])
+            daily_limit = int(row[2]) if row[2] is not None else None
+            updated_by = str(row[3] or "")
+            updated_at = float(row[4] or 0.0)
+
+        is_off = has_row and (not enabled) and tier == ActionAutonomyTier.L0_DRAFT
+        if locked and not is_off:
+            enabled = False
+            tier = ActionAutonomyTier.L1_ASK
+
+        can_run_alone = (
+            not is_off
+            and not locked
+            and (
+                cls_up in DEFAULT_ALONE_CLASSES
+                or (enabled and tier >= ActionAutonomyTier.L2_ACT_AND_REPORT and (daily_limit is not None and daily_limit >= 1))
+            )
+        )
+        if is_off:
+            mode = "OFF"
+        elif cls_up in DEFAULT_ALONE_CLASSES and not locked:
+            mode = "ALONE"
+        elif locked:
+            mode = "ASK_OWNER"
+        elif can_run_alone:
+            mode = "ALONE"
+        else:
+            mode = "ASK_OWNER"
+
+        return {
+            "tenant_id": tenant_id,
+            "company_id": company_id,
+            "action_class": cls_up,
+            "mode": mode,
+            "tier": tier.name,
+            "tier_value": int(tier),
+            "enabled": bool(enabled),
+            "daily_limit": daily_limit,
+            "used_today": int(used_today),
+            "locked_always_ask": locked,
+            "can_run_alone": can_run_alone,
+            "updated_by": updated_by,
+            "updated_at": updated_at,
+        }
+
     def list_policies(self, tenant_id: str, company_id: str) -> List[Dict[str, Any]]:
-        return [self.get_policy(tenant_id, company_id, cls) for cls in MANAGED_ACTION_CLASSES]
+        """Fetch all managed policies and today's usage in a single DB connection (2 queries)."""
+        self._ensure_tables()
+        pol_map: Dict[str, Tuple[Any, ...]] = {}
+        usage_map: Dict[str, int] = {}
+        day = self._utc_day()
+        try:
+            with db.get_connection() as conn:
+                for r in conn.execute(
+                    """
+                    SELECT action_class, tier, enabled, daily_limit, updated_by, updated_at
+                    FROM action_permission_policies
+                    WHERE tenant_id = ? AND company_id = ?
+                    """,
+                    (tenant_id, company_id),
+                ).fetchall():
+                    pol_map[str(r[0]).upper()] = (r[1], r[2], r[3], r[4], r[5])
+                for u in conn.execute(
+                    """
+                    SELECT action_class, used_count
+                    FROM action_permission_usage
+                    WHERE tenant_id = ? AND company_id = ? AND utc_day = ?
+                    """,
+                    (tenant_id, company_id, day),
+                ).fetchall():
+                    usage_map[str(u[0]).upper()] = int(u[1] or 0)
+        except Exception:
+            pass
+        return [
+            self._format_policy(tenant_id, company_id, cls, pol_map.get(cls), usage_map.get(cls, 0))
+            for cls in MANAGED_ACTION_CLASSES
+        ]
 
     def set_policy(
         self,
@@ -333,6 +459,8 @@ class ActionAutonomyRegistry:
         ALWAYS returns ``(False, 'ALWAYS_ASK_CLASS')`` for money, delete, legal, and permission changes.
         """
         cls_up = str(action_class or "").upper()
+        if self.is_action_off(tenant_id, company_id, cls_up):
+            return False, "ACTION_TYPE_OFF"
         if cls_up in ALWAYS_ASK_CLASSES:
             return False, "ALWAYS_ASK_CLASS"
         if cls_up in DEFAULT_ALONE_CLASSES:

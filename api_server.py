@@ -2577,8 +2577,17 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         elif path == "/api/knowledge":
+            from core.authority.autonomy_ladder_v2 import action_autonomy_registry
             companies = get_portfolio(tenant_id).list_companies()
-            cid = companies[0].company_id if companies else ""
+            cid = company_id or (companies[0].company_id if companies else "")
+            if cid and action_autonomy_registry.is_action_off(tenant_id, cid, "READ_INTERNAL"):
+                self._send_json({
+                    "success": False,
+                    "code": "GATEWAY_DENIED:ACTION_TYPE_OFF",
+                    "rule": "ACTION_TYPE_OFF",
+                    "error": "Action type 'READ_INTERNAL' is switched OFF by the owner.",
+                }, status=403)
+                return
             facts = CoreKnowledgeGraph.query_facts(tenant_id, cid)
             baseline = CoreKnowledgeGraph.get_company_baseline(tenant_id, cid)
             self._send_json({"baseline": baseline, "facts": facts})
@@ -6709,6 +6718,17 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
         elif path == "/api/agent/email/draft":
             import hashlib as _hl
             from core.authority.approvals import approvals_manager
+            from core.authority.autonomy_ladder_v2 import action_autonomy_registry
+            for _draft_cls in ("DRAFT", "CREATE_DOCUMENT"):
+                if action_autonomy_registry.is_action_off(tenant_id, company_id, _draft_cls):
+                    self._send_json({
+                        "success": False,
+                        "code": "GATEWAY_DENIED:ACTION_TYPE_OFF",
+                        "rule": "ACTION_TYPE_OFF",
+                        "error": f"Action type '{_draft_cls}' is switched OFF by the owner.",
+                        "emails_sent": 0,
+                    }, status=403)
+                    return
             to_raw = req_data.get("to") or []
             to_list = [str(x).strip() for x in (to_raw if isinstance(to_raw, list) else [to_raw]) if str(x).strip()]
             subject = str(req_data.get("subject") or "").strip()

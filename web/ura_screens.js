@@ -16,6 +16,7 @@
     { id: 'organisation', group: 'Workspace', label: 'Organisation', icon: 'building', route: '/organization', section: 'view-organization' },
     { id: 'ask-ceo', group: 'Workspace', label: 'Ask CEO', icon: 'crown', route: '/ask-ceo', section: 'view-ceo' },
     { id: 'approvals', group: 'Workspace', label: 'Approvals', icon: 'check-circle', route: '/approvals', section: 'view-approvals' },
+    { id: 'permissions', group: 'Workspace', label: 'Permissions', icon: 'shield', route: '/permissions', section: 'view-security' },
     { id: 'owner', group: 'Workspace', label: 'Owner cockpit', icon: 'crown', route: '/owner', section: 'view-owner' },
     { id: 'operations', group: 'Departments', label: 'Operations (COO)', icon: 'flow', route: '/operations', section: 'view-operations' },
     { id: 'marketing', group: 'Departments', label: 'Marketing & Sales (CMO)', icon: 'megaphone', route: '/marketing', section: 'view-customers' },
@@ -43,6 +44,7 @@
     '/organization': 'organisation', '/organisation': 'organisation', '/org': 'organisation',
     '/ask-ceo': 'ask-ceo', '/ceo': 'ask-ceo', '/ai-ceo': 'ask-ceo', '/assistant': 'ask-ceo',
     '/approvals': 'approvals',
+    '/permissions': 'permissions', '/autonomy': 'permissions',
     '/owner': 'owner', '/cockpit': 'owner',
     '/records': 'records',
     '/operations': 'operations', '/missions': 'operations', '/work': 'operations', '/schedule': 'operations',
@@ -407,7 +409,8 @@
   var approvalsState = { tab: 'waiting', lastGrant: null };
 
   async function renderApprovals(el) {
-    el.innerHTML = pageHead('Workspace', 'Approvals', 'Decisions that need the owner. Lower-risk work runs under your autonomy setting.') +
+    el.innerHTML = pageHead('Workspace', 'Approvals', 'Decisions that need the owner. Lower-risk work runs under your autonomy setting.',
+      '<button class="ura-btn small" type="button" data-go="/permissions">' + icon('shield') + 'Permissions</button>') +
       '<div class="ura-tabs" role="tablist">' +
       '<button class="ura-tab ' + (approvalsState.tab === 'waiting' ? 'is-active' : '') + '" data-apptab="waiting" role="tab">Waiting</button>' +
       '<button class="ura-tab ' + (approvalsState.tab === 'history' ? 'is-active' : '') + '" data-apptab="history" role="tab">History</button>' +
@@ -780,9 +783,124 @@
     var settings = C.readSettings();
     var company = C.activeCompany();
     var region = company && (company.region || company.country);
-    el.innerHTML = pageHead('System', 'Security', 'The score is computed from your settings and open high-risk decisions. No sample findings.') +
+    el.innerHTML = pageHead('System', 'Security', 'The score is computed from your settings and open high-risk decisions. No sample findings.',
+      '<button class="ura-btn small" type="button" data-go="/permissions">' + icon('shield') + 'Permissions</button>') +
       '<div id="uraSecurityBody"><div class="ura-host-loading">Checking security posture…</div></div>';
     await paintSecurity(el, settings, region);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Action permissions (Owner-controlled Ask me / Alone / Off + daily limits)
+  // ---------------------------------------------------------------------------
+  var PERM_META = {
+    READ_INTERNAL: { label: 'Read internal data', desc: 'Read company records, knowledge and facts.' },
+    CREATE_DOCUMENT: { label: 'Create documents', desc: 'Create internal documents and notes.' },
+    DRAFT: { label: 'Draft messages', desc: 'Draft emails and replies without sending them.' },
+    SEND_EXTERNAL_MESSAGE: { label: 'Send emails & messages', desc: 'Send external emails or messages to customers.' },
+    EXTERNAL_API_WRITE: { label: 'External API writes & PRs', desc: 'Open GitHub PRs or write to connected external services.' },
+    COMMIT_SPEND: { label: 'Spend money', desc: 'Payments, subscriptions and purchases.' },
+    POST_LEDGER: { label: 'Post to ledger', desc: 'Post immutable accounting journal entries.' },
+    FINANCIAL_TRANSFER: { label: 'Transfer funds', desc: 'Move money between accounts or payouts.' },
+    DELETE_DATA: { label: 'Delete data', desc: 'Delete records, files or resources.' },
+    CHANGE_PERMISSION: { label: 'Change access & permissions', desc: 'Grant, revoke or widen user or agent access.' },
+    LEGAL_COMMITMENT: { label: 'Legal commitments', desc: 'Sign contracts, terms or binding notices.' }
+  };
+
+  var PERM_DEFAULT_ALONE = { READ_INTERNAL: true, CREATE_DOCUMENT: true, DRAFT: true };
+
+  async function renderPermissions(el) {
+    el.innerHTML = pageHead(
+      'Workspace',
+      'Permissions',
+      'Choose what AI workers can do alone, must ask you first, or cannot do at all. Money and delete always ask.',
+      '<button class="ura-btn small" type="button" data-go="/approvals">' + icon('check-circle') + 'Approvals</button>'
+    ) + '<div id="uraPermissionsBody"><div class="ura-host-loading">Loading permissions…</div></div>';
+    await paintPermissions(el);
+  }
+
+  async function paintPermissions(el) {
+    var body = el.querySelector('#uraPermissionsBody');
+    if (!body) return;
+    try {
+      var res = await C.api('/api/authority/permissions');
+      var policies = Array.isArray(res && res.policies) ? res.policies : [];
+      if (!policies.length) {
+        body.innerHTML = emptyCard('No permission policies found', 'Refresh to load your company action policies.');
+        return;
+      }
+      body.innerHTML = '<div id="uraPermError" role="alert" style="display:none;margin-bottom:10px;" class="ura-cc-error"></div>' +
+        '<div class="ura-perm-grid">' + policies.map(function (p) {
+          var cls = String(p.action_class || '').toUpperCase();
+          var meta = PERM_META[cls] || { label: cls.replace(/_/g, ' '), desc: 'Governed action class.' };
+          var mode = String(p.mode || 'ASK_OWNER').toUpperCase();
+          var locked = !!p.locked_always_ask;
+          var isDefaultAlone = !!PERM_DEFAULT_ALONE[cls];
+          var showLimit = !locked && !isDefaultAlone;
+          var limitVal = p.daily_limit !== null && p.daily_limit !== undefined ? String(p.daily_limit) : '';
+          var used = Number(p.used_today || 0);
+          var badgeTone = mode === 'OFF' ? 'bad' : (mode === 'ALONE' ? 'good' : 'warn');
+          var badgeText = mode === 'OFF' ? 'Off' : (mode === 'ALONE' ? 'Alone' : 'Ask me');
+          return '<div class="ura-card ura-perm-card" data-perm-row="' + h(cls) + '">' +
+            '<div class="ura-perm-head">' +
+              '<div class="ura-perm-title"><b>' + h(meta.label) + '</b><small>' + h(meta.desc) + '</small></div>' +
+              '<div class="ura-perm-badges">' +
+                pill(badgeText, badgeTone) +
+                (locked ? '<span class="ura-pill">Always asks owner</span>' : '') +
+              '</div>' +
+            '</div>' +
+            '<div class="ura-perm-controls">' +
+              '<div class="ura-perm-modes" role="group" aria-label="' + h(meta.label) + ' mode">' +
+                '<button type="button" class="ura-btn small' + (mode === 'ASK_OWNER' ? ' primary' : '') + '" data-perm-mode="ASK_OWNER" data-perm-cls="' + h(cls) + '" aria-pressed="' + (mode === 'ASK_OWNER' ? 'true' : 'false') + '">Ask me</button>' +
+                '<button type="button" class="ura-btn small' + (mode === 'ALONE' ? ' primary' : '') + '" data-perm-mode="ALONE" data-perm-cls="' + h(cls) + '" aria-pressed="' + (mode === 'ALONE' ? 'true' : 'false') + '"' + (locked ? ' disabled title="Locked: always requires owner approval"' : '') + '>Alone</button>' +
+                '<button type="button" class="ura-btn small' + (mode === 'OFF' ? ' primary' : '') + '" data-perm-mode="OFF" data-perm-cls="' + h(cls) + '" aria-pressed="' + (mode === 'OFF' ? 'true' : 'false') + '">Off</button>' +
+              '</div>' +
+              (showLimit ? (
+                '<div class="ura-perm-limit">' +
+                  '<label for="uraPermLimit_' + h(cls) + '">Daily limit</label>' +
+                  '<input id="uraPermLimit_' + h(cls) + '" class="ura-input ura-perm-limit-input" type="number" min="1" step="1" placeholder="e.g. 5" value="' + h(limitVal) + '" data-perm-limit="' + h(cls) + '">' +
+                  '<button type="button" class="ura-btn small" data-perm-save="' + h(cls) + '">Save limit</button>' +
+                  '<span class="ura-perm-used">Used today: ' + h(String(used)) + (limitVal ? ' / ' + h(limitVal) : '') + '</span>' +
+                '</div>'
+              ) : (locked ? '<div class="ura-perm-note">Locked: money, delete, legal and access changes always ask you. You can still switch this type Off.</div>' : '')) +
+            '</div>' +
+          '</div>';
+        }).join('') + '</div>';
+    } catch (err) {
+      body.innerHTML = errorCard(err.message || 'Could not load action permissions.', 'permissions');
+    }
+  }
+
+  async function savePermissionPolicy(el, actionClass, mode, limitRaw) {
+    var errBox = el.querySelector('#uraPermError');
+    if (errBox) { errBox.style.display = 'none'; errBox.textContent = ''; }
+    var payload = {
+      action_class: actionClass,
+      mode: mode,
+      enabled: mode !== 'OFF'
+    };
+    if (mode === 'ALONE' && !PERM_DEFAULT_ALONE[actionClass]) {
+      var parsed = parseInt(String(limitRaw || ''), 10);
+      if (!parsed || parsed < 1) {
+        if (errBox) {
+          errBox.textContent = 'Set a daily limit of at least 1 before allowing this action to run alone.';
+          errBox.style.display = 'flex';
+        }
+        return;
+      }
+      payload.daily_limit = parsed;
+    } else if (limitRaw !== undefined && limitRaw !== '' && !PERM_DEFAULT_ALONE[actionClass]) {
+      var optLim = parseInt(String(limitRaw), 10);
+      if (optLim >= 1) payload.daily_limit = optLim;
+    }
+    try {
+      await C.api('/api/authority/permissions', { method: 'POST', body: payload });
+      C.toast('Permission updated', 'success');
+      await paintPermissions(el);
+    } catch (err) {
+      var msg = (err && err.message) || 'Could not update permission.';
+      if (errBox) { errBox.textContent = msg; errBox.style.display = 'flex'; }
+      C.toast(msg, 'error');
+    }
   }
 
   async function paintSecurity(el, settings, region) {
@@ -963,6 +1081,33 @@
       }
       return;
     }
+    var permModeBtn = e.target.closest('[data-perm-mode]');
+    if (permModeBtn && !permModeBtn.disabled) {
+      e.preventDefault();
+      var pCls = permModeBtn.getAttribute('data-perm-cls');
+      var pMode = permModeBtn.getAttribute('data-perm-mode');
+      var pView = document.getElementById('view-security');
+      if (pView && pCls && pMode) {
+        var limEl = pView.querySelector('[data-perm-limit="' + pCls + '"]');
+        var limVal = limEl ? limEl.value : undefined;
+        savePermissionPolicy(pView, pCls, pMode, limVal);
+      }
+      return;
+    }
+    var permSaveBtn = e.target.closest('[data-perm-save]');
+    if (permSaveBtn && !permSaveBtn.disabled) {
+      e.preventDefault();
+      var sCls = permSaveBtn.getAttribute('data-perm-save');
+      var sView = document.getElementById('view-security');
+      if (sView && sCls) {
+        var sRow = sView.querySelector('[data-perm-row="' + sCls + '"]');
+        var activeBtn = sRow ? sRow.querySelector('[data-perm-mode][aria-pressed="true"]') : null;
+        var sMode = activeBtn ? activeBtn.getAttribute('data-perm-mode') : 'ASK_OWNER';
+        var sLimEl = sView.querySelector('[data-perm-limit="' + sCls + '"]');
+        savePermissionPolicy(sView, sCls, sMode, sLimEl ? sLimEl.value : '');
+      }
+      return;
+    }
     var delegate = e.target.closest('[data-delegate]');
     if (delegate) {
       openDelegateSheet();
@@ -1034,6 +1179,7 @@
     owner: renderOwner,
     'ask-ceo': renderAskCeo,
     approvals: renderApprovals,
+    permissions: renderPermissions,
     operations: renderOperations,
     marketing: renderMarketing,
     technology: renderTechnology,

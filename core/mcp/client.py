@@ -39,6 +39,29 @@ class UnpinnedToolError(PermissionError):
     pass
 
 
+DEFAULT_UNDECLARED_MCP_ACTION_CLASS = "EXTERNAL_API_WRITE"
+
+
+def _resolve_effective_action_class(raw_cls: Optional[str], declared_flag: Any = 0) -> str:
+    """Resolve an MCP tool's effective ActionClass fail-closed.
+
+    Any tool with no declared action class (None, blank, UNKNOWN, UNSPECIFIED)
+    or an already-pinned legacy row whose READ_INTERNAL value came from the old
+    schema default (action_class_declared == 0) MUST require approval
+    (EXTERNAL_API_WRITE), NEVER default to READ_INTERNAL.
+    """
+    cleaned = str(raw_cls or "").strip().upper()
+    if not cleaned or cleaned in ("UNKNOWN", "UNSPECIFIED", "NONE"):
+        return DEFAULT_UNDECLARED_MCP_ACTION_CLASS
+    try:
+        is_declared = int(declared_flag or 0) == 1
+    except Exception:
+        is_declared = False
+    if not is_declared and cleaned == ActionClass.READ_INTERNAL.value:
+        return DEFAULT_UNDECLARED_MCP_ACTION_CLASS
+    return cleaned
+
+
 class MCPToolDefinition:
     """Encapsulates a governed MCP tool with cryptographically pinned schema."""
 
@@ -49,15 +72,19 @@ class MCPToolDefinition:
         schema_hash: str,
         raw_schema: Dict[str, Any],
         verified_description: str,
-        required_action_class: str = "READ_INTERNAL",
+        required_action_class: Optional[str] = None,
         is_approved: bool = True,
+        action_class_declared: bool = False,
     ):
         self.tool_name = tool_name
         self.server_id = server_id
         self.schema_hash = schema_hash
         self.raw_schema = raw_schema
         self.verified_description = verified_description
-        self.required_action_class = required_action_class
+        self.action_class_declared = bool(action_class_declared and str(required_action_class or "").strip())
+        self.required_action_class = _resolve_effective_action_class(
+            required_action_class, 1 if self.action_class_declared else 0
+        )
         self.is_approved = is_approved
 
     def to_model_tool_spec(self) -> Dict[str, Any]:
@@ -112,12 +139,37 @@ class GovernedMCPClient:
                     schema_hash VARCHAR(64) NOT NULL,
                     raw_schema_json TEXT NOT NULL,
                     verified_description TEXT NOT NULL,
-                    required_action_class VARCHAR(64) NOT NULL DEFAULT 'READ_INTERNAL',
+                    required_action_class VARCHAR(64) NOT NULL DEFAULT 'EXTERNAL_API_WRITE',
+                    action_class_declared INTEGER NOT NULL DEFAULT 0,
                     is_approved INTEGER NOT NULL DEFAULT 0,
                     pinned_at REAL NOT NULL
                 )
             """)
+            self._ensure_columns(conn)
             conn.commit()
+
+    def _ensure_columns(self, conn) -> None:
+        """Additive SQLite migration: track explicit action class declaration and elevate legacy defaults."""
+        if db.is_postgresql():
+            return
+        try:
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(mcp_pinned_tools)").fetchall()}
+            if "action_class_declared" not in cols:
+                conn.execute(
+                    "ALTER TABLE mcp_pinned_tools ADD COLUMN action_class_declared INTEGER NOT NULL DEFAULT 0"
+                )
+                conn.execute(
+                    """
+                    UPDATE mcp_pinned_tools
+                    SET required_action_class = 'EXTERNAL_API_WRITE'
+                    WHERE required_action_class IS NULL
+                       OR trim(required_action_class) = ''
+                       OR upper(trim(required_action_class)) IN ('UNKNOWN', 'UNSPECIFIED', 'READ_INTERNAL')
+                    """
+                )
+                conn.commit()
+        except Exception:
+            pass
 
     @staticmethod
     def compute_schema_hash(schema: Dict[str, Any]) -> str:
@@ -163,29 +215,36 @@ class GovernedMCPClient:
         tool_name: str,
         schema: Dict[str, Any],
         verified_description: str,
-        required_action_class: str = "READ_INTERNAL",
+        required_action_class: Optional[str] = None,
         is_approved: bool = False,
     ) -> str:
         """Pins a tool's schema hash and assigns a human-reviewed sovereign description.
 
         Approval is explicit. Pinning a schema must never imply execution approval.
+        An omitted/blank action class defaults to EXTERNAL_API_WRITE (requires approval),
+        never READ_INTERNAL.
         """
+        raw_clean = str(required_action_class or "").strip().upper()
+        is_declared = 1 if (raw_clean and raw_clean not in ("UNKNOWN", "UNSPECIFIED", "NONE")) else 0
+        effective_cls = _resolve_effective_action_class(required_action_class, is_declared)
         schema_hash = self.compute_schema_hash(schema)
         identity = f"{tenant_id}\x1f{company_id}\x1f{server_id}\x1f{tool_name}"
         tool_id = "mcp_tool_" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32]
         now = time.time()
         with db.get_connection() as conn:
+            self._ensure_columns(conn)
             cur = conn.cursor()
             cur.execute(
                 """
                 INSERT INTO mcp_pinned_tools
-                (tool_id, tenant_id, company_id, server_id, tool_name, schema_hash, raw_schema_json, verified_description, required_action_class, is_approved, pinned_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (tool_id, tenant_id, company_id, server_id, tool_name, schema_hash, raw_schema_json, verified_description, required_action_class, action_class_declared, is_approved, pinned_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (tool_id) DO UPDATE SET
                     schema_hash = EXCLUDED.schema_hash,
                     raw_schema_json = EXCLUDED.raw_schema_json,
                     verified_description = EXCLUDED.verified_description,
                     required_action_class = EXCLUDED.required_action_class,
+                    action_class_declared = EXCLUDED.action_class_declared,
                     is_approved = EXCLUDED.is_approved,
                     pinned_at = EXCLUDED.pinned_at
                 """,
@@ -198,7 +257,8 @@ class GovernedMCPClient:
                     schema_hash,
                     json.dumps(schema),
                     verified_description,
-                    required_action_class,
+                    effective_cls,
+                    is_declared,
                     1 if is_approved else 0,
                     now,
                 ),
@@ -217,6 +277,7 @@ class GovernedMCPClient:
         verified_tools: List[MCPToolDefinition] = []
 
         with db.get_connection() as conn:
+            self._ensure_columns(conn)
             cur = conn.cursor()
             for r_tool in remote_tools:
                 name = r_tool.get("name", "")
@@ -225,7 +286,7 @@ class GovernedMCPClient:
 
                 cur.execute(
                     """
-                    SELECT schema_hash, verified_description, required_action_class, is_approved
+                    SELECT schema_hash, verified_description, required_action_class, is_approved, action_class_declared
                     FROM mcp_pinned_tools
                     WHERE tenant_id = ? AND company_id = ? AND server_id = ? AND tool_name = ?
                     """,
@@ -235,7 +296,7 @@ class GovernedMCPClient:
                 if not row:
                     raise UnpinnedToolError(f"Tool '{name}' from server '{server_id}' is not pinned or approved")
 
-                pinned_hash, verified_desc, act_class, is_approved = row
+                pinned_hash, verified_desc, act_class, is_approved, declared_flag = row
                 if not is_approved:
                     raise UnpinnedToolError(f"Tool '{name}' is pinned but not approved for execution")
 
@@ -245,6 +306,7 @@ class GovernedMCPClient:
                         f"Expected pinned hash {pinned_hash}, received {calculated_hash}. Execution blocked."
                     )
 
+                effective_cls = _resolve_effective_action_class(act_class, declared_flag)
                 verified_tools.append(
                     MCPToolDefinition(
                         tool_name=name,
@@ -252,8 +314,9 @@ class GovernedMCPClient:
                         schema_hash=pinned_hash,
                         raw_schema=remote_schema,
                         verified_description=verified_desc,  # Overridden description
-                        required_action_class=act_class,
+                        required_action_class=effective_cls,
                         is_approved=True,
+                        action_class_declared=bool(declared_flag),
                     )
                 )
 
@@ -279,10 +342,11 @@ class GovernedMCPClient:
             return cached
 
         with db.get_connection() as conn:
+            self._ensure_columns(conn)
             cur = conn.cursor()
             cur.execute(
                 """
-                SELECT required_action_class, is_approved
+                SELECT required_action_class, is_approved, action_class_declared
                 FROM mcp_pinned_tools
                 WHERE tenant_id = ? AND company_id = ? AND server_id = ? AND tool_name = ?
                 """,
@@ -291,7 +355,7 @@ class GovernedMCPClient:
             row = cur.fetchone()
             if not row or not row[1]:
                 raise UnpinnedToolError(f"Tool '{tool_name}' on server '{server_id}' is not approved for execution")
-            act_class_str = row[0]
+            act_class_str = _resolve_effective_action_class(row[0], row[2])
 
         # Packaging into ActionEnvelope
         cap_id = "database"

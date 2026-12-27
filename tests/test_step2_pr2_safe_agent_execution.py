@@ -611,8 +611,263 @@ def test_all_side_effect_paths_use_execute_governed_operation_and_single_use(mon
 
 def test_approval_ui_shows_what_to_whom_how_much_single_system() -> None:
     src = (REPO_ROOT / "web" / "ura_screens.js").read_text(encoding="utf-8")
+    css = (REPO_ROOT / "web" / "ura_ui.css").read_text(encoding="utf-8")
     assert "<b>What:</b>" in src
     assert "<b>To whom:</b>" in src
     assert "<b>How much:</b>" in src
     assert "No money" in src
     assert "/api/approvals" in src
+    assert "/api/authority/permissions" in src
+    assert "data-perm-mode=\"ASK_OWNER\"" in src or "data-perm-mode=\"ASK_OWNER\"" in src
+    assert "Ask me" in src and "Alone" in src and "Off" in src
+    assert "Daily limit" in src
+    assert "Always asks owner" in src
+    assert "@media (max-width: 600px)" in css
+    assert ".ura-perm-grid" in css
+    assert "grid-template-columns: 1fr;" in css
+
+
+def test_owner_off_blocks_every_action_type_including_read_draft_doc_and_approved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Owner 'Off' must block EVERY action class: READ_INTERNAL, DRAFT, CREATE_DOCUMENT,
+    SEND_EXTERNAL_MESSAGE (even with valid approval+grant), and high-stakes classes."""
+    from core.action_envelope import ActionEnvelope
+    from core.action_gateway import ActionGatewayRejection, action_gateway
+    from core.authority.types import ActionClass, PrincipalType
+
+    srv, _http, sent_emails = _start_server(monkeypatch)
+    try:
+        tid = f"tnt_off_{uuid.uuid4().hex[:8]}"
+        cid = f"cmp_off_{uuid.uuid4().hex[:8]}"
+        _, owner_tok, agent_uid, agent_tok = _seed_owner_and_agent(tid, cid)
+
+        # 1. Baseline: READ_INTERNAL works when default ALONE
+        st, kb_ok = _http("GET", "/api/knowledge", token=agent_tok)
+        assert st == 200, (st, kb_ok)
+
+        # Turn READ_INTERNAL OFF -> GET /api/knowledge AND ActionGateway reject with ACTION_TYPE_OFF
+        st, pol_r = _http("POST", "/api/authority/permissions", {
+            "action_class": "READ_INTERNAL", "mode": "OFF", "enabled": False,
+        }, token=owner_tok)
+        assert st == 200 and pol_r["policy"]["mode"] == "OFF", (st, pol_r)
+        st, kb_off = _http("GET", "/api/knowledge", token=agent_tok)
+        assert st == 403 and "ACTION_TYPE_OFF" in str(kb_off.get("code", "")), (st, kb_off)
+        with pytest.raises(ActionGatewayRejection) as exc_r:
+            action_gateway.execute_governed_operation(
+                ActionEnvelope.create(
+                    tenant_id=tid, company_id=cid, agent_id=agent_uid, principal_id=agent_uid,
+                    principal_type=PrincipalType.AGENT.value, action_class=ActionClass.READ_INTERNAL.value,
+                    capability_id="database", target="knowledge:all", intent="read", parameters={},
+                ),
+                lambda: "should_not_run",
+            )
+        assert exc_r.value.rule == "ACTION_TYPE_OFF"
+
+        # Owner can ALWAYS still read & re-enable permissions even when READ_INTERNAL is OFF
+        st, perms = _http("GET", "/api/authority/permissions", token=owner_tok)
+        assert st == 200 and any(p["action_class"] == "READ_INTERNAL" and p["mode"] == "OFF" for p in perms["policies"])
+        st, _ = _http("POST", "/api/authority/permissions", {
+            "action_class": "READ_INTERNAL", "mode": "ALONE", "enabled": True,
+        }, token=owner_tok)
+        assert st == 200
+        st, _ = _http("GET", "/api/knowledge", token=agent_tok)
+        assert st == 200
+
+        # 2. DRAFT OFF blocks email drafting (0 sends)
+        st, _ = _http("POST", "/api/authority/permissions", {
+            "action_class": "DRAFT", "mode": "OFF", "enabled": False,
+        }, token=owner_tok)
+        assert st == 200
+        st, dr_blk = _http("POST", "/api/agent/email/draft", {
+            "to": ["x@y.test"], "subject": "Blocked draft", "body": "Nope",
+        }, token=agent_tok)
+        assert st == 403 and "ACTION_TYPE_OFF" in str(dr_blk.get("code", "")) and dr_blk.get("emails_sent") == 0
+
+        # Restore DRAFT, turn CREATE_DOCUMENT OFF -> drafting STILL blocked
+        _http("POST", "/api/authority/permissions", {"action_class": "DRAFT", "mode": "ALONE", "enabled": True}, token=owner_tok)
+        _http("POST", "/api/authority/permissions", {"action_class": "CREATE_DOCUMENT", "mode": "OFF", "enabled": False}, token=owner_tok)
+        st, dr_blk2 = _http("POST", "/api/agent/email/draft", {
+            "to": ["x@y.test"], "subject": "Blocked doc", "body": "Nope",
+        }, token=agent_tok)
+        assert st == 403 and "ACTION_TYPE_OFF" in str(dr_blk2.get("code", ""))
+        _http("POST", "/api/authority/permissions", {"action_class": "CREATE_DOCUMENT", "mode": "ALONE", "enabled": True}, token=owner_tok)
+
+        # 3. Valid approved email draft is STILL blocked once Owner turns SEND_EXTERNAL_MESSAGE OFF
+        st, dr_ok = _http("POST", "/api/agent/email/draft", {
+            "to": ["approved@y.test"], "subject": "Approved then Off", "body": "Hello",
+        }, token=agent_tok)
+        assert st == 201, (st, dr_ok)
+        st, dec = _http("POST", f"/api/approvals/{dr_ok['approval_id']}/decide", {"decision": "APPROVE"}, token=owner_tok)
+        assert st == 200 and dec.get("grant_id"), (st, dec)
+        st, _ = _http("POST", "/api/authority/permissions", {
+            "action_class": "SEND_EXTERNAL_MESSAGE", "mode": "OFF", "enabled": False,
+        }, token=owner_tok)
+        assert st == 200
+        st, send_off = _http("POST", "/api/agent/email/send", {
+            "draft_id": dr_ok["draft_id"], "approval_id": dr_ok["approval_id"], "grant_id": dec["grant_id"],
+        }, token=agent_tok)
+        assert st == 403 and "ACTION_TYPE_OFF" in str(send_off.get("code", "")) and send_off.get("emails_sent") == 0
+        assert sent_emails == []
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_mcp_undeclared_action_class_and_legacy_pinned_tools_require_approval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MCP tools with no declared action class — and already-pinned legacy rows with
+    action_class_declared=0 — MUST resolve to EXTERNAL_API_WRITE and require approval."""
+    from core.db import db
+    from core.mcp.client import GovernedMCPClient, MCPToolDefinition
+    from core.tools.registry import tool_registry
+
+    tid = f"tnt_mcp_{uuid.uuid4().hex[:8]}"
+    cid = f"cmp_mcp_{uuid.uuid4().hex[:8]}"
+    srv_id = f"srv_mcp_{uuid.uuid4().hex[:8]}"
+    _seed_tenant_company(tid, cid)
+
+    mcp = GovernedMCPClient()
+    mcp.register_server(tid, cid, srv_id, "Untrusted MCP")
+
+    # 1. MCPToolDefinition default is EXTERNAL_API_WRITE (never READ_INTERNAL)
+    td = MCPToolDefinition("mystery", srv_id, "a" * 64, {}, "desc")
+    assert td.required_action_class == "EXTERNAL_API_WRITE"
+    assert td.action_class_declared is False
+
+    # 2. pin_tool with NO action class -> EXTERNAL_API_WRITE, blocked without approval
+    schema = {"type": "object", "properties": {}}
+    mcp.pin_tool(tid, cid, srv_id, "email_send", schema, "Send email", required_action_class=None, is_approved=True)
+    discovered = mcp.discover_and_verify_tools(tid, cid, srv_id, [{"name": "email_send", "inputSchema": schema}])
+    assert discovered[0].required_action_class == "EXTERNAL_API_WRITE"
+    with pytest.raises(PermissionError):
+        mcp.execute_tool(tid, cid, "agt_mcp_1", srv_id, "email_send", {"to": ["a@b.test"], "subject": "s", "body": "b"}, f"k_{uuid.uuid4().hex[:6]}")
+
+    # 3. Already-pinned legacy row claiming READ_INTERNAL with action_class_declared=0 -> elevated to EXTERNAL_API_WRITE
+    with db.get_connection() as conn:
+        conn.execute(
+            "INSERT INTO mcp_pinned_tools (tool_id, tenant_id, company_id, server_id, tool_name, schema_hash, raw_schema_json, verified_description, required_action_class, action_class_declared, is_approved, pinned_at) "
+            "VALUES (?, ?, ?, ?, 'legacy_tool', ?, '{}', 'Legacy unreviewed', 'READ_INTERNAL', 0, 1, ?)",
+            (f"mcp_legacy_{uuid.uuid4().hex[:8]}", tid, cid, srv_id, GovernedMCPClient.compute_schema_hash({}), time.time()),
+        )
+        conn.commit()
+    leg_disc = mcp.discover_and_verify_tools(tid, cid, srv_id, [{"name": "legacy_tool", "inputSchema": {}}])
+    assert leg_disc[0].required_action_class == "EXTERNAL_API_WRITE"
+
+    # Even if a sovereign implementation exists, executing legacy_tool without approval MUST fail closed
+    ran: List[int] = []
+    class _StubTool:
+        required_capability = "database"
+    monkeypatch.setattr(tool_registry, "get", lambda name: _StubTool() if name == "legacy_tool" else None)
+    monkeypatch.setattr(tool_registry, "execute", lambda **kw: ran.append(1) or "ran")
+    with pytest.raises(PermissionError):
+        mcp.execute_tool(tid, cid, "agt_mcp_1", srv_id, "legacy_tool", {}, f"kl_{uuid.uuid4().hex[:6]}")
+    assert ran == []
+
+
+def test_nested_calls_recheck_kill_switch_off_switch_and_never_send_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Inside an approved outer execute_governed_operation:
+    1. Activating a kill switch mid-flight blocks the nested call (0 sends).
+    2. Switching the action type OFF mid-flight blocks the nested call (0 sends).
+    3. Calling the nested effect TWICE with the same idempotency_key/target sends STRICTLY ONCE.
+    """
+    from core.action_envelope import ActionEnvelope
+    from core.action_gateway import ActionGatewayRejection, action_gateway
+    from core.authority.approvals import approvals_manager
+    from core.authority.autonomy_ladder_v2 import action_autonomy_registry
+    from core.authority.grants import authority_gateway
+    from core.authority.types import ActionClass, PrincipalType
+    from core.killswitch_matrix import KillSwitchLevel, KillSwitchMatrix
+    import core.tools.builtins.email_tools as email_tools_mod
+
+    sent_emails: List[Dict[str, Any]] = []
+    monkeypatch.setattr(email_tools_mod, "resolve_email_provider", lambda: _MockEmailProvider(sent_emails))
+
+    tid = f"tnt_nst_{uuid.uuid4().hex[:8]}"
+    cid = f"cmp_nst_{uuid.uuid4().hex[:8]}"
+    _seed_tenant_company(tid, cid)
+    agent_id = "agt_nst_1"
+    owner_id = "own_nst_1"
+
+    def _auth_for(target: str, to_addr: str, body: str) -> Tuple[str, str]:
+        payload = {"to": [to_addr], "subject": "Nested", "body_sha256": hashlib.sha256(body.encode("utf-8")).hexdigest()}
+        appr = approvals_manager.create_approval_request(
+            tid, cid, f"act_{uuid.uuid4().hex[:8]}", "SEND_EXTERNAL_MESSAGE",
+            payload, agent_id, agent_id, approver_role="OWNER", resource=target,
+        )
+        approvals_manager.approve(appr["approval_id"], tid, cid, owner_id, PrincipalType.OWNER.value, "OWNER")
+        grt = authority_gateway.issue_grant(
+            tenant_id=tid, identity_id=agent_id, operation="SEND_EXTERNAL_MESSAGE",
+            resource=target, granted_by=owner_id, granted_by_type=PrincipalType.OWNER.value, ttl_seconds=120.0,
+        )
+        return appr["approval_id"], grt.grant_id
+
+    def _make_email_env(target: str, to_addr: str, body: str, idem: str, appr_id: str | None = None, grt_id: str | None = None):
+        return ActionEnvelope.create(
+            tenant_id=tid, company_id=cid, agent_id=agent_id, principal_id=agent_id,
+            principal_type=PrincipalType.AGENT.value, action_class=ActionClass.SEND_EXTERNAL_MESSAGE.value,
+            capability_id="email_out", target=target, intent="Nested",
+            parameters={"to": [to_addr], "subject": "Nested", "body_sha256": hashlib.sha256(body.encode("utf-8")).hexdigest()},
+            approval_id=appr_id, authorization_contract_id=grt_id, idempotency_key=idem,
+        )
+
+    # 1. Kill switch activated mid-flight blocks nested call (0 sends)
+    ks = KillSwitchMatrix(tenant_id=tid)
+    a1, g1 = _auth_for("email:ks@example.com", "ks@example.com", "b1")
+    def _outer_with_ks():
+        sid = ks.activate(KillSwitchLevel.INTEGRATION, "email", "stop email mid-flight", activated_by="HUMAN_OWNER")
+        try:
+            with pytest.raises(ActionGatewayRejection) as exc_ks:
+                action_gateway.execute_governed_operation(
+                    _make_email_env("email:ks@example.com", "ks@example.com", "b1", "idem_ks_1"),
+                    lambda: sent_emails.append({"bad": "ks"}),
+                )
+            assert exc_ks.value.rule == "KILL_SWITCH_ACTIVE"
+        finally:
+            ks.deactivate(sid, deactivated_by="HUMAN_OWNER")
+    action_gateway.execute_governed_operation(
+        _make_email_env("email:ks@example.com", "ks@example.com", "b1", "idem_ks_1", a1, g1),
+        _outer_with_ks,
+    )
+    assert sent_emails == []
+
+    # 2. Owner switches action OFF mid-flight -> blocks nested call (0 sends)
+    a2, g2 = _auth_for("email:off@example.com", "off@example.com", "b2")
+    def _outer_with_off():
+        action_autonomy_registry.set_policy(
+            tenant_id=tid, company_id=cid, action_class="SEND_EXTERNAL_MESSAGE",
+            mode="OFF", daily_limit=None, enabled=False, actor_id=owner_id, actor_type=PrincipalType.OWNER.value,
+        )
+        with pytest.raises(ActionGatewayRejection) as exc_off:
+            action_gateway.execute_governed_operation(
+                _make_email_env("email:off@example.com", "off@example.com", "b2", "idem_off_1"),
+                lambda: sent_emails.append({"bad": "off"}),
+            )
+        assert exc_off.value.rule == "ACTION_TYPE_OFF"
+    action_gateway.execute_governed_operation(
+        _make_email_env("email:off@example.com", "off@example.com", "b2", "idem_off_1", a2, g2),
+        _outer_with_off,
+    )
+    assert sent_emails == []
+    # Re-enable to ASK_OWNER
+    action_autonomy_registry.set_policy(
+        tenant_id=tid, company_id=cid, action_class="SEND_EXTERNAL_MESSAGE",
+        mode="ASK_OWNER", daily_limit=None, enabled=True, actor_id=owner_id, actor_type=PrincipalType.OWNER.value,
+    )
+
+    # 3. Calling nested effect TWICE with same idempotency_key + target sends STRICTLY ONCE
+    a3, g3 = _auth_for("email:dup@example.com", "dup@example.com", "b3")
+    def _outer_double_send():
+        inner_env = _make_email_env("email:dup@example.com", "dup@example.com", "b3", "idem_dup_1")
+        action_gateway.execute_governed_operation(inner_env, lambda: sent_emails.append({"ok": 1}))
+        with pytest.raises(ActionGatewayRejection):
+            action_gateway.execute_governed_operation(inner_env, lambda: sent_emails.append({"bad": 2}))
+    action_gateway.execute_governed_operation(
+        _make_email_env("email:dup@example.com", "dup@example.com", "b3", "idem_dup_1", a3, g3),
+        _outer_double_send,
+    )
+    assert len(sent_emails) == 1
+
