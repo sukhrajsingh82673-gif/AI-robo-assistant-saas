@@ -47,7 +47,12 @@ def _resolve_github_token(tenant_id: str, company_id: str) -> str:
         return ""
 
 
-def _gh_request(method: str, path: str, token: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def _gh_request(method: str, path: str, token: str, payload: Optional[Dict[str, Any]] = None, *, tenant_id: str = "tnt_primary") -> Dict[str, Any]:
+    from core.killswitch_matrix import KillSwitchMatrix
+    KillSwitchMatrix(tenant_id=tenant_id).assert_can_execute(
+        integration_id="github",
+        external_communication=(method.upper() != "GET"),
+    )
     url = f"https://api.github.com{path}"
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(
@@ -102,9 +107,9 @@ def create_branch_commit_and_pr(
     safe_title = str(redact_value(title, [token]))
     safe_body = str(redact_value(body, [token]))
     try:
-        ref_data = _gh_request("GET", f"/repos/{repo}/git/ref/heads/{base_branch}", token)
+        ref_data = _gh_request("GET", f"/repos/{repo}/git/ref/heads/{base_branch}", token, tenant_id=tenant_id)
         base_sha = ref_data["object"]["sha"]
-        _gh_request("POST", f"/repos/{repo}/git/refs", token, {"ref": f"refs/heads/{safe_branch}", "sha": base_sha})
+        _gh_request("POST", f"/repos/{repo}/git/refs", token, {"ref": f"refs/heads/{safe_branch}", "sha": base_sha}, tenant_id=tenant_id)
         for fobj in files or []:
             fpath = str(fobj.get("path") or "").lstrip("/")
             safe_content = str(redact_value(str(fobj.get("content") or ""), [token]))
@@ -114,13 +119,13 @@ def create_branch_commit_and_pr(
                 "message": commit_msg,
                 "content": content_b64,
                 "branch": safe_branch,
-            })
+            }, tenant_id=tenant_id)
         pr = _gh_request("POST", f"/repos/{repo}/pulls", token, {
             "title": safe_title,
             "body": safe_body,
             "head": safe_branch,
             "base": base_branch,
-        })
+        }, tenant_id=tenant_id)
         return {
             "success": True,
             "status": "PR_OPENED",

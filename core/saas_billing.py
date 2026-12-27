@@ -245,9 +245,11 @@ class StripeBillingAdapter:
         import urllib.parse
         return urllib.parse.urlencode({k: v for k, v in form.items() if v is not None})
 
-    def _post(self, path: str, form: Dict[str, Any]) -> Dict[str, Any]:
+    def _post(self, path: str, form: Dict[str, Any], *, tenant_id: str = "tnt_primary") -> Dict[str, Any]:
         import urllib.request
         import urllib.error
+        from core.killswitch_matrix import KillSwitchMatrix
+        KillSwitchMatrix(tenant_id=tenant_id).assert_can_execute(finance=True, integration_id="stripe")
         req = urllib.request.Request(
             f"{self.API_BASE}{path}",
             data=self._encode(form).encode("utf-8"),
@@ -393,10 +395,12 @@ class RazorpayBillingAdapter:
     def is_configured(self) -> bool:
         return bool(self.key_id and self.key_secret) and "mock" not in self.key_id.lower()
 
-    def _post(self, path: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def _post(self, path: str, payload: Dict[str, Any], *, tenant_id: str = "tnt_primary") -> Dict[str, Any]:
         import base64
         import urllib.request
         import urllib.error
+        from core.killswitch_matrix import KillSwitchMatrix
+        KillSwitchMatrix(tenant_id=tenant_id).assert_can_execute(finance=True, integration_id="razorpay")
         token = base64.b64encode(f"{self.key_id}:{self.key_secret}".encode("utf-8")).decode("ascii")
         req = urllib.request.Request(
             f"{self.API_BASE}{path}",

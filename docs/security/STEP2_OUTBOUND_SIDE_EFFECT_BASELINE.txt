@@ -9,7 +9,6 @@ core/coworker/adapters/opencloud_adapter.py
 core/coworker/controllers/api_controller.py
 core/coworker/decision_engine.py
 core/coworker/fleet/node_agent.py
-core/coworker/github_pr.py
 core/coworker/hermes_agent_v3.py
 core/coworker/local_inference_adapter.py
 core/coworker/opencloud_engine.py
@@ -24,6 +23,5 @@ core/neon_data_api.py
 core/neon_functions.py
 core/offhost_backup_replicator.py
 core/readiness/lifecycle.py
-core/saas_billing.py
 core/universal_terminal/verification_engine.py
 core/ura_assistant_web.py

@@ -11,12 +11,14 @@ Enforces:
 
 from __future__ import annotations
 
+import json
 import secrets
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.authority.types import GOVERNED_PRINCIPAL_TYPES, PrincipalType, Rule15Violation
+from core.db import db
 
 
 @dataclass(frozen=True)
@@ -38,9 +40,59 @@ class AuthorityGrant:
 class AuthorityGateway:
     """Issues, verifies, and revokes scoped non-transferable authority grants."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, persist: bool = True) -> None:
+        self._persist = persist
         self._grants: Dict[str, AuthorityGrant] = {}
         self._audit_log: List[Dict[str, Any]] = []
+
+    def _ensure_table(self) -> None:
+        if not self._persist:
+            return
+        with db.get_connection() as conn:
+            if db.pg_tables_ready(conn, "authority_grants"):
+                return
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS authority_grants (
+                    grant_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    identity_id TEXT NOT NULL,
+                    operation TEXT NOT NULL,
+                    resource TEXT NOT NULL,
+                    granted_by TEXT NOT NULL,
+                    granted_by_type TEXT NOT NULL,
+                    issued_at DOUBLE PRECISION NOT NULL,
+                    expires_at DOUBLE PRECISION NOT NULL,
+                    revoked INTEGER NOT NULL DEFAULT 0,
+                    revoked_reason TEXT NOT NULL DEFAULT '',
+                    revoked_by TEXT NOT NULL DEFAULT '',
+                    revoked_at DOUBLE PRECISION,
+                    metadata_json TEXT NOT NULL DEFAULT '{}'
+                )
+            """)
+            conn.commit()
+
+    def _load_grant(self, grant_id: str) -> Optional[AuthorityGrant]:
+        if self._persist:
+            self._ensure_table()
+            with db.get_connection() as conn:
+                row = conn.execute(
+                    """
+                    SELECT grant_id, tenant_id, identity_id, operation, resource,
+                           granted_by, granted_by_type, issued_at, expires_at,
+                           revoked, revoked_reason, metadata_json
+                    FROM authority_grants WHERE grant_id = ?
+                    """,
+                    (grant_id,),
+                ).fetchone()
+            if row:
+                return AuthorityGrant(
+                    grant_id=row[0], tenant_id=row[1], identity_id=row[2],
+                    operation=row[3], resource=row[4], granted_by=row[5],
+                    granted_by_type=row[6], issued_at=float(row[7]), expires_at=float(row[8]),
+                    revoked=bool(row[9]), revoked_reason=row[10] or "",
+                    metadata=json.loads(row[11] or "{}"),
+                )
+        return self._grants.get(grant_id)
 
     def issue_grant(
         self,
@@ -77,14 +129,45 @@ class AuthorityGateway:
             expires_at=now + ttl_seconds,
             metadata=dict(metadata or {}),
         )
+        if self._persist:
+            self._ensure_table()
+            with db.get_connection() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO authority_grants (
+                        grant_id, tenant_id, identity_id, operation, resource,
+                        granted_by, granted_by_type, issued_at, expires_at,
+                        revoked, revoked_reason, metadata_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', ?)
+                    """,
+                    (
+                        grant.grant_id, grant.tenant_id, grant.identity_id, grant.operation,
+                        grant.resource, grant.granted_by, grant.granted_by_type,
+                        grant.issued_at, grant.expires_at, json.dumps(grant.metadata),
+                    ),
+                )
+                conn.commit()
         self._grants[grant.grant_id] = grant
         self._audit_log.append({"event": "GRANT_ISSUED", "grant_id": grant.grant_id, "tenant_id": tenant_id, "at": now})
         return grant
 
     def revoke_grant(self, grant_id: str, *, tenant_id: str, revoked_by: str, reason: str = "revoked") -> bool:
-        grant = self._grants.get(grant_id)
+        grant = self._load_grant(grant_id)
         if not grant or grant.tenant_id != tenant_id:
             return False
+        now = time.time()
+        if self._persist:
+            self._ensure_table()
+            with db.get_connection() as conn:
+                conn.execute(
+                    """
+                    UPDATE authority_grants
+                    SET revoked = 1, revoked_reason = ?, revoked_by = ?, revoked_at = ?
+                    WHERE grant_id = ? AND tenant_id = ?
+                    """,
+                    (reason, revoked_by, now, grant_id, tenant_id),
+                )
+                conn.commit()
         self._grants[grant_id] = AuthorityGrant(
             grant_id=grant.grant_id,
             tenant_id=grant.tenant_id,
@@ -99,7 +182,7 @@ class AuthorityGateway:
             revoked_reason=reason,
             metadata=grant.metadata,
         )
-        self._audit_log.append({"event": "GRANT_REVOKED", "grant_id": grant_id, "tenant_id": tenant_id, "by": revoked_by, "at": time.time()})
+        self._audit_log.append({"event": "GRANT_REVOKED", "grant_id": grant_id, "tenant_id": tenant_id, "by": revoked_by, "at": now})
         return True
 
     def verify_grant(
@@ -112,7 +195,7 @@ class AuthorityGateway:
         resource: str,
         now: Optional[float] = None,
     ) -> Tuple[bool, str]:
-        grant = self._grants.get(grant_id)
+        grant = self._load_grant(grant_id)
         if not grant:
             return False, "GRANT_NOT_FOUND"
         if grant.revoked:

@@ -124,11 +124,17 @@ class ZonataActionGateway:
                     """
                     SELECT level, target_id, reason FROM enterprise_killswitch_matrix
                     WHERE is_active = 1 AND (
-                        (level = 'GLOBAL') OR
+                        (level IN ('GLOBAL', 'PLATFORM')) OR
                         (level = 'TENANT' AND (target_id = ? OR target_id = '*')) OR
                         (level = 'COMPANY' AND (target_id = ? OR target_id = '*')) OR
-                        (level = 'AGENT' AND target_id = ?) OR
-                        (level = 'EMPLOYEE' AND target_id = ?)
+                        (level = 'AGENT' AND (target_id = ? OR target_id = '*')) OR
+                        (level = 'EMPLOYEE' AND (target_id = ? OR target_id = '*')) OR
+                        (level = 'MISSION' AND (target_id = ? OR target_id = '*')) OR
+                        (level = 'INTEGRATION' AND (target_id = ? OR target_id = '*')) OR
+                        (level = 'MODEL_PROVIDER' AND (target_id = ? OR target_id = '*')) OR
+                        (level = 'FINANCE' AND ? = 1) OR
+                        (level = 'BROWSER_TERMINAL' AND ? = 1) OR
+                        (level = 'EXTERNAL_COMMUNICATION' AND ? = 1)
                     )
                     LIMIT 1
                     """,
@@ -137,6 +143,15 @@ class ZonataActionGateway:
                         envelope.company_id,
                         envelope.agent_id,
                         envelope.principal_id or envelope.agent_id,
+                        (envelope.parameters or {}).get("mission_id") or envelope.mission_id or "",
+                        (envelope.parameters or {}).get("integration_id") or "",
+                        (envelope.parameters or {}).get("model_provider") or "",
+                        1 if (
+                            self._spend_amount_minor_units(envelope) > 0
+                            or (envelope.action_class or "") in ("COMMIT_SPEND", "POST_LEDGER", "FINANCIAL_TRANSFER")
+                        ) else 0,
+                        1 if (envelope.action_class or "").startswith(("BROWSER", "TERMINAL", "HOST")) else 0,
+                        1 if (envelope.action_class or "") in ("SEND_EXTERNAL", "EXTERNAL_COMMUNICATION") else 0,
                     ),
                 )
                 ks_row = cur.fetchone()
@@ -183,8 +198,8 @@ class ZonataActionGateway:
             with db.get_connection() as conn:
                 cur = conn.cursor()
                 cur.execute(
-                    "SELECT status FROM companies WHERE company_id = ?",
-                    (envelope.company_id,),
+                    "SELECT status FROM companies WHERE company_id = ? AND tenant_id = ?",
+                    (envelope.company_id, envelope.tenant_id),
                 )
                 comp_row = cur.fetchone()
                 if comp_row:
@@ -372,6 +387,47 @@ class ZonataActionGateway:
 
         steps_path.append({"step": 5, "gate": "AUTHORITY_PROFILE", "status": "PASSED"})
 
+        # Step 5b: Canonical 6-decision PolicyEngineV2 evaluation (wired into real ActionGateway)
+        try:
+            from core.policy_engine_v2 import PolicyContext, PolicyDecision, policy_engine_v2
+            params = envelope.parameters or {}
+            p_res = policy_engine_v2.evaluate(PolicyContext(
+                requester_id=principal_id,
+                requester_type=principal_type,
+                requester_roles=list(params.get("roles") or []),
+                requester_departments=list(params.get("departments") or []),
+                tenant_id=envelope.tenant_id,
+                company_id=envelope.company_id,
+                action=act_class,
+                intent=str(params.get("intent") or envelope.intent or act_class),
+                mission_id=params.get("mission_id") or envelope.mission_id,
+                data_classification=str(params.get("data_classification") or "INTERNAL"),
+                data_sensitivities=params.get("data_sensitivities"),
+                tool_id=envelope.capability_id or envelope.target,
+                tool_risk_class=str(params.get("tool_risk_class") or "LOW_RISK"),
+                model_id=params.get("model_id"),
+                is_external_model=bool(params.get("is_external_model", False)),
+                is_new_capability=bool(params.get("is_new_capability", False)),
+                requested_spend_usd=spend_usd,
+                employee_remaining_budget_usd=float(params.get("remaining_budget_usd", 1_000_000.0)),
+            ))
+            if p_res.decision in (PolicyDecision.DENY, PolicyDecision.ESCALATE, PolicyDecision.SANDBOX_ONLY):
+                return self._record_and_reject(
+                    decision_id, envelope, step=5, rule_id=f"POLICY_{p_res.decision}",
+                    reason="; ".join(p_res.reasons), steps_path=steps_path,
+                )
+            if p_res.decision == PolicyDecision.REQUIRE_APPROVAL and not envelope.approval_id:
+                return self._record_and_reject(
+                    decision_id, envelope, step=5, rule_id="POLICY_REQUIRE_APPROVAL",
+                    reason="; ".join(p_res.reasons), steps_path=steps_path,
+                )
+        except Exception as exc:
+            return self._record_and_reject(
+                decision_id, envelope, step=5, rule_id="POLICY_ENGINE_UNAVAILABLE",
+                reason=f"PolicyEngineV2 check failed closed: {type(exc).__name__}: {exc}",
+                steps_path=steps_path,
+            )
+
         # ---------------------------------------------------------------------
         # Step 6: Budget availability (Rule 20). Actual reservation happens
         # immediately before execution so rejected actions never consume budget.
@@ -436,6 +492,24 @@ class ZonataActionGateway:
                 )
 
         steps_path.append({"step": 8, "gate": "APPROVAL_REQUIREMENT", "status": "PASSED"})
+
+        # Step 8b: Scoped, revocable, non-transferable AuthorityGateway grant verification
+        grant_id = (envelope.parameters or {}).get("grant_id")
+        if grant_id:
+            from core.authority.grants import authority_gateway
+            g_ok, g_code = authority_gateway.verify_grant(
+                str(grant_id),
+                tenant_id=envelope.tenant_id,
+                identity_id=envelope.principal_id or envelope.agent_id,
+                operation=act_class,
+                resource=str(envelope.target or ""),
+            )
+            if not g_ok:
+                return self._record_and_reject(
+                    decision_id, envelope, step=8, rule_id=g_code,
+                    reason=f"AuthorityGateway grant '{grant_id}' rejected: {g_code}",
+                    steps_path=steps_path,
+                )
 
         # ---------------------------------------------------------------------
         # Step 9: Rate limit throttle
