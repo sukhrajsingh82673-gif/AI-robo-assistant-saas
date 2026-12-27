@@ -214,13 +214,19 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
 
+      - name: Set up Node.js Runtime (for jsdom browser tests)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
       - name: Install Application & Test Dependencies
         run: |
           python -m pip install --upgrade pip
           if [ -f requirements.txt ]; then
             pip install -r requirements.txt
           fi
-          pip install pytest pyyaml
+          pip install pytest pyyaml python-dotenv
+          npm install --no-save jsdom
 
       - name: Prepare PostgreSQL 16 Schema & Migration 0050
         env:
