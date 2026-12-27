@@ -245,11 +245,63 @@ class StripeBillingAdapter:
         import urllib.parse
         return urllib.parse.urlencode({k: v for k, v in form.items() if v is not None})
 
-    def _post(self, path: str, form: Dict[str, Any], *, tenant_id: str = "tnt_primary") -> Dict[str, Any]:
+    def _post(
+        self,
+        path: str,
+        form: Dict[str, Any],
+        *,
+        tenant_id: str,
+        company_id: str = "",
+        principal_id: str = "agt_billing",
+        principal_type: str = "AGENT",
+        approval_id: Optional[str] = None,
+        grant_id: Optional[str] = None,
+        amount_minor_units: int = 0,
+    ) -> Dict[str, Any]:
         import urllib.request
         import urllib.error
-        from core.killswitch_matrix import KillSwitchMatrix
-        KillSwitchMatrix(tenant_id=tenant_id).assert_can_execute(finance=True, integration_id="stripe")
+        from core.action_envelope import ActionEnvelope
+        from core.action_gateway import ActionGatewayRejection, action_gateway
+
+        if not tenant_id or tenant_id == "default":
+            raise ValueError("tenant_id is mandatory for Stripe writes (no default tenant allowed)")
+        resolved_company = company_id or f"cmp_{tenant_id}"
+        now = time.time()
+        params = dict(form)
+        params["integration_id"] = "stripe"
+        if grant_id:
+            params["grant_id"] = grant_id
+        env = ActionEnvelope(
+            action_id=f"act_stripe_{uuid.uuid4().hex[:10]}",
+            tenant_id=tenant_id,
+            company_id=resolved_company,
+            mission_id=f"billing:stripe:{path}",
+            workflow_id="saas_billing",
+            agent_id=principal_id,
+            parent_agent_id=None,
+            capability_id="",
+            target=f"stripe:{path}",
+            intent=f"Stripe POST {path}",
+            parameters_hash="",
+            risk_class="HIGH",
+            authorization_contract_id=None,
+            approval_id=approval_id,
+            credential_handle=None,
+            idempotency_key=f"stripe-{uuid.uuid4().hex[:20]}",
+            deadline=now + 60.0,
+            parent_action_id=None,
+            causality_id="stripe_post",
+            created_at=now,
+            expires_at=now + 60.0,
+            parameters=params,
+            action_class="COMMIT_SPEND" if amount_minor_units > 0 else "EXTERNAL_API_WRITE",
+            principal_type=principal_type,
+            principal_id=principal_id,
+            spend_amount_minor_units=int(amount_minor_units),
+        )
+        decision = action_gateway.evaluate_decision_gate(env)
+        if not decision.allowed:
+            raise ActionGatewayRejection(decision.step_number, decision.rule_id, decision.reason)
         req = urllib.request.Request(
             f"{self.API_BASE}{path}",
             data=self._encode(form).encode("utf-8"),
@@ -334,14 +386,25 @@ class StripeBillingAdapter:
             "provider": "stripe",
         }
 
-    def sync_metered_usage(self, stripe_subscription_item_id: str, quantity: int, *, tenant_id: str = "tnt_primary") -> Dict[str, Any]:
+    def sync_metered_usage(
+        self,
+        stripe_subscription_item_id: str,
+        quantity: int,
+        *,
+        tenant_id: str,
+        company_id: str = "",
+        approval_id: Optional[str] = None,
+        grant_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        if not tenant_id or tenant_id == "default":
+            raise ValueError("tenant_id is mandatory for sync_metered_usage")
         if not self.is_configured():
             return {"success": False, "code": "NOT_CONFIGURED", "provider": "stripe"}
         try:
             body = self._post(f"/subscription_items/{stripe_subscription_item_id}/usage_records", {
                 "quantity": int(quantity),
                 "action": "set",
-            }, tenant_id=tenant_id)
+            }, tenant_id=tenant_id, company_id=company_id, approval_id=approval_id, grant_id=grant_id)
         except Exception as exc:
             return {"success": False, "code": "PROVIDER_ERROR", "detail": str(exc)[:400]}
         return {"success": True, "quantity": quantity, "provider": "stripe", "raw_id": body.get("id")}
@@ -395,12 +458,64 @@ class RazorpayBillingAdapter:
     def is_configured(self) -> bool:
         return bool(self.key_id and self.key_secret) and "mock" not in self.key_id.lower()
 
-    def _post(self, path: str, payload: Dict[str, Any], *, tenant_id: str = "tnt_primary") -> Dict[str, Any]:
+    def _post(
+        self,
+        path: str,
+        payload: Dict[str, Any],
+        *,
+        tenant_id: str,
+        company_id: str = "",
+        principal_id: str = "agt_billing",
+        principal_type: str = "AGENT",
+        approval_id: Optional[str] = None,
+        grant_id: Optional[str] = None,
+        amount_minor_units: int = 0,
+    ) -> Dict[str, Any]:
         import base64
         import urllib.request
         import urllib.error
-        from core.killswitch_matrix import KillSwitchMatrix
-        KillSwitchMatrix(tenant_id=tenant_id).assert_can_execute(finance=True, integration_id="razorpay")
+        from core.action_envelope import ActionEnvelope
+        from core.action_gateway import ActionGatewayRejection, action_gateway
+
+        if not tenant_id or tenant_id == "default":
+            raise ValueError("tenant_id is mandatory for Razorpay writes (no default tenant allowed)")
+        resolved_company = company_id or f"cmp_{tenant_id}"
+        now = time.time()
+        params = dict(payload)
+        params["integration_id"] = "razorpay"
+        if grant_id:
+            params["grant_id"] = grant_id
+        env = ActionEnvelope(
+            action_id=f"act_rzp_{uuid.uuid4().hex[:10]}",
+            tenant_id=tenant_id,
+            company_id=resolved_company,
+            mission_id=f"billing:razorpay:{path}",
+            workflow_id="saas_billing",
+            agent_id=principal_id,
+            parent_agent_id=None,
+            capability_id="",
+            target=f"razorpay:{path}",
+            intent=f"Razorpay POST {path}",
+            parameters_hash="",
+            risk_class="HIGH",
+            authorization_contract_id=None,
+            approval_id=approval_id,
+            credential_handle=None,
+            idempotency_key=f"rzp-{uuid.uuid4().hex[:20]}",
+            deadline=now + 60.0,
+            parent_action_id=None,
+            causality_id="razorpay_post",
+            created_at=now,
+            expires_at=now + 60.0,
+            parameters=params,
+            action_class="COMMIT_SPEND" if amount_minor_units > 0 else "EXTERNAL_API_WRITE",
+            principal_type=principal_type,
+            principal_id=principal_id,
+            spend_amount_minor_units=int(amount_minor_units),
+        )
+        decision = action_gateway.evaluate_decision_gate(env)
+        if not decision.allowed:
+            raise ActionGatewayRejection(decision.step_number, decision.rule_id, decision.reason)
         token = base64.b64encode(f"{self.key_id}:{self.key_secret}".encode("utf-8")).decode("ascii")
         req = urllib.request.Request(
             f"{self.API_BASE}{path}",

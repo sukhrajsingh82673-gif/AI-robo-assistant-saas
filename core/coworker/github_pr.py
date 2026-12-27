@@ -47,13 +47,70 @@ def _resolve_github_token(tenant_id: str, company_id: str) -> str:
         return ""
 
 
-def _gh_request(method: str, path: str, token: str, payload: Optional[Dict[str, Any]] = None, *, tenant_id: str = "tnt_primary", company_id: Optional[str] = None) -> Dict[str, Any]:
-    from core.killswitch_matrix import KillSwitchMatrix
-    KillSwitchMatrix(tenant_id=tenant_id).assert_can_execute(
-        company_id=company_id,
-        integration_id="github",
-        external_communication=(method.upper() != "GET"),
-    )
+def _gh_request(
+    method: str,
+    path: str,
+    token: str,
+    payload: Optional[Dict[str, Any]] = None,
+    *,
+    tenant_id: str,
+    company_id: Optional[str] = None,
+    principal_id: str = "agt_github",
+    principal_type: str = "AGENT",
+    approval_id: Optional[str] = None,
+    grant_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    if not tenant_id or tenant_id == "default":
+        raise ValueError("tenant_id is mandatory for GitHub requests (no default tenant allowed)")
+    if method.upper() != "GET":
+        import time as _time
+        import uuid as _uuid
+        from core.action_envelope import ActionEnvelope
+        from core.action_gateway import ActionGatewayRejection, action_gateway
+
+        if not company_id:
+            raise ValueError("company_id is mandatory for mutating GitHub requests")
+        now = _time.time()
+        params: Dict[str, Any] = {"integration_id": "github", "method": method.upper(), "path": path}
+        if grant_id:
+            params["grant_id"] = grant_id
+        env = ActionEnvelope(
+            action_id=f"act_gh_{_uuid.uuid4().hex[:10]}",
+            tenant_id=tenant_id,
+            company_id=company_id,
+            mission_id=f"github:{method.upper()}:{path}",
+            workflow_id="coworker_github",
+            agent_id=principal_id,
+            parent_agent_id=None,
+            capability_id="",
+            target=f"github:{path}",
+            intent=f"GitHub {method.upper()} {path}",
+            parameters_hash="",
+            risk_class="HIGH",
+            authorization_contract_id=None,
+            approval_id=approval_id,
+            credential_handle=None,
+            idempotency_key=f"gh-{_uuid.uuid4().hex[:20]}",
+            deadline=now + 60.0,
+            parent_action_id=None,
+            causality_id="github_write",
+            created_at=now,
+            expires_at=now + 60.0,
+            parameters=params,
+            action_class="EXTERNAL_API_WRITE",
+            principal_type=principal_type,
+            principal_id=principal_id,
+        )
+        decision = action_gateway.evaluate_decision_gate(env)
+        if not decision.allowed:
+            raise ActionGatewayRejection(decision.step_number, decision.rule_id, decision.reason)
+    else:
+        from core.killswitch_matrix import KillSwitchMatrix
+        KillSwitchMatrix(tenant_id=tenant_id).assert_can_execute(
+            company_id=company_id,
+            integration_id="github",
+            external_communication=False,
+        )
     url = f"https://api.github.com{path}"
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(

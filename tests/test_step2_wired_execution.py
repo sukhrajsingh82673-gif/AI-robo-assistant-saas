@@ -1,5 +1,13 @@
-"""Step 2 Part B PR 1: Real execution wiring tests for ActionGateway, grants, kill switches,
-migrated billing/GitHub outbound paths, and real HTTP API route checks.
+"""Step 2 Part B PR 1: Real execution wiring & strict negative security tests.
+
+Verifies:
+1. Governed principals executing any side effect MUST supply a valid persisted
+   AuthorityGateway grant; omitting grant_id fails closed (MISSING_AUTHORITY_GRANT).
+2. Roles, departments, budget, data classification, external-model flag, and tool
+   risk come strictly from server-side records/class — caller parameters cannot spoof them.
+3. Stripe, Razorpay, and GitHub writes route through ActionGateway (kill switch,
+   policy, approval, grant, evidence) with NO default tenant 'tnt_primary'.
+4. Real HTTP API routes enforce auth on /api/approvals and respond honestly on /readyz.
 """
 
 from __future__ import annotations
@@ -15,7 +23,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from typing import Any, Tuple
+from typing import Any
 
 import pytest
 
@@ -38,8 +46,30 @@ def _seed_tenant_company(tid: str, cid: str) -> None:
         conn.commit()
 
 
-def test_action_gateway_enforces_grants_policy_and_new_killswitch_scopes() -> None:
+def _make_env(tid: str, cid: str, **kw: Any) -> Any:
     from core.action_envelope import ActionEnvelope
+    from core.authority.types import PrincipalType
+
+    now = time.time()
+    defaults = dict(
+        action_id=f"act_{uuid.uuid4().hex[:8]}",
+        tenant_id=tid, company_id=cid,
+        mission_id="msn_test", workflow_id="wf_test",
+        agent_id="agt_1", parent_agent_id=None,
+        capability_id="", target="report_q4", intent="read",
+        parameters_hash="h0", risk_class="LOW",
+        authorization_contract_id=None, approval_id=None,
+        credential_handle=None, idempotency_key=f"idk_{uuid.uuid4().hex[:8]}",
+        deadline=now + 60.0, parent_action_id=None, causality_id="c0",
+        created_at=now, expires_at=now + 60.0, parameters={},
+        action_class="READ_INTERNAL", principal_type=PrincipalType.AGENT.value,
+        principal_id="agt_1",
+    )
+    defaults.update(kw)
+    return ActionEnvelope(**defaults)
+
+
+def test_action_gateway_requires_grant_for_governed_side_effects_and_persists_grants() -> None:
     from core.action_gateway import action_gateway
     from core.authority.grants import AuthorityGateway
     from core.authority.types import PrincipalType
@@ -51,6 +81,21 @@ def test_action_gateway_enforces_grants_policy_and_new_killswitch_scopes() -> No
     _seed_tenant_company(tid, cid)
     _seed_tenant_company(other_tid, f"cmp_o_{uuid.uuid4().hex[:8]}")
 
+    # Negative: governed principal omitting grant_id on side effect MUST FAIL CLOSED
+    for side_effect_cls in ("WRITE_INTERNAL", "EXTERNAL_API_WRITE", "COMMIT_SPEND"):
+        env_no_grant = _make_env(tid, cid, action_class=side_effect_cls, target="res_1", parameters={})
+        res_ng = action_gateway.evaluate_decision_gate(env_no_grant)
+        assert res_ng.allowed is False
+        assert res_ng.rule_id in ("MISSING_AUTHORITY_GRANT", "POLICY_REQUIRE_APPROVAL"), (
+            f"{side_effect_cls} without grant_id unexpectedly returned {res_ng.rule_id}"
+        )
+
+    # Explicitly test WRITE_INTERNAL (no spend/approval requirement) hits MISSING_AUTHORITY_GRANT directly
+    res_write = action_gateway.evaluate_decision_gate(
+        _make_env(tid, cid, action_class="WRITE_INTERNAL", target="doc_1", parameters={})
+    )
+    assert res_write.allowed is False and res_write.rule_id == "MISSING_AUTHORITY_GRANT"
+
     gw = AuthorityGateway(persist=True)
     grant = gw.issue_grant(
         tenant_id=tid, identity_id="agt_1", operation="READ_INTERNAL",
@@ -58,156 +103,143 @@ def test_action_gateway_enforces_grants_policy_and_new_killswitch_scopes() -> No
         ttl_seconds=120.0,
     )
 
-    def _make_env(**kw: Any) -> ActionEnvelope:
-        now = time.time()
-        defaults = dict(
-            action_id=f"act_{uuid.uuid4().hex[:8]}",
-            tenant_id=tid, company_id=cid,
-            mission_id="msn_test", workflow_id="wf_test",
-            agent_id="agt_1", parent_agent_id=None,
-            capability_id="", target="report_q4", intent="read",
-            parameters_hash="h0", risk_class="LOW",
-            authorization_contract_id=None, approval_id=None,
-            credential_handle=None, idempotency_key=f"idk_{uuid.uuid4().hex[:8]}",
-            deadline=now + 60.0, parent_action_id=None, causality_id="c0",
-            created_at=now, expires_at=now + 60.0, parameters={},
-            action_class="READ_INTERNAL", principal_type=PrincipalType.AGENT.value,
-            principal_id="agt_1",
-        )
-        defaults.update(kw)
-        return ActionEnvelope(**defaults)
-
-    # 1. Valid persisted grant + clean policy -> ALLOWED
-    env_ok = _make_env(
-        intent="read q4 report", target="report_q4",
-        parameters={"grant_id": grant.grant_id, "intent": "read q4 report"},
-    )
+    # Valid persisted grant -> ALLOWED
+    env_ok = _make_env(tid, cid, intent="read q4 report", target="report_q4", parameters={"grant_id": grant.grant_id})
     res = action_gateway.evaluate_decision_gate(env_ok)
     assert res.allowed is True, f"Expected ALLOWED, got {res.rule_id}: {res.reason}"
 
-    # 2. Cross-tenant grant reuse -> DENIED
-    env_xt = _make_env(
-        tenant_id=other_tid, intent="read q4 report", target="report_q4",
-        parameters={"grant_id": grant.grant_id},
+    # Cross-tenant grant reuse -> DENIED
+    res_xt = action_gateway.evaluate_decision_gate(
+        _make_env(other_tid, cid, target="report_q4", parameters={"grant_id": grant.grant_id})
     )
-    res_xt = action_gateway.evaluate_decision_gate(env_xt)
     assert res_xt.allowed is False and res_xt.rule_id == "CROSS_TENANT_DENIED"
 
-    # 3. Non-transferable grant -> DENIED
-    env_nt = _make_env(
-        agent_id="agt_2", principal_id="agt_2",
-        intent="read q4 report", target="report_q4",
-        parameters={"grant_id": grant.grant_id},
+    # Non-transferable grant -> DENIED
+    res_nt = action_gateway.evaluate_decision_gate(
+        _make_env(tid, cid, agent_id="agt_2", principal_id="agt_2", target="report_q4", parameters={"grant_id": grant.grant_id})
     )
-    res_nt = action_gateway.evaluate_decision_gate(env_nt)
     assert res_nt.allowed is False and res_nt.rule_id == "GRANT_NON_TRANSFERABLE"
 
-    # 4. Revoked persisted grant -> DENIED
+    # Revoked persisted grant -> DENIED
     assert gw.revoke_grant(grant.grant_id, tenant_id=tid, revoked_by="owner_1", reason="rotated") is True
     res_rev = action_gateway.evaluate_decision_gate(env_ok)
     assert res_rev.allowed is False and res_rev.rule_id == "GRANT_REVOKED"
 
-    # 5. PolicyEngineV2 blocks RESTRICTED data sent to external model
-    env_dlp = _make_env(
-        intent="summarize", target="doc_1",
-        parameters={"data_classification": "RESTRICTED", "is_external_model": True, "model_id": "ext/free"},
-    )
-    res_dlp = action_gateway.evaluate_decision_gate(env_dlp)
-    assert res_dlp.allowed is False and res_dlp.rule_id == "POLICY_DENY"
-
-    # 6. PolicyEngineV2 puts new capability in SANDBOX_ONLY
-    env_new = _make_env(
-        intent="run_new", target="cap_x",
-        parameters={"is_new_capability": True},
-    )
-    res_new = action_gateway.evaluate_decision_gate(env_new)
-    assert res_new.allowed is False and res_new.rule_id == "POLICY_SANDBOX_ONLY"
-
-    # 6a. PolicyEngineV2 REDACT decision fails closed instead of bypassing
-    env_redact = _make_env(
-        intent="forward", target="doc_2",
-        parameters={"data_sensitivities": ["SSN"]},
-    )
-    res_redact = action_gateway.evaluate_decision_gate(env_redact)
-    assert res_redact.allowed is False and res_redact.rule_id == "POLICY_REDACT"
-
-    # 6b. Governed principals cannot self-assert OWNER/SECURITY_ADMIN via parameters
-    env_spoof = _make_env(
-        intent="read restricted", target="doc_hr",
-        parameters={"data_classification": "HIGHLY_RESTRICTED", "roles": ["OWNER"]},
-    )
-    res_spoof = action_gateway.evaluate_decision_gate(env_spoof)
-    assert res_spoof.allowed is False and res_spoof.rule_id == "POLICY_DENY"
-
-    # 7. FINANCE kill switch halts spend action through ActionGateway
+    # SESSION, EXECUTION, DOMAIN, TOOL, and FINANCE kill switches enforced
     ks = KillSwitchMatrix(tenant_id=tid)
-    sid = ks.activate(KillSwitchLevel.FINANCE, "*", "freeze spend", activated_by="HUMAN_OWNER")
-    try:
-        env_fin = _make_env(
-            action_class="COMMIT_SPEND", intent="pay", target="inv_1",
-            spend_amount_minor_units=5000,
-        )
-        res_fin = action_gateway.evaluate_decision_gate(env_fin)
-        assert res_fin.allowed is False and res_fin.rule_id == "KILL_SWITCH_ACTIVE"
-    finally:
-        ks.deactivate(sid, deactivated_by="HUMAN_OWNER")
-
-    # 8. SESSION, EXECUTION, DOMAIN, and TOOL kill switches are enforced
     scope_cases = [
-        ("SESSION", "sess_1", "session_id"),
-        ("EXECUTION", "exec_1", "execution_id"),
-        ("DOMAIN", "example.com", "domain"),
-        ("TOOL", "tool_1", "tool_id"),
+        ("SESSION", "sess_1", {"parameters": {"session_id": "sess_1"}}),
+        ("EXECUTION", "exec_1", {"parameters": {"execution_id": "exec_1"}}),
+        ("DOMAIN", "example.com", {"parameters": {"domain": "example.com"}}),
+        ("TOOL", "tool_1", {"parameters": {"tool_id": "tool_1"}}),
+        ("FINANCE", "*", {"action_class": "COMMIT_SPEND", "spend_amount_minor_units": 5000}),
     ]
-    for level_name, target_id, param_name in scope_cases:
+    for level_name, target_id, env_kw in scope_cases:
         scope_sid = ks.activate(level_name, target_id, f"halt {level_name}", activated_by="HUMAN_OWNER")
         try:
-            env_scope = _make_env(parameters={param_name: target_id})
-            res_scope = action_gateway.evaluate_decision_gate(env_scope)
-            assert res_scope.allowed is False and res_scope.rule_id == "KILL_SWITCH_ACTIVE", (
-                f"{level_name} kill switch was not enforced"
-            )
+            res_scope = action_gateway.evaluate_decision_gate(_make_env(tid, cid, **env_kw))
+            assert res_scope.allowed is False and res_scope.rule_id == "KILL_SWITCH_ACTIVE"
         finally:
             ks.deactivate(scope_sid, deactivated_by="HUMAN_OWNER")
 
 
-def test_migrated_billing_and_github_paths_obey_killswitch_before_urlopen(
+def test_action_gateway_ignores_spoofed_caller_policy_parameters() -> None:
+    from core.action_gateway import action_gateway
+
+    tid = f"tnt_sp_{uuid.uuid4().hex[:8]}"
+    cid = f"cmp_sp_{uuid.uuid4().hex[:8]}"
+    _seed_tenant_company(tid, cid)
+
+    # 1. Caller lies about is_external_model=False & data_classification=PUBLIC on OpenAI model -> STILL DENIED
+    res_ext = action_gateway.evaluate_decision_gate(_make_env(
+        tid, cid, action_class="READ_INTERNAL", target="doc_1",
+        parameters={"model_id": "openai/gpt-4o", "is_external_model": False, "data_classification": "PUBLIC"},
+    ))
+    assert res_ext.allowed is False and res_ext.rule_id == "POLICY_DENY"
+
+    # 2. Caller lies about tool_risk_class=LOW_RISK on DELETE_DATA -> server treats as DESTRUCTIVE -> REQUIRE_APPROVAL
+    res_del = action_gateway.evaluate_decision_gate(_make_env(
+        tid, cid, action_class="DELETE_DATA", target="tbl_users",
+        parameters={"tool_risk_class": "LOW_RISK", "roles": ["OWNER"]},
+    ))
+    assert res_del.allowed is False and res_del.rule_id == "POLICY_REQUIRE_APPROVAL"
+
+    # 3. Caller lies about remaining_budget_usd=99999999 on spend exceeding server-side profile limit
+    res_bud = action_gateway.evaluate_decision_gate(_make_env(
+        tid, cid, action_class="COMMIT_SPEND", target="inv_big",
+        spend_amount_minor_units=99_999_900,
+        parameters={"remaining_budget_usd": 99_999_999.0, "roles": ["OWNER"]},
+    ))
+    assert res_bud.allowed is False
+
+    # 4. Payload containing sensitive marker triggers POLICY_REDACT fail-closed even without data_sensitivities param
+    res_sens = action_gateway.evaluate_decision_gate(_make_env(
+        tid, cid, action_class="READ_INTERNAL", target="doc_2",
+        parameters={"note": "user api_key leaked"},
+    ))
+    assert res_sens.allowed is False and res_sens.rule_id == "POLICY_REDACT"
+
+
+def test_stripe_razorpay_github_writes_require_action_gateway_and_explicit_tenant(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from core.action_gateway import ActionGatewayRejection
     from core.coworker.github_pr import _gh_request
-    from core.killswitch_matrix import KillSwitchEngagedException, KillSwitchLevel, KillSwitchMatrix
+    from core.killswitch_matrix import KillSwitchLevel, KillSwitchMatrix
     from core.saas_billing import RazorpayBillingAdapter, StripeBillingAdapter
 
-    tid = f"tnt_ks_{uuid.uuid4().hex[:8]}"
+    tid = f"tnt_ag_{uuid.uuid4().hex[:8]}"
+    cid = f"cmp_ag_{uuid.uuid4().hex[:8]}"
+    _seed_tenant_company(tid, cid)
+
     called = {"count": 0}
 
     def _boom(*args: Any, **kwargs: Any) -> Any:
         called["count"] += 1
-        raise AssertionError("urlopen must NEVER be called when kill switch is engaged!")
+        raise AssertionError("urlopen must NEVER be called without ActionGateway approval & grant!")
 
     monkeypatch.setattr(urllib.request, "urlopen", _boom)
 
+    stripe = StripeBillingAdapter(api_key="sk_test_dummy")
+    razorpay = RazorpayBillingAdapter(key_id="rzp_test_dummy", key_secret="sec")
+
+    # 1. Missing or 'default' tenant_id MUST fail closed (no tnt_primary fallback)
+    with pytest.raises(ValueError, match="tenant_id is mandatory"):
+        stripe._post("/customers", {"email": "a@b.c"}, tenant_id="")
+    with pytest.raises(ValueError, match="tenant_id is mandatory"):
+        razorpay._post("/customers", {"email": "a@b.c"}, tenant_id="default")
+    with pytest.raises(ValueError, match="tenant_id is mandatory"):
+        _gh_request("POST", "/repos/org/repo/pulls", "ghp_dummy", {"title": "x"}, tenant_id="", company_id=cid)
+    with pytest.raises(ValueError, match="company_id is mandatory"):
+        _gh_request("POST", "/repos/org/repo/pulls", "ghp_dummy", {"title": "x"}, tenant_id=tid, company_id=None)
+
+    # 2. Without approval/grant, ALL THREE write paths are rejected by ActionGateway (even with kill switch OFF!)
+    with pytest.raises(ActionGatewayRejection):
+        stripe._post("/customers", {"email": "a@b.c"}, tenant_id=tid, company_id=cid)
+    with pytest.raises(ActionGatewayRejection):
+        razorpay._post("/customers", {"email": "a@b.c"}, tenant_id=tid, company_id=cid)
+    with pytest.raises(ActionGatewayRejection):
+        _gh_request("POST", "/repos/org/repo/pulls", "ghp_dummy", {"title": "x"}, tenant_id=tid, company_id=cid)
+
+    # 3. With kill switch ON, ActionGateway stops them at Step 1 (KILL_SWITCH_ACTIVE)
     ks = KillSwitchMatrix(tenant_id=tid)
     sid_fin = ks.activate(KillSwitchLevel.FINANCE, "*", "freeze billing", activated_by="HUMAN_OWNER")
     sid_gh = ks.activate(KillSwitchLevel.INTEGRATION, "github", "freeze github", activated_by="HUMAN_OWNER")
     try:
-        with pytest.raises(KillSwitchEngagedException):
-            StripeBillingAdapter(api_key="sk_test_dummy")._post("/customers", {"email": "a@b.c"}, tenant_id=tid)
-        with pytest.raises(KillSwitchEngagedException):
-            RazorpayBillingAdapter(key_id="rzp_test_dummy", key_secret="sec")._post("/customers", {"email": "a@b.c"}, tenant_id=tid)
-        with pytest.raises(KillSwitchEngagedException):
-            _gh_request("POST", "/repos/org/repo/pulls", "ghp_dummy", {"title": "x"}, tenant_id=tid)
-
-        stripe = StripeBillingAdapter(api_key="sk_test_dummy")
-        razorpay = RazorpayBillingAdapter(key_id="rzp_test_dummy", key_secret="sec")
-        assert stripe.create_customer(tid, "a@b.c")["success"] is False
-        assert stripe.sync_metered_usage("si_1", 1, tenant_id=tid)["success"] is False
-        assert razorpay.create_customer(tid, "a@b.c")["success"] is False
-        assert razorpay.create_order(10.0, tid, "rcpt_1")["success"] is False
-        assert called["count"] == 0
+        with pytest.raises(ActionGatewayRejection) as e1:
+            stripe._post("/customers", {"email": "a@b.c"}, tenant_id=tid, company_id=cid, amount_minor_units=100)
+        assert e1.value.rule == "KILL_SWITCH_ACTIVE"
+        with pytest.raises(ActionGatewayRejection) as e2:
+            razorpay._post("/customers", {"email": "a@b.c"}, tenant_id=tid, company_id=cid, amount_minor_units=100)
+        assert e2.value.rule == "KILL_SWITCH_ACTIVE"
+        with pytest.raises(ActionGatewayRejection) as e3:
+            _gh_request("POST", "/repos/org/repo/pulls", "ghp_dummy", {"title": "x"}, tenant_id=tid, company_id=cid)
+        assert e3.value.rule == "KILL_SWITCH_ACTIVE"
     finally:
         ks.deactivate(sid_fin, deactivated_by="HUMAN_OWNER")
         ks.deactivate(sid_gh, deactivated_by="HUMAN_OWNER")
+
+    assert called["count"] == 0
 
 
 def test_real_api_route_blocks_unauthenticated_approval_and_reports_health() -> None:
@@ -263,7 +295,6 @@ def test_real_api_route_blocks_unauthenticated_approval_and_reports_health() -> 
                 except urllib.error.HTTPError as exc:
                     return int(exc.code)
 
-            # Unauthenticated approval creation/decision MUST be rejected (401)
             assert _status("GET", "/api/approvals") == 401
             assert _status("POST", "/api/approvals", {"action_class": "COMMIT_SPEND"}) == 401
             assert _status("POST", "/api/approvals/appr_fake/decide", {"decision": "APPROVE"}) == 401

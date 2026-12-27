@@ -400,35 +400,105 @@ class ZonataActionGateway:
 
         steps_path.append({"step": 5, "gate": "AUTHORITY_PROFILE", "status": "PASSED"})
 
-        # Step 5b: Canonical 6-decision PolicyEngineV2 evaluation (wired into real ActionGateway)
+        # Step 5b: Canonical 6-decision PolicyEngineV2 evaluation (SERVER-SIDE attributes ONLY)
         try:
             from core.policy_engine_v2 import PolicyContext, PolicyDecision, policy_engine_v2
+
+            # 1. Server-side roles & departments (never trust envelope.parameters!)
+            server_roles: List[str] = []
+            server_depts: List[str] = []
+            if principal_type not in governed_types:
+                try:
+                    with db.get_connection() as conn:
+                        urow = conn.execute(
+                            "SELECT role FROM users WHERE user_id = ? AND tenant_id = ?",
+                            (principal_id, envelope.tenant_id),
+                        ).fetchone()
+                        if urow and urow[0]:
+                            server_roles = [str(urow[0]).upper()]
+                except Exception:
+                    server_roles = []
+            else:
+                try:
+                    with db.get_connection() as conn:
+                        erow = conn.execute(
+                            "SELECT department FROM ai_employees WHERE employee_id = ? AND tenant_id = ?",
+                            (principal_id, envelope.tenant_id),
+                        ).fetchone()
+                        if erow and erow[0]:
+                            server_depts = [str(erow[0]).lower()]
+                except Exception:
+                    server_depts = []
+
+            # 2. Server-side tool risk class derived from authoritative ActionClass
+            if act_class in ("DELETE_DATA", "LEGAL_COMMITMENT", "CHANGE_PERMISSION"):
+                server_tool_risk = "DESTRUCTIVE"
+            elif act_class in ("COMMIT_SPEND", "POST_LEDGER", "FINANCIAL_TRANSFER", "EXTERNAL_API_WRITE", "SEND_EXTERNAL_MESSAGE"):
+                server_tool_risk = "HIGH_RISK"
+            else:
+                server_tool_risk = "LOW_RISK"
+
+            # 3. Server-side external-model flag derived from model_id (never trust caller flag to say local)
             params = envelope.parameters or {}
-            requester_roles = list(params.get("roles") or [])
-            if principal_type in governed_types:
-                requester_roles = [
-                    r for r in requester_roles
-                    if str(r).upper() not in ("OWNER", "SECURITY_ADMIN")
-                ]
+            model_id_val = str(params.get("model_id") or "")
+            server_is_external_model = False
+            if model_id_val:
+                low_mid = model_id_val.lower()
+                server_is_external_model = not low_mid.startswith(("local", "ollama/", "private/", "vpc/"))
+
+            # 4. Server-side data classification (never trust caller to downgrade; unknown target -> INTERNAL,
+            #    and external model calls without verified public record default conservatively to RESTRICTED).
+            server_data_class = "RESTRICTED" if server_is_external_model else "INTERNAL"
+            if act_class in ("COMMIT_SPEND", "POST_LEDGER", "FINANCIAL_TRANSFER", "DELETE_DATA", "CHANGE_PERMISSION"):
+                server_data_class = "HIGHLY_RESTRICTED" if server_is_external_model else "RESTRICTED"
+
+            # 5. Server-side remaining budget (never trust params["remaining_budget_usd"]!)
+            server_remaining_usd = 0.0
+            if spend_amount_cents > 0:
+                monthly_cap = profile.get("monthly")
+                if monthly_cap is not None:
+                    server_remaining_usd = max(0.0, float(monthly_cap) / 100.0)
+                else:
+                    server_remaining_usd = max(0.0, float(effective_single_limit))
+            else:
+                server_remaining_usd = 0.0
+
+            # 6. Server-side new-capability check from capability_truth_table (not caller param)
+            server_is_new_cap = False
+            if envelope.capability_id:
+                try:
+                    from core.ports import capability_truth_table
+                    cap_st = capability_truth_table.get_status(envelope.capability_id)
+                    server_is_new_cap = str(cap_st or "").upper() in ("SHADOW", "SANDBOX", "NEW", "EXPERIMENTAL")
+                except Exception:
+                    server_is_new_cap = True
+
+            # Scan serialized payload values for obvious sensitive markers (server-side defense-in-depth)
+            detected_sens: List[str] = []
+            serialized_upper = json.dumps(params).upper()
+            for marker in ("SSN", "API_KEY", "PRIVATE_KEY", "SECRET", "PASSWORD"):
+                if marker in serialized_upper:
+                    detected_sens.append(marker)
+
             p_res = policy_engine_v2.evaluate(PolicyContext(
                 requester_id=principal_id,
                 requester_type=principal_type,
-                requester_roles=requester_roles,
-                requester_departments=list(params.get("departments") or []),
+                requester_roles=server_roles,
+                requester_departments=server_depts,
                 tenant_id=envelope.tenant_id,
                 company_id=envelope.company_id,
                 action=act_class,
-                intent=str(params.get("intent") or envelope.intent or act_class),
-                mission_id=params.get("mission_id") or envelope.mission_id,
-                data_classification=str(params.get("data_classification") or "INTERNAL"),
-                data_sensitivities=params.get("data_sensitivities"),
+                intent=str(envelope.intent or act_class),
+                mission_id=envelope.mission_id,
+                data_classification=server_data_class,
+                data_sensitivities=detected_sens or None,
                 tool_id=envelope.capability_id or envelope.target,
-                tool_risk_class=str(params.get("tool_risk_class") or "LOW_RISK"),
-                model_id=params.get("model_id"),
-                is_external_model=bool(params.get("is_external_model", False)),
-                is_new_capability=bool(params.get("is_new_capability", False)),
+                tool_risk_class=server_tool_risk,
+                model_id=model_id_val or None,
+                is_external_model=server_is_external_model,
+                is_new_capability=server_is_new_cap,
                 requested_spend_usd=spend_usd,
-                employee_remaining_budget_usd=float(params.get("remaining_budget_usd", 1_000_000.0)),
+                employee_remaining_budget_usd=server_remaining_usd,
             ))
             if p_res.decision in (
                 PolicyDecision.DENY,
@@ -517,8 +587,20 @@ class ZonataActionGateway:
 
         steps_path.append({"step": 8, "gate": "APPROVAL_REQUIREMENT", "status": "PASSED"})
 
-        # Step 8b: Scoped, revocable, non-transferable AuthorityGateway grant verification
+        # Step 8b: Scoped, revocable, non-transferable AuthorityGateway grant verification.
+        # Governed principals executing ANY side effect (anything other than READ_INTERNAL)
+        # MUST present a valid persisted grant; omitting grant_id NEVER skips this check.
         grant_id = (envelope.parameters or {}).get("grant_id")
+        is_side_effect = act_class != ActionClass.READ_INTERNAL.value
+        if principal_type in governed_types and is_side_effect and not grant_id:
+            return self._record_and_reject(
+                decision_id, envelope, step=8, rule_id="MISSING_AUTHORITY_GRANT",
+                reason=(
+                    f"Governed principal '{principal_id}' ({principal_type}) must present a valid "
+                    f"AuthorityGateway grant for side effect '{act_class}'."
+                ),
+                steps_path=steps_path,
+            )
         if grant_id:
             from core.authority.grants import authority_gateway
             g_ok, g_code = authority_gateway.verify_grant(
