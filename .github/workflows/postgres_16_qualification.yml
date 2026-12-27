@@ -141,6 +141,7 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0050_step2_authority_grants.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0050_step2_authority_grants.down.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/pg/0050_step2_authority_grants.sql
+          pip install -q pytest
           python3 -m pytest -q tests/test_step2_wired_execution.py --tb=short
 
       - name: Generate Reconciled Test Accounting Artifact
