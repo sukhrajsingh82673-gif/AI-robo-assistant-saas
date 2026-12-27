@@ -42,7 +42,7 @@
     },
     ".github/workflows/postgres_16_qualification.yml": {
       "is_symlink": false,
-      "sha256": "761acddd1c673cf22fd637d70691938bd593541294a3344739a6ba56e01494c0",
+      "sha256": "dc23eface658926c60fe0e2fd26ff6fe91511cb6dac12c79f989685d779e4431",
       "size": 11245
     },
     ".gitignore": {
