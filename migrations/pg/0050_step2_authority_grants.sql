@@ -52,5 +52,10 @@ BEGIN
         ALTER TABLE action_approvals ADD COLUMN IF NOT EXISTS used_at DOUBLE PRECISION;
         ALTER TABLE action_approvals ADD COLUMN IF NOT EXISTS used_by_action_id TEXT;
         ALTER TABLE action_approvals ADD COLUMN IF NOT EXISTS resource TEXT;
+        -- Upgrade 32-bit REAL epoch timestamps (which round to 128s buckets on PG16!)
+        -- to lossless 64-bit DOUBLE PRECISION so approval expiry is exact.
+        ALTER TABLE action_approvals ALTER COLUMN expires_at TYPE DOUBLE PRECISION;
+        ALTER TABLE action_approvals ALTER COLUMN created_at TYPE DOUBLE PRECISION;
+        ALTER TABLE action_approvals ALTER COLUMN decided_at TYPE DOUBLE PRECISION;
     END IF;
 END $$;
