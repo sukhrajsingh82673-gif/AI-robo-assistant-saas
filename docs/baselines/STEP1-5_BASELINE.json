@@ -8437,8 +8437,8 @@
     },
     "tests/test_coworker_v2_enterprise_qualification.py": {
       "is_symlink": false,
-      "sha256": "a141f1ae498488caf2de16c0aba7c109309289c73a871d8470c28dfd09f43598",
-      "size": 14640
+      "sha256": "43d764f9ef0f43af1fd30ecf998566486363ae39ecb808d039bab69531ab9492",
+      "size": 15832
     },
     "tests/test_coworker_v2_phase_a.py": {
       "is_symlink": false,

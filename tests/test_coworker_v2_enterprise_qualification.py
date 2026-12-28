@@ -242,7 +242,7 @@ def test_enterprise_03_transactional_outbox_resilience(enterprise_env):
 # =========================================================================
 # 4. Tri-Adapter Integration Qualification (Hermes, OpenCloud, OpenDots)
 # =========================================================================
-def test_enterprise_04_tri_adapter_operational_qualification():
+def test_enterprise_04_tri_adapter_operational_qualification(monkeypatch, tmp_path):
     """
     Validates all three adapters against honest criteria:
     - Hermes: schema valid, offline endpoint honestly reports BLOCKED_BY_EXTERNAL_DEPENDENCY
@@ -250,6 +250,30 @@ def test_enterprise_04_tri_adapter_operational_qualification():
     - OpenDots: model loaded check, capability transparency, delta coordinate calculation
     """
     # A. Hermes Adapter
+    from core.db import db
+    import uuid
+    monkeypatch.setenv("ZONATA_DB_DIALECT", "sqlite")
+    monkeypatch.setenv("ZONATA_DB_PATH", str(tmp_path / "hermes_qualification.db"))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    db._init_db()
+    tid = f"tnt_hermes_{uuid.uuid4().hex[:6]}"
+    cid = f"cmp_hermes_{uuid.uuid4().hex[:6]}"
+    now = time.time()
+    with db.get_connection() as conn:
+        conn.execute("INSERT INTO tenants (tenant_id, name, created_at) VALUES (?, 'Hermes Test', ?)", (tid, now))
+        conn.execute(
+            "INSERT INTO companies (company_id, tenant_id, name, industry, company_type, created_at) "
+            "VALUES (?, ?, 'Hermes Test Co', 'SaaS', 'NEW', ?)",
+            (cid, tid, now),
+        )
+        conn.execute(
+            """INSERT INTO settings_values
+               (tenant_id, company_id, scope_type, scope_id, setting_key, value_json, locked, version, updated_by, updated_at)
+               VALUES (?, ?, 'company', ?, 'ai_tenant_data_class', '"TEST"', 0, 1, 'owner', ?)""",
+            (tid, cid, cid, now),
+        )
+        conn.commit()
+
     hermes = HermesComputerUseAdapter(endpoint="http://127.0.0.1:19999")
     schema = hermes.get_tool_schema()
     assert schema["function"]["name"] == "computer_use"
@@ -260,7 +284,11 @@ def test_enterprise_04_tri_adapter_operational_qualification():
     assert conn["connected"] is False
     assert conn["status"] == "BLOCKED_BY_EXTERNAL_DEPENDENCY"
 
-    res = hermes.call_hermes_inference([{"role": "user", "content": "Click submit"}])
+    res = hermes.call_hermes_inference(
+        [{"role": "user", "content": "Click submit"}],
+        tenant_id=tid,
+        company_id=cid,
+    )
     assert res["status"] == "BLOCKED_BY_EXTERNAL_DEPENDENCY"
     assert res["connected"] is False
 

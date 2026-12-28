@@ -654,3 +654,4 @@ remediated_step10_paths:
 - migrations/pg/0054_killswitch_tenant_scope.sql
 - scripts/check_direct_model_calls.py
 - tests/test_phase_a_model_governance.py
+- tests/test_coworker_v2_enterprise_qualification.py
