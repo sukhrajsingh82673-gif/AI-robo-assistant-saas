@@ -294,13 +294,20 @@ def apply_pending_migrations(
         for path in files:
             if path.name in applied_set:
                 continue
-            if deadline is not None and (time.monotonic() - run_started) >= deadline:
-                error_msg = (
-                    f"SCHEMA_NOT_READY: migration deadline exceeded ({deadline:.1f}s) "
-                    f"before {path.name}; run release step 'python3 -m migrations.pg_runner'"
-                )
-                logger.warning("PG migration runner stopped at deadline: %s", error_msg)
-                break
+            if deadline is not None:
+                remaining_sec = deadline - (time.monotonic() - run_started)
+                if remaining_sec <= 0:
+                    error_msg = (
+                        f"SCHEMA_NOT_READY: migration deadline exceeded ({deadline:.1f}s) "
+                        f"before {path.name}; run release step 'python3 -m migrations.pg_runner'"
+                    )
+                    logger.warning("PG migration runner stopped at deadline: %s", error_msg)
+                    break
+                # Clamp per-statement and lock timeouts to remaining deadline so one file cannot overrun it.
+                rem_ms = max(1000, int(remaining_sec * 1000))
+                cur.execute("SET statement_timeout = %s", (f"{min(int(s_timeout), rem_ms)}ms",))
+                cur.execute("SET lock_timeout = %s", (f"{min(int(l_timeout), rem_ms)}ms",))
+                conn.commit()
             raw_bytes = path.read_bytes()
             checksum = hashlib.sha256(raw_bytes).hexdigest()
             sql_text = raw_bytes.decode("utf-8")

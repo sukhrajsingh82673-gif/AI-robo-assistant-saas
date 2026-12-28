@@ -295,6 +295,15 @@ def _candidate_tenants(conn: Any, explicit_tenant_id: Optional[str]) -> List[str
                 tids.append(str(r[0]))
     except Exception:
         pass
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT tenant_id FROM llm_deferred_queue WHERE status = 'QUEUED'"
+        ).fetchall()
+        for r in rows:
+            if r and r[0] and str(r[0]) not in tids:
+                tids.append(str(r[0]))
+    except Exception:
+        pass
     for fallback in ("tnt_primary", "default"):
         if fallback not in tids:
             tids.append(fallback)

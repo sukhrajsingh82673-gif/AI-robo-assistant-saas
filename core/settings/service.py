@@ -2197,7 +2197,7 @@ class SettingsV2Service:
             {"key": "agent_research_depth_sources", "value": 3, "scope_type": "company"},
             {"key": "agent_retries_per_step", "value": 1, "scope_type": "company"},
             {"key": "ai_model_cost_mode", "value": "free_only", "scope_type": "company"},
-            {"key": "ai_tenant_data_class", "value": "TEST", "scope_type": "company"},
+            {"key": "ai_tenant_data_class", "value": "CONFIDENTIAL", "scope_type": "company"},
             {"key": "ai_prompt_injection_guard", "value": True, "scope_type": "company"},
             {"key": "gov_two_person_rule", "value": True, "scope_type": "company"},
             {"key": "rbac_two_person_rule", "value": True, "scope_type": "company"},

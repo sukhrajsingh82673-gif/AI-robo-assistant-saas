@@ -1448,10 +1448,10 @@ class TestPrompt04LLMGatewayHTTP(unittest.TestCase):
         tid = usr.get("tenant_id") or r_reg.get("tenant_id")
         cid = usr.get("company_id") or r_reg.get("company_id")
 
-        # 5a. New company default ai_tenant_data_class is TEST
+        # 5a. New company default ai_tenant_data_class is CONFIDENTIAL (fail-closed)
         c_vals, v_res = self._http("GET", f"/api/settings/v2/effective?key=ai_tenant_data_class&company_id={cid}", token=tok)
         self.assertEqual(c_vals, 200, v_res)
-        self.assertEqual(((v_res.get("setting") or {}).get("value")), "TEST", v_res)
+        self.assertEqual(((v_res.get("setting") or {}).get("value")), "CONFIDENTIAL", v_res)
 
         canary_key = "sk-or-v1-p04-canary-export-key-55443322"
         self._configure_openrouter(token=tok, key=canary_key)

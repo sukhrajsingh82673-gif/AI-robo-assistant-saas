@@ -178,6 +178,12 @@ jobs:
           print('CONTAINER_DBOS_LAUNCHED_OK', importlib.metadata.version('dbos'))
           "
 
+      - name: Static Model Route & Side-Effect Guards
+        run: |
+          python3 scripts/check_direct_model_calls.py
+          python3 scripts/check_outbound_side_effects.py --ratchet
+          python3 scripts/check_import_boundaries.py
+
       - name: Generate Reconciled Test Accounting Artifact
         env:
           DATABASE_URL: postgresql://zonata_test_user:disposable_ci_password_498273@localhost:5432/zonata_staging_qualification

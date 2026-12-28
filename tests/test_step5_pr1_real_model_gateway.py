@@ -133,6 +133,18 @@ def test_openrouter_free_guard_and_free_only_mode(monkeypatch: pytest.MonkeyPatc
         company_id=cid,
         allowed_providers=["openrouter", "anthropic", "google", "ollama", "sandbox"],
     )
+    from core.db import db
+    _now = time.time()
+    with db.get_connection() as conn:
+        conn.execute("INSERT INTO tenants (tenant_id, name, created_at) VALUES (?, 'Free Guard Test', ?)", (tid, _now))
+        conn.execute("INSERT INTO companies (company_id, tenant_id, name, industry, company_type, created_at) VALUES (?, ?, 'Free Guard Test', 'SaaS', 'NEW', ?)", (cid, tid, _now))
+        conn.execute(
+            """INSERT INTO settings_values
+               (tenant_id, company_id, scope_type, scope_id, setting_key, value_json, locked, version, updated_by, updated_at)
+               VALUES (?, ?, 'company', ?, 'ai_tenant_data_class', '"TEST"', 0, 1, 'owner', ?)""",
+            (tid, cid, cid, _now),
+        )
+        conn.commit()
 
     # 1. Paid OpenRouter slug blocked
     _clean_env(
@@ -156,11 +168,35 @@ def test_openrouter_free_guard_and_free_only_mode(monkeypatch: pytest.MonkeyPatc
     with pytest.raises(DataPolicyViolationError, match="FREE_ONLY_POLICY_BLOCKED"):
         llm_gateway.generate(tenant_id=tid, company_id=cid, tier=ModelTier.WORKER, prompt="hello")
 
-    # 3. :free OpenRouter slug permitted at 0 micro-USD cost (mocked HTTP)
+    # 3. :free OpenRouter slug permitted at 0 micro-USD ONLY when company is explicitly TEST
+    # and provider is explicitly configured as free tier (isolated DB, mocked HTTP)
+    from core.db import db
+    tmp_or = pathlib.Path(tempfile.mkdtemp(prefix="zonata-orfree-"))
+    monkeypatch.setenv("ZONATA_DB_DIALECT", "sqlite")
+    monkeypatch.setenv("ZONATA_DB_PATH", str(tmp_or / "orfree.db"))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    db._init_db()
+    now = time.time()
+    with db.get_connection() as conn:
+        conn.execute("INSERT INTO tenants (tenant_id, name, created_at) VALUES (?, 'OR Free Test', ?) ON CONFLICT DO NOTHING", (tid, now))
+        conn.execute("INSERT INTO companies (company_id, tenant_id, name, industry, company_type, created_at) VALUES (?, ?, 'OR Free Test', 'SaaS', 'NEW', ?) ON CONFLICT DO NOTHING", (cid, tid, now))
+        conn.execute(
+            """INSERT INTO settings_values
+               (tenant_id, company_id, scope_type, scope_id, setting_key, value_json, locked, version, updated_by, updated_at)
+               VALUES (?, ?, 'company', ?, 'ai_tenant_data_class', '"TEST"', 0, 1, 'owner', ?) ON CONFLICT DO NOTHING""",
+            (tid, cid, cid, now),
+        )
+        conn.commit()
+    tenant_model_policy.set_policy(
+        tenant_id=tid,
+        company_id=cid,
+        allowed_providers=["openrouter", "anthropic", "google", "ollama", "sandbox"],
+    )
     _clean_env(
         monkeypatch,
         ZONATA_TEST_MODE="0",
         ZONATA_MODEL_COST_MODE="free_only",
+        ZONATA_FREE_TIER_PROVIDERS="openrouter",
         OPENROUTER_API_KEY="fake_or_key_0123456789abcdef",
         ZONATA_LLM_TIER_WORKER="openrouter:meta-llama/llama-3.3-70b-instruct:free",
     )

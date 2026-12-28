@@ -124,9 +124,11 @@ PROVIDER_CATALOG_METADATA: Dict[str, Dict[str, Any]] = {
 }
 
 PAID_MODEL_HINTS = {
-    "gpt-4o", "gpt-4o-mini", "gpt-5", "o1", "o3",
-    "claude-3-5-sonnet", "claude-3-7-sonnet", "claude-sonnet-5-5",
-    "claude-3-opus", "claude-3-haiku", "gemini-1.5-pro",
+    "gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano",
+    "gpt-5", "gpt-5-mini", "gpt-5-nano", "o1", "o1-mini", "o3", "o3-mini", "o4-mini",
+    "claude-3-5-sonnet", "claude-3-7-sonnet", "claude-sonnet-4", "claude-sonnet-4-5",
+    "claude-sonnet-5-5", "claude-opus-4", "claude-opus-5-5", "claude-haiku-4-5", "claude-haiku-5-5",
+    "claude-3-opus", "claude-3-haiku", "gemini-1.5-pro", "gemini-2.5-pro", "grok-2-latest", "grok-3",
 }
 
 CHEAP_FALLBACK_MODEL_BY_PROVIDER: Dict[str, str] = {
@@ -139,20 +141,23 @@ CHEAP_FALLBACK_MODEL_BY_PROVIDER: Dict[str, str] = {
 
 
 def is_paid_model(provider: str, model: str) -> bool:
-    """Return True if the model/provider combination is paid-only rather than free/local."""
+    """Return True if the model/provider combination is paid-only rather than free/local.
+
+    Fails closed (returns True) for unrecognized non-local, non-free-tier models.
+    """
     p = (provider or "").strip().lower()
     m = (model or "").strip().lower()
-    if ":free" in m or m.startswith("gpt-free") or m in ("openai-fast", "local-model"):
+    if ":free" in m or m == "openrouter/free" or m.startswith("gpt-free") or m in ("openai-fast", "local-model"):
         return False
-    if p in ("ollama", "embedded_free", "local", "local_llama"):
+    if p in ("ollama", "embedded_free", "gemini_free", "openrouter_free", "groq_free", "local", "local_llama", "vllm", "llamacpp"):
         return False
-    if p == "anthropic":
+    if p in ("anthropic", "openai", "xai", "google", "gemini", "openai_compatible"):
         return True
     if m in PAID_MODEL_HINTS:
         return True
-    if p == "openai" and m.startswith(("gpt-4", "gpt-5", "o1", "o3")):
+    if m.startswith(("gpt-4", "gpt-5", "o1", "o3", "o4", "claude-", "grok-")):
         return True
-    return False
+    return True
 
 
 # Mapping from legacy browser localStorage (`ura.ui.settings.v1`) keys -> Server Settings V2 keys.

@@ -115,13 +115,11 @@ class CircuitBreaker:
 
 
 # Default price catalog (integer micro-USD per 1,000 tokens; dynamically augmented via discover_models)
-# 1 USD = 1,000,000 micro-USD
+# 1 USD = 1,000,000 micro-USD.
+# Price 0 ONLY when a provider is explicitly configured as free tier (see ZONATA_FREE_TIER_PROVIDERS).
+# Any unknown model defaults to the conservative rate (3000, 15000) micro-USD / 1k tokens.
 PRICE_CATALOG_MICRO_USD: Dict[str, Tuple[int, int]] = {
     "sandbox-stub": (1500, 6000),
-    "embedded_free": (0, 0),
-    "gemini-3.5-flash-lite": (0, 0),
-    "gemini-2.5-flash": (0, 0),
-    "meta-llama/llama-3.3-70b-instruct:free": (0, 0),
 }
 
 # Current provider family hints ordered dynamically (confirmed via /v1/models discovery API)
@@ -267,13 +265,16 @@ class LLMGatewayPort(Port):
             if not resolved_base:
                 return []
             self.validate_endpoint_policy(resolved_base)
-            key = (
-                api_key
-                or os.environ.get("OPENROUTER_API_KEY")
-                or os.environ.get("ZONATA_OPENAI_COMPAT_API_KEY")
-                or os.environ.get("OPENAI_API_KEY")
-                or ""
-            )
+            provider_key_env = {
+                "openai": "OPENAI_API_KEY",
+                "xai": "XAI_API_KEY",
+                "openrouter": "OPENROUTER_API_KEY",
+                "openai_compatible": "ZONATA_OPENAI_COMPAT_API_KEY",
+                "vllm": "VLLM_API_KEY",
+                "llamacpp": "LLAMACPP_API_KEY",
+                "local": "LOCAL_LLM_API_KEY",
+            }
+            key = api_key or (os.environ.get(provider_key_env.get(p, ""), "") if p in provider_key_env else "")
             if key:
                 self.validate_credential_material(p, key)
                 req_headers["Authorization"] = f"Bearer {key}"
@@ -296,7 +297,8 @@ class LLMGatewayPort(Port):
             if not key:
                 return []
             self.validate_credential_material(p, key)
-            url = f"https://generativelanguage.googleapis.com/v1beta/models?key={key}"
+            req_headers["x-goog-api-key"] = key.strip()
+            url = "https://generativelanguage.googleapis.com/v1beta/models"
         else:
             return []
 
@@ -315,8 +317,18 @@ class LLMGatewayPort(Port):
                 if not mid:
                     continue
                 ctx_win = int(item.get("context_window") or item.get("inputTokenLimit") or 128000)
-                price_in = int(item.get("price_in") or 500)
-                price_out = int(item.get("price_out") or 1500)
+                try:
+                    raw_price_in = int(item.get("price_in") or 0)
+                except (TypeError, ValueError):
+                    raw_price_in = 0
+                try:
+                    raw_price_out = int(item.get("price_out") or 0)
+                except (TypeError, ValueError):
+                    raw_price_out = 0
+                # Missing/non-positive discovered prices stay unknown and are never
+                # written into the global price catalogue as zero-cost rates.
+                price_in = raw_price_in if raw_price_in > 0 else 0
+                price_out = raw_price_out if raw_price_out > 0 else 0
                 policy = "SOVEREIGN_LOCAL" if p in ("ollama", "vllm", "llamacpp", "local") else str(item.get("data_policy") or "STANDARD")
                 rec = {
                     "registry_key": f"{p}:{mid}",
@@ -329,7 +341,8 @@ class LLMGatewayPort(Port):
                     "eval_score": float(item.get("eval_score") or 0.0),
                 }
                 self._model_registry[rec["registry_key"]] = rec
-                PRICE_CATALOG_MICRO_USD[mid] = (price_in, price_out)
+                if price_in > 0 and price_out > 0:
+                    PRICE_CATALOG_MICRO_USD[mid] = (price_in, price_out)
                 conn.execute(
                     """
                     INSERT INTO llm_model_registry (
@@ -464,15 +477,116 @@ class LLMGatewayPort(Port):
 
         return DEFAULT_TIER_PROVIDER_CHAIN.get(tier, [("sandbox", "sandbox-stub")])
 
-    def calculate_cost_micro_usd(self, model: str, input_tokens: int, output_tokens: int) -> int:
-        """Calculate cost in integer micro-USD."""
-        m_low = str(model or "").strip().lower()
-        if ":free" in m_low or m_low in ("openrouter/free", "embedded_free"):
+    @staticmethod
+    def is_free_tier_provider(provider: str, model: str = "") -> bool:
+        """Return True ONLY if ``provider`` is explicitly configured as free tier or local.
+
+        Never assumes a provider/model is free from its model slug alone unless the
+        operator explicitly lists that provider in ``ZONATA_FREE_TIER_PROVIDERS``
+        (comma-separated, e.g. ``ZONATA_FREE_TIER_PROVIDERS=google,openrouter``).
+        """
+        p_norm = str(provider or "").strip().lower()
+        if p_norm in ("ollama", "vllm", "llamacpp", "local"):
+            return True
+        raw = os.environ.get("ZONATA_FREE_TIER_PROVIDERS", "")
+        configured = {tok.strip().lower() for tok in raw.split(",") if tok.strip()}
+        if not configured:
+            return False
+        aliases = {p_norm}
+        if p_norm in ("gemini", "gemini_free", "google"):
+            aliases.update(("google", "gemini", "gemini_free"))
+        elif p_norm in ("openrouter", "openrouter_free"):
+            aliases.update(("openrouter", "openrouter_free"))
+        elif p_norm in ("groq", "groq_free"):
+            aliases.update(("groq", "groq_free"))
+        if not (aliases & configured):
+            return False
+        if "openrouter" in aliases:
+            m_low = str(model or "").strip().lower()
+            return m_low == "openrouter/free" or ":free" in m_low
+        return True
+
+    def calculate_cost_micro_usd(
+        self,
+        model: str,
+        input_tokens: int,
+        output_tokens: int,
+        *,
+        provider: str = "",
+        free_tier_configured: Optional[bool] = None,
+    ) -> int:
+        """Calculate cost in integer micro-USD.
+
+        Returns 0 ONLY when the provider is explicitly configured as free tier
+        (or local). Unknown models always use the conservative rate (3000, 15000).
+        """
+        is_free = (
+            bool(free_tier_configured)
+            if free_tier_configured is not None
+            else (bool(provider) and self.is_free_tier_provider(provider, model))
+        )
+        if is_free:
             return 0
-        rates = PRICE_CATALOG_MICRO_USD.get(model, (3000, 15000))  # fallback to conservative max
+        rates = PRICE_CATALOG_MICRO_USD.get(model, (3000, 15000))  # conservative fallback
+        if rates[0] <= 0 or rates[1] <= 0:
+            rates = (3000, 15000)
         in_cost = (input_tokens * rates[0]) // 1000
         out_cost = (output_tokens * rates[1]) // 1000
         return max(0, in_cost + out_cost)
+
+    @staticmethod
+    def resolve_company_data_class(tenant_id: str, company_id: str) -> str:
+        """Resolve a company's data class strictly from server-side DB records.
+
+        NEVER reads request parameters or a global environment variable.
+        Unknown, missing, blank, or invalid values ALWAYS fail closed to ``CONFIDENTIAL``.
+        Only a company explicitly marked ``TEST`` in server-side records may use
+        non-confidential models.
+        """
+        if not tenant_id or not company_id:
+            return "CONFIDENTIAL"
+        allowed = {"TEST", "REAL", "CONFIDENTIAL", "RESTRICTED"}
+        try:
+            with tenant_scope(tenant_id, company_id), db.get_connection() as conn:
+                # 1. Explicit company-scoped setting in settings_values
+                try:
+                    row = conn.execute(
+                        """
+                        SELECT value_json FROM settings_values
+                        WHERE tenant_id = ? AND scope_type = 'company'
+                          AND scope_id = ? AND setting_key = 'ai_tenant_data_class'
+                        LIMIT 1
+                        """,
+                        (tenant_id, company_id),
+                    ).fetchone()
+                    if row and row[0] is not None:
+                        val = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+                        dc = str(val or "").strip().upper()
+                        return dc if dc in allowed else "CONFIDENTIAL"
+                except Exception:
+                    pass
+                # 2. Explicit company record companies.operating_rules JSON
+                try:
+                    crow = conn.execute(
+                        """
+                        SELECT operating_rules FROM companies
+                        WHERE company_id = ? AND tenant_id = ?
+                        LIMIT 1
+                        """,
+                        (company_id, tenant_id),
+                    ).fetchone()
+                    if crow and crow[0]:
+                        rules = json.loads(crow[0]) if isinstance(crow[0], str) else crow[0]
+                        if isinstance(rules, dict):
+                            raw_dc = rules.get("ai_tenant_data_class") or rules.get("data_class")
+                            if raw_dc is not None:
+                                dc = str(raw_dc).strip().upper()
+                                return dc if dc in allowed else "CONFIDENTIAL"
+                except Exception:
+                    pass
+        except Exception:
+            return "CONFIDENTIAL"
+        return "CONFIDENTIAL"
 
     @staticmethod
     def seal_firewall_refusal(
@@ -489,15 +603,17 @@ class LLMGatewayPort(Port):
         try:
             from core.tenancy import get_ledger
 
-            ledger = get_ledger(tenant_id or "tnt_primary")
+            if not tenant_id:
+                return None
+            ledger = get_ledger(tenant_id)
             pkg = ledger.seal_evidence(
                 action_id="LLM_DATA_CLASS_FIREWALL_BLOCK",
                 mission_id=f"fw_block_{uuid.uuid4().hex[:10]}",
                 agent_id=actor_id,
                 verifications=[],
                 metadata={
-                    "tenant_id": tenant_id or "tnt_primary",
-                    "company_id": company_id or "comp_primary",
+                    "tenant_id": tenant_id,
+                    "company_id": company_id,
                     "action_type": "LLM_DATA_CLASS_FIREWALL_BLOCK",
                     "data_class": data_class,
                     "provider": provider,
@@ -510,6 +626,40 @@ class LLMGatewayPort(Port):
         except Exception:
             return None
 
+    @staticmethod
+    def _is_verified_local_endpoint(base_url: str) -> bool:
+        """Return True ONLY when base_url is empty (default localhost) or resolves solely to loopback/private IPs."""
+        import ipaddress
+        import socket
+        import urllib.parse
+
+        raw = str(base_url or "").strip()
+        if not raw:
+            return True
+        parsed = urllib.parse.urlparse(raw)
+        host = (parsed.hostname or "").strip().lower()
+        if not host:
+            return False
+        if host in ("localhost", "127.0.0.1", "::1"):
+            return True
+        try:
+            ip = ipaddress.ip_address(host)
+            return ip.is_loopback or ip.is_private
+        except ValueError:
+            pass
+        try:
+            infos = socket.getaddrinfo(host, None)
+            if not infos:
+                return False
+            for info in infos:
+                addr = info[4][0]
+                ip = ipaddress.ip_address(addr)
+                if not (ip.is_loopback or ip.is_private):
+                    return False
+            return True
+        except Exception:
+            return False
+
     @classmethod
     def enforce_data_class_firewall(
         cls,
@@ -518,15 +668,19 @@ class LLMGatewayPort(Port):
         company_id: str,
         provider: str,
         model: str,
-        data_class: str = "TEST",
+        data_class: str = "CONFIDENTIAL",
         zero_retention: bool = False,
+        base_url: str = "",
         actor_id: str = "system:data_class_firewall",
     ) -> None:
-        """Refuse REAL tenant data on free or non-confidential models and log to EvidenceLedger."""
-        dc = str(data_class or "TEST").strip().upper()
+        """Refuse non-TEST company data on free or non-confidential models and log to EvidenceLedger.
+
+        Unknown, blank, or unrecognized ``data_class`` values ALWAYS fail closed to ``CONFIDENTIAL``.
+        """
+        dc = str(data_class or "CONFIDENTIAL").strip().upper() or "CONFIDENTIAL"
         p_norm = str(provider or "").strip().lower()
         m_low = str(model or "").strip().lower()
-        if dc not in ("REAL", "CONFIDENTIAL", "RESTRICTED"):
+        if dc == "TEST":
             return
 
         from core.settings.presets import is_paid_model
@@ -539,11 +693,34 @@ class LLMGatewayPort(Port):
         is_non_confidential = conf.get("confidentiality_tier") == "NON_CONFIDENTIAL"
         is_local = p_norm in ("ollama", "local", "vllm", "llamacpp")
 
+        if is_local:
+            eff_local_url = base_url or {
+                "ollama": os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
+                "vllm": os.environ.get("VLLM_BASE_URL", "http://127.0.0.1:8000/v1"),
+                "llamacpp": os.environ.get("LLAMACPP_BASE_URL", "http://127.0.0.1:8081/v1"),
+                "local": os.environ.get("LOCAL_LLM_BASE_URL", "http://127.0.0.1:11434/v1"),
+            }.get(p_norm, "")
+            if not cls._is_verified_local_endpoint(eff_local_url):
+                reason = (
+                    f"DATA_CLASS_POLICY_BLOCKED: Provider '{provider}' marked local does not resolve to a loopback/private host "
+                    f"for {dc} company data."
+                )
+                cls.seal_firewall_refusal(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    provider=provider,
+                    model=model,
+                    data_class=dc,
+                    reason=reason,
+                    actor_id=actor_id,
+                )
+                raise DataPolicyViolationError(reason)
+
         if not is_local and (is_free_variant or is_non_confidential or (zero_retention and p_norm in ("embedded_free", "openrouter_free", "openrouter", "gemini_free", "groq_free"))):
             reason = (
-                "DATA_CLASS_POLICY_BLOCKED: Free or non-confidential models cannot process REAL company data. "
-                "Update 'ai_tenant_data_class' to 'TEST' for synthetic testing, or configure a local Ollama model "
-                "or paid zero-retention provider."
+                f"DATA_CLASS_POLICY_BLOCKED: Free or non-confidential models cannot process {dc} company data. "
+                "Only a company explicitly marked 'TEST' via ai_tenant_data_class in server-side settings may use non-confidential models. "
+                "Configure a local Ollama model or paid zero-retention provider instead."
             )
             cls.seal_firewall_refusal(
                 tenant_id=tenant_id,
@@ -641,14 +818,18 @@ class LLMGatewayPort(Port):
             b_url = (base_url or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
             sys_parts = [m["content"] for m in messages if m.get("role") == "system"]
             user_text = "\n\n".join(m["content"] for m in messages if m.get("role") != "system")
-            url = f"{b_url}/models/{model}:generateContent?key={api_key.strip()}"
+            url = f"{b_url}/models/{model}:generateContent"
             payload = {
                 "contents": [{"parts": [{"text": user_text}]}],
                 "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens},
             }
             if sys_parts:
                 payload["systemInstruction"] = {"parts": [{"text": "\n".join(sys_parts)}]}
-            data, _ = _post_with_429_backoff(url, payload, {"Content-Type": "application/json"})
+            data, _ = _post_with_429_backoff(
+                url,
+                payload,
+                {"Content-Type": "application/json", "x-goog-api-key": api_key.strip()},
+            )
             cands = data.get("candidates") or []
             parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
             text = "".join(str(p.get("text") or "") for p in parts)
@@ -884,7 +1065,7 @@ class LLMGatewayPort(Port):
             or os.environ.get("ZONATA_PRODUCTION") == "1"
         )
         chain = self._resolve_tier_config(tier)
-        pricing_model = chain[0][1]
+        pricing_provider, pricing_model = chain[0][0], chain[0][1]
         if is_test_mode and not is_staging_or_prod:
             chain = [("sandbox_primary", "sandbox-stub"), ("sandbox_fallback", "sandbox-stub")]
         elif not any(self._has_configured_endpoint_or_key(p) for p, _ in chain):
@@ -919,6 +1100,7 @@ class LLMGatewayPort(Port):
             temperature=temperature,
             allow_live_http=False,
             pricing_model_override=pricing_model,
+            pricing_provider_override=pricing_provider,
         )
 
     def _execute_chain(
@@ -940,13 +1122,22 @@ class LLMGatewayPort(Port):
         temperature: float,
         allow_live_http: bool,
         pricing_model_override: Optional[str] = None,
+        pricing_provider_override: Optional[str] = None,
     ) -> LLMGenerationResult:
         start_time = time.time()
         trace_id = f"tr_llm_{uuid.uuid4().hex[:12]}"
         is_test_mode = os.environ.get("ZONATA_TEST_MODE") == "1"
-        _, primary_model = chain[0]
+        env_name = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
+        is_staging_or_prod = (
+            env_name in ("staging", "production", "prod")
+            or os.environ.get("ZONATA_STRICT_AUTH") == "1"
+            or os.environ.get("ZONATA_PRODUCTION") == "1"
+        )
+        primary_provider, primary_model = chain[0]
         est_input_tokens = max(1, len(prompt) // 4)
-        max_cost_micro_usd = self.calculate_cost_micro_usd(pricing_model_override or primary_model, est_input_tokens, max_tokens)
+
+        # Resolve company data class STRICTLY from server-side DB records (unknown = CONFIDENTIAL)
+        company_data_class = self.resolve_company_data_class(tenant_id, company_id)
 
         chain_levels = list(entity_chain or [("TENANT", tenant_id), ("COMPANY", company_id)])
         if mission_id and ("MISSION", mission_id) not in chain_levels:
@@ -962,15 +1153,6 @@ class LLMGatewayPort(Port):
                 document_sensitivities=document_sensitivities,
             )
 
-        reservation_id = llm_budget_manager.reserve(
-            tenant_id=tenant_id,
-            company_id=company_id,
-            entity_chain=chain_levels,
-            max_cost_micro_usd=max_cost_micro_usd,
-            mission_id=mission_id,
-            task_id=task_id,
-        )
-
         last_error = None
         fallback_used = False
 
@@ -981,30 +1163,52 @@ class LLMGatewayPort(Port):
                 fallback_used = True
                 continue
 
+            reservation_id: Optional[str] = None
             try:
-                dc = os.environ.get("ZONATA_TENANT_DATA_CLASS", "TEST")
+                p_low = str(provider or "").strip().lower()
+                m_low = str(model or "").strip().lower()
+                is_inproc_sandbox = (
+                    p_low in ("sandbox", "sandbox_primary", "sandbox_fallback", "stub")
+                    and is_test_mode and not is_staging_or_prod and not allow_live_http
+                )
+                if not is_inproc_sandbox:
+                    self.enforce_data_class_firewall(
+                        tenant_id=tenant_id,
+                        company_id=company_id,
+                        provider=provider,
+                        model=model,
+                        data_class=company_data_class,
+                    )
                 cost_mode = (os.environ.get("ZONATA_MODEL_COST_MODE") or "").strip().lower()
-                if cost_mode == "free_only":
+                if cost_mode == "free_only" and not is_inproc_sandbox:
                     from core.settings.presets import is_paid_model
-                    p_low = str(provider or "").strip().lower()
-                    m_low = str(model or "").strip().lower()
                     is_or_paid = p_low.startswith("openrouter") and m_low != "openrouter/free" and ":free" not in m_low
-                    if (is_paid_model(p_low, m_low) or is_or_paid) and not p_low.startswith("sandbox"):
+                    if is_paid_model(p_low, m_low) or is_or_paid:
                         raise DataPolicyViolationError(
                             f"FREE_ONLY_POLICY_BLOCKED: Model '{provider}:{model}' is blocked under ZONATA_MODEL_COST_MODE=free_only."
                         )
-                self.enforce_data_class_firewall(
-                    tenant_id=tenant_id,
-                    company_id=company_id,
-                    provider=provider,
-                    model=model,
-                    data_class=dc,
-                )
                 tenant_model_policy.validate_dispatch(
                     tenant_id=tenant_id,
                     company_id=company_id,
                     provider=provider,
                     document_sensitivities=document_sensitivities,
+                )
+
+                # Reserve the worst-case cost of THIS attempt immediately before any
+                # network call, so a fallback provider cannot exceed the mission budget.
+                attempt_cost_micro_usd = self.calculate_cost_micro_usd(
+                    (pricing_model_override or model) if idx == 0 else model,
+                    est_input_tokens,
+                    max_tokens,
+                    provider=(pricing_provider_override or provider) if idx == 0 else provider,
+                )
+                reservation_id = llm_budget_manager.reserve(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    entity_chain=chain_levels,
+                    max_cost_micro_usd=attempt_cost_micro_usd,
+                    mission_id=mission_id,
+                    task_id=task_id,
                 )
 
                 t0 = time.perf_counter()
@@ -1019,7 +1223,7 @@ class LLMGatewayPort(Port):
                 )
                 latency_ms = (time.perf_counter() - t0) * 1000.0
 
-                actual_cost_micro_usd = self.calculate_cost_micro_usd(model, in_tok, out_tok)
+                actual_cost_micro_usd = self.calculate_cost_micro_usd(model, in_tok, out_tok, provider=provider)
                 cb.record_success()
 
                 llm_budget_manager.settle(
@@ -1029,6 +1233,7 @@ class LLMGatewayPort(Port):
                     tenant_id=tenant_id,
                     company_id=company_id,
                 )
+                reservation_id = None
 
                 self._record_trace(
                     tenant_id=tenant_id,
@@ -1063,23 +1268,22 @@ class LLMGatewayPort(Port):
                 )
 
             except (DataPolicyViolationError, ValueError, BudgetExhaustionError):
-                llm_budget_manager.release(
-                    reservation_id, entity_chain=chain_levels, tenant_id=tenant_id, company_id=company_id
-                )
+                if reservation_id:
+                    llm_budget_manager.release(
+                        reservation_id, entity_chain=chain_levels, tenant_id=tenant_id, company_id=company_id
+                    )
                 raise
 
             except Exception as e:
+                if reservation_id:
+                    llm_budget_manager.release(
+                        reservation_id, entity_chain=chain_levels, tenant_id=tenant_id, company_id=company_id
+                    )
                 cb.record_failure()
                 last_error = str(e)
                 fallback_used = True
                 logger.warning(f"LLM dispatch failed on provider '{provider}': {e}. Attempting fallback...")
 
-        llm_budget_manager.release(
-            reservation_id,
-            entity_chain=chain_levels,
-            tenant_id=tenant_id,
-            company_id=company_id,
-        )
         latency_ms = (time.time() - start_time) * 1000.0
 
         self._record_trace(

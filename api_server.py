@@ -6010,8 +6010,16 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             if path == "/api/v1/neon/ai/chat":
                 messages = req_data.get("messages", [])
                 model = req_data.get("model", "gpt-5-mini")
-                res = neon_ai_gateway.chat_completion(messages, model=model)
-                self._send_json(res, status=200 if res.get("success") else 400)
+                res = neon_ai_gateway.chat_completion(
+                    messages,
+                    model=model,
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    mission_id=str(req_data.get("mission_id")).strip() if req_data.get("mission_id") else None,
+                )
+                code = str(res.get("code") or "")
+                sc = 200 if res.get("success") else (403 if code in ("DATA_CLASS_POLICY_BLOCKED", "FREE_ONLY_POLICY_BLOCKED") else (402 if code == "MISSION_BUDGET_EXCEEDED" else 400))
+                self._send_json(res, status=sc)
                 return
 
         if path.startswith("/api/v8/agent-factory/"):
@@ -7155,6 +7163,13 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                         self._send_json({"success": True, "kind": "governed", **dec})
                         return
 
+                    if existing.get("status") != "PENDING":
+                        self._send_json({
+                            "success": False,
+                            "code": "APPROVAL_NOT_PENDING",
+                            "error": f"Approval '{req_id}' is already '{existing.get('status')}' and cannot be re-decided.",
+                        }, status=409)
+                        return
                     approver_type = "OWNER" if role == "OWNER" else "HUMAN"
                     dec = approvals_manager.approve(
                         req_id, tenant_id, cid_eff,
@@ -7164,7 +7179,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                         decision_reason=str(req_data.get("reason") or "Approved by owner"),
                     )
                     resp_body: Dict[str, Any] = {"success": True, "kind": "governed", **dec}
-                    if dec.get("status") == "APPROVED" and dec.get("resource"):
+                    if dec.get("status") == "APPROVED" and existing.get("status") == "PENDING" and dec.get("resource"):
                         grant_ttl = float(req_data.get("grant_ttl_seconds") or 300.0)
                         if grant_ttl <= 0 or grant_ttl > 3600.0:
                             grant_ttl = 300.0

@@ -109,6 +109,18 @@ class Step11Phase2Tests(unittest.TestCase):
             allowed_providers=["openai_compatible", "ollama", "sandbox"],
             block_restricted_docs=False,
         )
+        from core.db import db
+        with db.get_connection() as conn:
+            conn.execute(
+                "INSERT INTO tenants (tenant_id, name, created_at) VALUES (?, 'P2 T', 0.0)",
+                (tid,),
+            )
+            conn.execute(
+                "INSERT INTO companies (company_id, tenant_id, name, industry, company_type, operating_rules, created_at) "
+                "VALUES (?, ?, 'P2 Co', 'SaaS', 'NEW', '{\"ai_tenant_data_class\": \"TEST\"}', 0.0)",
+                (cid, tid),
+            )
+            conn.commit()
         llm_budget_manager.set_budget(
             tenant_id=tid,
             company_id=cid,

@@ -202,7 +202,7 @@ class ZonataActionGateway:
                     ks_hit = self._check_kill_switches(envelope)
                     if ks_hit:
                         raise ActionGatewayRejection(1, ks_hit[0], ks_hit[1])
-                    # 2. Re-check Owner "OFF" switch before allowing ANY nested effect.
+                    # 2. Re-check Owner "OFF" switch before allowing ANY nested effect (fail closed on lookup errors).
                     try:
                         from core.authority.autonomy_ladder_v2 import action_autonomy_registry
                         if action_autonomy_registry.is_action_off(envelope.tenant_id, envelope.company_id, _cur_cls):
@@ -213,8 +213,12 @@ class ZonataActionGateway:
                             )
                     except ActionGatewayRejection:
                         raise
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        raise ActionGatewayRejection(
+                            1,
+                            "PERMISSION_STATE_UNAVAILABLE",
+                            f"Unable to verify owner permission state for '{_cur_cls}': {exc}",
+                        )
                     _state[_slot_key] = True
                     _child_ctx = {
                         "tenant_id": envelope.tenant_id,
@@ -237,9 +241,11 @@ class ZonataActionGateway:
                     gate_result.step_number, gate_result.rule_id, gate_result.reason
                 )
 
+            idemp_registered_key: Optional[str] = None
             if envelope.idempotency_key:
+                _ik = f"{envelope.tenant_id}:{envelope.idempotency_key}"
                 registered = coordination.set_idempotency_key(
-                    f"{envelope.tenant_id}:{envelope.idempotency_key}",
+                    _ik,
                     envelope.parameters_hash or envelope.action_id,
                     ttl_seconds=86400.0,
                 )
@@ -248,6 +254,7 @@ class ZonataActionGateway:
                         14, "DUPLICATE_ACTION",
                         f"Duplicate action suppressed for idempotency key '{envelope.idempotency_key}'.",
                     )
+                idemp_registered_key = _ik
 
             spend_amount_cents = self._spend_amount_minor_units(envelope)
             budget_category = self._budget_category(envelope)
@@ -258,6 +265,8 @@ class ZonataActionGateway:
                     envelope.tenant_id, envelope.company_id, budget_category, spend_amount_cents
                 )
                 if not budget_reserved:
+                    if idemp_registered_key:
+                        coordination.delete_idempotency_key(idemp_registered_key)
                     raise ActionGatewayRejection(
                         6, "BUDGET_EXHAUSTED",
                         f"Unable to reserve {spend_amount_cents} minor units in '{budget_category}'.",
@@ -292,6 +301,8 @@ class ZonataActionGateway:
                     spend_budget_guard.release(
                         envelope.tenant_id, envelope.company_id, budget_category, spend_amount_cents
                     )
+                if idemp_registered_key:
+                    coordination.delete_idempotency_key(idemp_registered_key)
                 raise
 
             # Once execution starts, approval & grant stay consumed so retries can never double-pay.
@@ -406,51 +417,104 @@ class ZonataActionGateway:
             _tgt_prefix = str(envelope.target).split(":", 1)[0].strip().lower()
             if _tgt_prefix and _tgt_prefix not in ("http", "https", "file"):
                 ks_integration_id = _tgt_prefix
+        _is_fin = 1 if (
+            self._spend_amount_minor_units(envelope) > 0
+            or (envelope.action_class or "") in ("COMMIT_SPEND", "POST_LEDGER", "FINANCIAL_TRANSFER")
+        ) else 0
+        _is_bt = 1 if (envelope.action_class or "").startswith(("BROWSER", "TERMINAL", "HOST")) else 0
+        _is_ec = 1 if (envelope.action_class or "") in ("SEND_EXTERNAL", "SEND_EXTERNAL_MESSAGE", "EXTERNAL_COMMUNICATION") else 0
         try:
             with db.get_connection() as conn:
                 cur = conn.cursor()
-                cur.execute(
-                    """
-                    SELECT level, target_id, reason FROM enterprise_killswitch_matrix
-                    WHERE is_active = 1 AND (
-                        (level IN ('GLOBAL', 'PLATFORM')) OR
-                        (level = 'TENANT' AND (target_id = ? OR target_id = '*')) OR
-                        (level = 'COMPANY' AND (target_id = ? OR target_id = '*')) OR
-                        (level = 'AGENT' AND (target_id = ? OR target_id = '*')) OR
-                        (level = 'EMPLOYEE' AND (target_id = ? OR target_id = '*')) OR
-                        (level = 'MISSION' AND (target_id = ? OR target_id = '*')) OR
-                        (level = 'INTEGRATION' AND (target_id = ? OR target_id = '*')) OR
-                        (level = 'MODEL_PROVIDER' AND (target_id = ? OR target_id = '*')) OR
-                        (level = 'FINANCE' AND ? = 1) OR
-                        (level = 'BROWSER_TERMINAL' AND ? = 1) OR
-                        (level = 'EXTERNAL_COMMUNICATION' AND ? = 1) OR
-                        (level = 'SESSION' AND ? <> '' AND (target_id = ? OR target_id = '*')) OR
-                        (level = 'EXECUTION' AND ? <> '' AND (target_id = ? OR target_id = '*')) OR
-                        (level = 'DOMAIN' AND ? <> '' AND (target_id = ? OR target_id = '*')) OR
-                        (level = 'TOOL' AND ? <> '' AND (target_id = ? OR target_id = '*'))
+                try:
+                    cur.execute(
+                        """
+                        SELECT level, target_id, reason FROM enterprise_killswitch_matrix
+                        WHERE is_active = 1
+                          AND (level IN ('GLOBAL', 'PLATFORM') OR tenant_id = ? OR tenant_id = '*')
+                          AND (
+                            (level IN ('GLOBAL', 'PLATFORM')) OR
+                            (level = 'TENANT' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'COMPANY' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'AGENT' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'EMPLOYEE' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'MISSION' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'INTEGRATION' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'MODEL_PROVIDER' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'FINANCE' AND ? = 1 AND (target_id = ? OR target_id = ? OR target_id = '*')) OR
+                            (level = 'BROWSER_TERMINAL' AND ? = 1 AND (target_id = ? OR target_id = ? OR target_id = '*')) OR
+                            (level = 'EXTERNAL_COMMUNICATION' AND ? = 1 AND (target_id = ? OR target_id = ? OR target_id = '*')) OR
+                            (level = 'SESSION' AND ? <> '' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'EXECUTION' AND ? <> '' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'DOMAIN' AND ? <> '' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'TOOL' AND ? <> '' AND (target_id = ? OR target_id = '*'))
+                        )
+                        LIMIT 1
+                        """,
+                        (
+                            envelope.tenant_id,
+                            envelope.tenant_id,
+                            envelope.company_id,
+                            envelope.agent_id,
+                            envelope.principal_id or envelope.agent_id,
+                            ks_params.get("mission_id") or envelope.mission_id or "",
+                            ks_integration_id,
+                            ks_params.get("model_provider") or "",
+                            _is_fin, envelope.tenant_id, envelope.company_id,
+                            _is_bt, envelope.tenant_id, envelope.company_id,
+                            _is_ec, envelope.tenant_id, envelope.company_id,
+                            ks_session_id, ks_session_id,
+                            ks_execution_id, ks_execution_id,
+                            ks_domain, ks_domain,
+                            ks_tool_id, ks_tool_id,
+                        ),
                     )
-                    LIMIT 1
-                    """,
-                    (
-                        envelope.tenant_id,
-                        envelope.company_id,
-                        envelope.agent_id,
-                        envelope.principal_id or envelope.agent_id,
-                        ks_params.get("mission_id") or envelope.mission_id or "",
-                        ks_integration_id,
-                        ks_params.get("model_provider") or "",
-                        1 if (
-                            self._spend_amount_minor_units(envelope) > 0
-                            or (envelope.action_class or "") in ("COMMIT_SPEND", "POST_LEDGER", "FINANCIAL_TRANSFER")
-                        ) else 0,
-                        1 if (envelope.action_class or "").startswith(("BROWSER", "TERMINAL", "HOST")) else 0,
-                        1 if (envelope.action_class or "") in ("SEND_EXTERNAL", "SEND_EXTERNAL_MESSAGE", "EXTERNAL_COMMUNICATION") else 0,
-                        ks_session_id, ks_session_id,
-                        ks_execution_id, ks_execution_id,
-                        ks_domain, ks_domain,
-                        ks_tool_id, ks_tool_id,
-                    ),
-                )
+                except Exception as col_exc:
+                    if "tenant_id" not in str(col_exc).lower():
+                        raise
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+                    cur.execute(
+                        """
+                        SELECT level, target_id, reason FROM enterprise_killswitch_matrix
+                        WHERE is_active = 1 AND (
+                            (level IN ('GLOBAL', 'PLATFORM')) OR
+                            (level = 'TENANT' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'COMPANY' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'AGENT' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'EMPLOYEE' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'MISSION' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'INTEGRATION' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'MODEL_PROVIDER' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'FINANCE' AND ? = 1 AND (target_id = ? OR target_id = ? OR target_id = '*')) OR
+                            (level = 'BROWSER_TERMINAL' AND ? = 1 AND (target_id = ? OR target_id = ? OR target_id = '*')) OR
+                            (level = 'EXTERNAL_COMMUNICATION' AND ? = 1 AND (target_id = ? OR target_id = ? OR target_id = '*')) OR
+                            (level = 'SESSION' AND ? <> '' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'EXECUTION' AND ? <> '' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'DOMAIN' AND ? <> '' AND (target_id = ? OR target_id = '*')) OR
+                            (level = 'TOOL' AND ? <> '' AND (target_id = ? OR target_id = '*'))
+                        )
+                        LIMIT 1
+                        """,
+                        (
+                            envelope.tenant_id,
+                            envelope.company_id,
+                            envelope.agent_id,
+                            envelope.principal_id or envelope.agent_id,
+                            ks_params.get("mission_id") or envelope.mission_id or "",
+                            ks_integration_id,
+                            ks_params.get("model_provider") or "",
+                            _is_fin, envelope.tenant_id, envelope.company_id,
+                            _is_bt, envelope.tenant_id, envelope.company_id,
+                            _is_ec, envelope.tenant_id, envelope.company_id,
+                            ks_session_id, ks_session_id,
+                            ks_execution_id, ks_execution_id,
+                            ks_domain, ks_domain,
+                            ks_tool_id, ks_tool_id,
+                        ),
+                    )
                 ks_row = cur.fetchone()
                 if ks_row:
                     level, target, reason = ks_row

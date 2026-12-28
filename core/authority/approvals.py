@@ -353,7 +353,7 @@ class ApprovalsManager:
                 status, expires_at, quorum_required, appr_received_json, required_role, resource
             ) = row
 
-            if status in ("USED", "REJECTED", "CANCELLED", "EXPIRED"):
+            if status in ("APPROVED", "USED", "REJECTED", "CANCELLED", "EXPIRED"):
                 raise ValueError(f"Approval request is already '{status}' and cannot be approved")
 
             if now > expires_at:
@@ -370,11 +370,12 @@ class ApprovalsManager:
                     f"Self-approval strictly refused: Principal '{approver_id}' cannot approve its own request (requester='{requester_id}', maker='{maker_id}')"
                 )
 
-            # 2. AI approval restriction: Agents / AI employees cannot approve money, permissions, deletion, or legal commitments
-            act_class_enum = ActionClass(action_class) if action_class in [a.value for a in ActionClass] else None
-            if act_class_enum in HIGH_STAKES_ACTION_CLASSES and approver_type in [p.value for p in GOVERNED_PRINCIPAL_TYPES]:
+            # 2. AI approval restriction: only human principals may approve governed requests
+            human_approver_types = {"HUMAN", "OWNER", "BOARD"}
+            approver_type_norm = str(approver_type or "").strip().upper()
+            if approver_type_norm not in human_approver_types:
                 raise AIApprovalError(
-                    f"Rule Violation: Principal type '{approver_type}' cannot grant approval for high-risk action class '{action_class}'"
+                    f"Rule Violation: Principal type '{approver_type}' cannot grant approval for action class '{action_class}'"
                 )
 
             approvals_received = json.loads(appr_received_json) if appr_received_json else []

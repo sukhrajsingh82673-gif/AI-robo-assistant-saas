@@ -257,6 +257,7 @@ class StripeBillingAdapter:
         approval_id: Optional[str] = None,
         grant_id: Optional[str] = None,
         amount_minor_units: int = 0,
+        idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         import urllib.request
         import urllib.error
@@ -267,6 +268,20 @@ class StripeBillingAdapter:
             raise ValueError("tenant_id is mandatory for Stripe writes (no default tenant allowed)")
         resolved_company = company_id or f"cmp_{tenant_id}"
         now = time.time()
+        _det_seed = json.dumps(
+            {
+                "p": "stripe",
+                "t": tenant_id,
+                "path": path,
+                "body": form,
+                "amt": int(amount_minor_units),
+                "aid": approval_id or "",
+                "gid": grant_id or "",
+            },
+            sort_keys=True,
+            default=str,
+        )
+        _idemp = idempotency_key or f"stripe-{hashlib.sha256(_det_seed.encode('utf-8')).hexdigest()[:24]}"
         # Keep envelope.parameters strictly equal to the approved business payload so
         # SHA-256 approval digest verification matches cleanly; carry grant_id on
         # authorization_contract_id instead of mutating parameters.
@@ -286,7 +301,7 @@ class StripeBillingAdapter:
             authorization_contract_id=grant_id,
             approval_id=approval_id,
             credential_handle=None,
-            idempotency_key=f"stripe-{uuid.uuid4().hex[:20]}",
+            idempotency_key=_idemp,
             deadline=now + 60.0,
             parent_action_id=None,
             causality_id="stripe_post",
@@ -505,6 +520,7 @@ class RazorpayBillingAdapter:
         approval_id: Optional[str] = None,
         grant_id: Optional[str] = None,
         amount_minor_units: int = 0,
+        idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         import base64
         import urllib.request
@@ -516,6 +532,20 @@ class RazorpayBillingAdapter:
             raise ValueError("tenant_id is mandatory for Razorpay writes (no default tenant allowed)")
         resolved_company = company_id or f"cmp_{tenant_id}"
         now = time.time()
+        _det_seed = json.dumps(
+            {
+                "p": "razorpay",
+                "t": tenant_id,
+                "path": path,
+                "body": payload,
+                "amt": int(amount_minor_units),
+                "aid": approval_id or "",
+                "gid": grant_id or "",
+            },
+            sort_keys=True,
+            default=str,
+        )
+        _idemp = idempotency_key or f"rzp-{hashlib.sha256(_det_seed.encode('utf-8')).hexdigest()[:24]}"
         env = ActionEnvelope(
             action_id=f"act_rzp_{uuid.uuid4().hex[:10]}",
             tenant_id=tenant_id,
@@ -532,7 +562,7 @@ class RazorpayBillingAdapter:
             authorization_contract_id=grant_id,
             approval_id=approval_id,
             credential_handle=None,
-            idempotency_key=f"rzp-{uuid.uuid4().hex[:20]}",
+            idempotency_key=_idemp,
             deadline=now + 60.0,
             parent_action_id=None,
             causality_id="razorpay_post",
@@ -549,7 +579,11 @@ class RazorpayBillingAdapter:
             req = urllib.request.Request(
                 f"{self.API_BASE}{path}",
                 data=json.dumps(payload).encode("utf-8"),
-                headers={"Authorization": f"Basic {token}", "Content-Type": "application/json"},
+                headers={
+                    "Authorization": f"Basic {token}",
+                    "Content-Type": "application/json",
+                    "Idempotency-Key": env.idempotency_key,
+                },
                 method="POST",
             )
             try:
@@ -1182,13 +1216,16 @@ class SaasBillingEngine:
             if not event_id or not event_type:
                 return {"success": False, "status": "MISSING_EVENT_METADATA", "code": 400}
 
-            # 2. Idempotency Defense
+            # 2. Persistent Atomic Idempotency Defense (DB-backed across workers/restarts)
             if event_id in self._processed_webhook_events:
                 logger.info(f"STRIPE WEBHOOK DUPLICATE IGNORED: {event_id}")
                 return {"success": True, "status": "DUPLICATE_IGNORED", "event_id": event_id}
 
+            if not self._log_webhook_event(event_id=event_id, provider="stripe", event_type=event_type, payload=event_data):
+                self._processed_webhook_events.add(event_id)
+                logger.info(f"STRIPE WEBHOOK DB DUPLICATE IGNORED: {event_id}")
+                return {"success": True, "status": "DUPLICATE_IGNORED", "event_id": event_id}
             self._processed_webhook_events.add(event_id)
-            self._log_webhook_event(event_id=event_id, provider="stripe", event_type=event_type, payload=event_data)
 
             # 3. Route Event
             obj = event_data.get("data", {}).get("object", {})
@@ -1248,13 +1285,16 @@ class SaasBillingEngine:
             if not event_type:
                 return {"success": False, "status": "MISSING_EVENT_METADATA", "code": 400}
 
-            # 2. Idempotency Defense
+            # 2. Persistent Atomic Idempotency Defense (DB-backed across workers/restarts)
             if event_id in self._processed_webhook_events:
                 logger.info(f"RAZORPAY WEBHOOK DUPLICATE IGNORED: {event_id}")
                 return {"success": True, "status": "DUPLICATE_IGNORED", "event_id": event_id}
 
+            if not self._log_webhook_event(event_id=event_id, provider="razorpay", event_type=event_type, payload=event_data):
+                self._processed_webhook_events.add(event_id)
+                logger.info(f"RAZORPAY WEBHOOK DB DUPLICATE IGNORED: {event_id}")
+                return {"success": True, "status": "DUPLICATE_IGNORED", "event_id": event_id}
             self._processed_webhook_events.add(event_id)
-            self._log_webhook_event(event_id=event_id, provider="razorpay", event_type=event_type, payload=event_data)
 
             # 3. Route Event
             payload_entity = event_data.get("payload", {})
@@ -1295,11 +1335,11 @@ class SaasBillingEngine:
                 return t_id
         return None
 
-    def _log_webhook_event(self, event_id: str, provider: str, event_type: str, payload: Dict[str, Any]):
-        """Persists received webhook event to relational DB."""
+    def _log_webhook_event(self, event_id: str, provider: str, event_type: str, payload: Dict[str, Any]) -> bool:
+        """Atomically claims webhook event in relational DB. Returns False if already claimed."""
         try:
             with db.get_connection() as conn:
-                conn.execute(
+                cur = conn.execute(
                     """
                     INSERT INTO billing_webhook_events (
                         event_id, provider, event_type, payload, processed_at, status
@@ -1309,8 +1349,13 @@ class SaasBillingEngine:
                     (event_id, provider, event_type, json.dumps(payload), time.time(), "PROCESSED")
                 )
                 conn.commit()
+                return (cur.rowcount or 0) == 1
         except Exception as e:
-            logger.debug(f"Webhook DB log note: {e}")
+            if "no such table" in str(e).lower():
+                logger.debug(f"Webhook DB log note (in-memory unit test): {e}")
+                return True
+            logger.error(f"Webhook DB deduplication failure for {event_id}: {e}")
+            raise
 
     # =========================================================================
     # 6. PLAN UPGRADES & INVOICE GENERATION

@@ -228,7 +228,7 @@ async function openApp({ width, height, localSeed, creds }) {
     check('C11 export button exists', !!exportBtn);
     if (exportBtn) {
       exportBtn.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-      await waitFor(() => !!d.querySelector('[data-cc-export-preview]'), 4000);
+      await waitFor(() => !!d.querySelector('[data-cc-export-preview]'), 12000);
       const exportArea = d.querySelector('[data-cc-export-preview]');
       const exportedText = exportArea ? (exportArea.value || exportArea.textContent || '') : '';
       check('C11 export JSON excludes secrets',

@@ -141,10 +141,11 @@ class AuthorityGateway:
             raise ValueError("tenant_id, identity_id, operation, and resource are mandatory")
         if ttl_seconds <= 0:
             raise ValueError("ttl_seconds must be positive")
-        governed = {p.value for p in GOVERNED_PRINCIPAL_TYPES}
-        if granted_by == identity_id and granted_by_type in governed:
-            raise Rule15Violation(f"Self-grant refused: '{identity_id}' ({granted_by_type}) cannot grant authority to itself.")
-        if granted_by_type in governed:
+        g_type_up = str(granted_by_type or "").strip().upper()
+        human_grantor_types = {"HUMAN", "OWNER", "BOARD"}
+        if g_type_up not in human_grantor_types:
+            if granted_by == identity_id:
+                raise Rule15Violation(f"Self-grant refused: '{identity_id}' ({granted_by_type}) cannot grant authority to itself.")
             raise Rule15Violation(f"AI/governed principal '{granted_by}' ({granted_by_type}) cannot issue authority grants.")
 
         now = time.time()

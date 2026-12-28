@@ -45,7 +45,7 @@ from typing import Any, Dict, List, Optional
 from core.action_gateway import ActionGatewayRejection
 from core.authority.approvals import approvals_manager
 from core.authority.grants import authority_gateway
-from core.db import db
+from core.db import db, tenant_scope
 from core.ports.base import PortStatus
 from core.work.missions import (
     DurableMissionCoordinator,
@@ -794,7 +794,7 @@ class DurableMissionRunner:
         draft_status = str(drow[0]).upper() if drow else "MISSING"
         message_id = str(drow[1] or "") if drow else ""
         approval_status = str(arow[0]).upper() if arow else "MISSING"
-        verified = draft_status == "SENT" and bool(message_id) and approval_status in ("USED", "APPROVED")
+        verified = draft_status == "SENT" and bool(message_id) and approval_status == "USED"
         return {
             "verified": verified,
             "draft_status": draft_status,
@@ -960,8 +960,19 @@ class DurableMissionRunner:
                         ) or rec
                         return rec.to_dict()
 
-            # Stage 4: Send strictly once (or reconcile if draft stuck in SENDING after mid-send crash)
-            use_appr = approval_id or bound_approval_id
+            # Stage 4: Send strictly once (never allow caller-supplied approval_id to swap bound_approval_id!)
+            if approval_id and str(approval_id) != bound_approval_id:
+                rec = self.coord.update_mission(
+                    mission_id,
+                    tenant_id=tenant_id,
+                    execution_state="FAILED",
+                    current_step="DENIED",
+                    policy_state="APPROVAL_ID_MISMATCH",
+                    failure_class=FailureClass.POLICY_DENIAL,
+                    error_message="Caller-supplied approval_id does not match the mission's bound approval_id.",
+                ) or rec
+                return rec.to_dict()
+            use_appr = bound_approval_id
             s_res, _ = self.coord.execute_step_idempotent(
                 mission_id,
                 tenant_id=tenant_id,
@@ -1153,26 +1164,63 @@ class DurableMissionRunner:
         seen: set = set()
         candidates: List[Tuple[str, str, str]] = []
 
-        def _collect(sql: str, params: Tuple[Any, ...]) -> None:
+        def _collect_scoped(tid: Optional[str], sql: str, params: Tuple[Any, ...]) -> List[Tuple[str, str, str]]:
+            out: List[Tuple[str, str, str]] = []
             try:
-                with db.get_connection() as conn:
-                    rows = conn.execute(sql, params).fetchall()
+                if tid:
+                    with tenant_scope(tid, ""):
+                        with db.get_connection() as conn:
+                            rows = conn.execute(sql, params).fetchall()
+                else:
+                    with db.get_connection() as conn:
+                        rows = conn.execute(sql, params).fetchall()
                 for row in rows:
-                    mid, tid, cid = str(row[0]), str(row[1]), str(row[2] or "")
-                    if mid not in seen:
-                        seen.add(mid)
-                        candidates.append((mid, tid, cid))
+                    out.append((str(row[0]), str(row[1]), str(row[2] or "")))
             except Exception as exc:
                 msg = str(exc).lower()
                 if "no such table" in msg or "does not exist" in msg:
-                    return
+                    return out
                 logger.warning("Recovery sweep bucket query failed: %s", exc)
+            return out
+
+        def _append_unique(items: List[Tuple[str, str, str]]) -> None:
+            for mid, tid, cid in items:
+                if mid not in seen:
+                    seen.add(mid)
+                    candidates.append((mid, tid, cid))
+
+        def _collect_bucket(sql: str, params: Tuple[Any, ...]) -> None:
+            # On PostgreSQL with forced RLS, enumerate tenants first and query under tenant_scope
+            # so a non-superuser role sweeps every tenant fairly without being blocked by RLS.
+            if db.is_postgresql():
+                tenant_ids: List[str] = []
+                try:
+                    with db.get_connection() as conn:
+                        tenant_ids = [str(r[0]) for r in conn.execute("SELECT tenant_id FROM tenants ORDER BY tenant_id").fetchall() if r[0]]
+                except Exception:
+                    tenant_ids = []
+                if tenant_ids:
+                    per_tenant: List[List[Tuple[str, str, str]]] = []
+                    for _tid in tenant_ids:
+                        rows = _collect_scoped(_tid, sql, params)
+                        if rows:
+                            per_tenant.append(rows)
+                    # Round-robin interleave across tenants so no single tenant can starve another.
+                    max_len = max((len(lst) for lst in per_tenant), default=0)
+                    for idx in range(max_len):
+                        for lst in per_tenant:
+                            if idx < len(lst):
+                                _append_unique([lst[idx]])
+                            if len(candidates) >= lim:
+                                return
+                    return
+            _append_unique(_collect_scoped(None, sql, params))
 
         # Bucket 1: Approved missions waiting to resume (never starved by unapproved backlog
         # OR by another tenant's kill-switch/approved storm!). Ready missions sort ahead of
         # paused missions, tenant_rank guarantees strict cross-tenant round-robin fairness,
         # and paused missions back off 5s between re-checks.
-        _collect(
+        _collect_bucket(
             """
             SELECT mission_id, tenant_id, company_id
             FROM (
@@ -1206,7 +1254,7 @@ class DurableMissionRunner:
         )
 
         # Bucket 2: Crashed RUNNING or pending QUEUED missions
-        _collect(
+        _collect_bucket(
             """
             SELECT m.mission_id, m.tenant_id, m.company_id
             FROM durable_missions m
@@ -1221,7 +1269,7 @@ class DurableMissionRunner:
         )
 
         # Bucket 3: Mid-send crash drafts still marked WAITING_APPROVAL
-        _collect(
+        _collect_bucket(
             """
             SELECT m.mission_id, m.tenant_id, m.company_id
             FROM durable_missions m

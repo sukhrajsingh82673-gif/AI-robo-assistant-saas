@@ -682,30 +682,63 @@ class LocalInferenceAdapter:
             formatted_msgs.append({"role": "system", "content": system_prompt})
         formatted_msgs.extend(messages)
 
-        # 1. A real language model.
+        # 1. A real language model routed strictly through llm_gateway (endpoint policy + data-class firewall).
         if health.available and health.is_language_model:
             endpoint = health.endpoint or self.ollama_endpoint
-            payload = {
-                "model": model or health.active_model,
-                "messages": formatted_msgs,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-            }
-            if tools:
-                payload["tools"] = tools
             try:
-                req = urllib.request.Request(
-                    f"{endpoint}/v1/chat/completions",
-                    data=json.dumps(payload).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
+                from core.ports.llm import llm_gateway
+                hp = str(health.provider or "").strip().lower()
+                if hp.startswith("ollama"):
+                    fw_prov = "ollama"
+                elif hp in ("zonata_local_server", "local"):
+                    fw_prov = "local"
+                elif hp in ("vllm", "llamacpp"):
+                    fw_prov = hp
+                else:
+                    fw_prov = "openai_compatible"
+                target_model = model or health.active_model or "local-model"
+                dc = llm_gateway.resolve_company_data_class(self.tenant_id, self.company_id)
+                llm_gateway.enforce_data_class_firewall(
+                    tenant_id=self.tenant_id,
+                    company_id=self.company_id,
+                    provider=fw_prov,
+                    model=target_model,
+                    data_class=dc,
+                    base_url=str(endpoint),
                 )
-                with urllib.request.urlopen(req, timeout=30.0) as resp:
-                    res = json.loads(resp.read().decode("utf-8"))
-                choice = res.get("choices", [{}])[0].get("message", {})
+                llm_gateway.validate_endpoint_policy(endpoint)
+                if fw_prov == "ollama":
+                    ollama_root = str(endpoint).rstrip("/")
+                    if ollama_root.endswith("/v1"):
+                        ollama_root = ollama_root[:-3]
+                    content, usage = llm_gateway.dispatch_http_completion(
+                        provider="ollama",
+                        model=target_model,
+                        messages=formatted_msgs,
+                        api_key="",
+                        base_url=ollama_root,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                        timeout=30.0,
+                    )
+                else:
+                    ep_v1 = str(endpoint).rstrip("/")
+                    if not ep_v1.endswith("/v1"):
+                        ep_v1 = f"{ep_v1}/v1"
+                    content, usage = llm_gateway.dispatch_http_completion(
+                        provider="openai_compatible",
+                        model=target_model,
+                        messages=formatted_msgs,
+                        api_key="",
+                        base_url=ep_v1,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                        timeout=30.0,
+                    )
                 return {
-                    "content": choice.get("content", ""),
-                    "tool_calls": choice.get("tool_calls", []),
-                    "model": res.get("model") or health.active_model,
+                    "content": content,
+                    "tool_calls": [],
+                    "model": target_model,
                     "provider": health.provider,
                     "status": "COMPLETED",
                     "available": True,
@@ -713,7 +746,7 @@ class LocalInferenceAdapter:
                     "engine_kind": "LLM",
                     "ram_usage_mb": health.ram_usage_mb,
                     "hardware_constrained": health.hardware_constrained,
-                    "usage": res.get("usage", {}),
+                    "usage": usage,
                 }
             except Exception as exc:
                 return {

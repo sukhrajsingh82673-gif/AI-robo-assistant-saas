@@ -93,8 +93,8 @@ PROVIDER_CONFIDENTIALITY_DEFAULTS: Dict[str, Dict[str, Any]] = {
         "checked_on": CHECKED_ON,
     },
     "openai_compatible": {
-        "confidentiality_tier": "CONFIDENTIAL_NO_TRAINING",
-        "allows_real_data": True,
+        "confidentiality_tier": "NON_CONFIDENTIAL",
+        "allows_real_data": False,
         "source_url": "https://platform.openai.com/docs/models",
         "checked_on": CHECKED_ON,
     },
