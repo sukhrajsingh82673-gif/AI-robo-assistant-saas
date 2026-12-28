@@ -646,3 +646,11 @@ remediated_step10_paths:
 - requirements/dbos.txt
 - tests/test_step4_pr1_durable_missions_dbos.py
 - tests/test_step5_pr1_real_model_gateway.py
+- core/coworker/adapters/hermes_adapter.py
+- core/coworker/local_inference_adapter.py
+- core/distributed_coordination.py
+- core/neon_ai_gateway.py
+- migrations/pg/0054_killswitch_tenant_scope.down.sql
+- migrations/pg/0054_killswitch_tenant_scope.sql
+- scripts/check_direct_model_calls.py
+- tests/test_phase_a_model_governance.py
