@@ -302,7 +302,7 @@
     },
     "api_server.py": {
       "is_symlink": false,
-      "sha256": "2ce941a2cee8a71f2b868e122b565bb7b5c7895c92fdf5f7ef10220f39192fc0",
+      "sha256": "318f31c82122a1212dbcd74934c961a6138bed9f17b6c772a06575116dce8df6",
       "size": 657336
     },
     "cli.py": {
@@ -2437,7 +2437,7 @@
     },
     "core/llm_runtime.py": {
       "is_symlink": false,
-      "sha256": "94dd149f4fedde4572a5f6be08eb3b07961f4db897801a1b9fa02a6a921d0af2",
+      "sha256": "3f6d4cd19e4fe6b582934ca4bc16b9885f213096c7d8adbf33af7b294705d675",
       "size": 78764
     },
     "core/mcp/__init__.py": {
@@ -2712,7 +2712,7 @@
     },
     "core/ports/llm.py": {
       "is_symlink": false,
-      "sha256": "0570ca1875bd7da57e89e774c05717ceee94fe08ba9bcb37afe58dee82f60dd0",
+      "sha256": "44ef3e087dc746f2c90fed8dce81a358d87b9362573f520a7a4e0cb00b9f6a3e",
       "size": 61446
     },
     "core/ports/ocr.py": {

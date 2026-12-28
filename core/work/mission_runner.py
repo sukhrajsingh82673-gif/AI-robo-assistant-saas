@@ -159,6 +159,9 @@ class DurableMissionRunner:
             "text": text_val,
             "provider": provider_val,
             "model": str(getattr(res, "model", "") or ""),
+            "input_tokens": int(getattr(res, "input_tokens", 0) or 0),
+            "output_tokens": int(getattr(res, "output_tokens", 0) or 0),
+            "cost_micro_usd": int(getattr(res, "cost_micro_usd", 0) or 0),
             "trace_id": str(getattr(res, "trace_id", "") or ""),
             "sandbox": bool(getattr(res, "sandbox", False)),
         }
@@ -174,6 +177,7 @@ class DurableMissionRunner:
         to_list: List[str],
         subject: str,
         body: str = "",
+        budget_minor: int = 0,
         use_adk_team: bool = False,
         mission_id: Optional[str] = None,
         lease_ttl_seconds: float = 60.0,
@@ -186,6 +190,7 @@ class DurableMissionRunner:
         wf_id = f"wf_{mid}"
         provider = resolve_workflow_provider()
         provider_name = getattr(provider, "provider_name", "unknown")
+        safe_budget_minor = max(0, int(budget_minor or 0))
 
         rec = self.coord.create_mission(
             mission_id=mid,
@@ -194,6 +199,7 @@ class DurableMissionRunner:
             objective=objective,
             requester_id=requester_id,
             owner_id=owner_id,
+            budget_minor=safe_budget_minor,
             to_list=list(to_list),
             subject=subject,
             body=body,  # Empty means draft stage MUST generate via real llm_gateway
@@ -205,6 +211,18 @@ class DurableMissionRunner:
             execution_state="QUEUED",
             current_step="QUEUED",
         )
+
+        # Enforce per-mission LLM budget ceiling via authoritative llm_budget_manager (1 minor = 1 cent = 10,000 micro-USD)
+        if safe_budget_minor > 0:
+            from core.llm.budget import llm_budget_manager
+            llm_budget_manager.set_budget(
+                tenant_id=tenant_id,
+                company_id=company_id,
+                entity_type="MISSION",
+                entity_id=mid,
+                allocated_micro_usd=safe_budget_minor * 10_000,
+                caller_principal_type="OWNER",
+            )
 
         # Actually call WorkflowEnginePort.submit()!
         wf_spec = WorkflowRunSpec(
@@ -371,6 +389,9 @@ class DurableMissionRunner:
             "summary": llm_res["text"][:1200],
             "provider": llm_res["provider"],
             "model": llm_res["model"],
+            "input_tokens": int(llm_res.get("input_tokens") or 0),
+            "output_tokens": int(llm_res.get("output_tokens") or 0),
+            "cost_micro_usd": int(llm_res.get("cost_micro_usd") or 0),
             "trace_id": llm_res["trace_id"],
             "sandbox": llm_res["sandbox"],
             "runtime": runtime_label,
@@ -416,6 +437,9 @@ class DurableMissionRunner:
             draft_model_meta = {
                 "provider": llm_draft["provider"],
                 "model": llm_draft["model"],
+                "input_tokens": int(llm_draft.get("input_tokens") or 0),
+                "output_tokens": int(llm_draft.get("output_tokens") or 0),
+                "cost_micro_usd": int(llm_draft.get("cost_micro_usd") or 0),
                 "trace_id": llm_draft["trace_id"],
                 "sandbox": llm_draft["sandbox"],
             }
@@ -988,6 +1012,38 @@ class DurableMissionRunner:
             )
             final_state = "COMPLETED" if v_res.get("verified") else "FAILED"
             ver_state = "VERIFIED" if v_res.get("verified") else "UNVERIFIED"
+            llm_calls: List[Dict[str, Any]] = []
+            if r_res.get("provider"):
+                llm_calls.append({
+                    "stage": "research",
+                    "provider": r_res.get("provider"),
+                    "model": r_res.get("model"),
+                    "input_tokens": int(r_res.get("input_tokens") or 0),
+                    "output_tokens": int(r_res.get("output_tokens") or 0),
+                    "cost_micro_usd": int(r_res.get("cost_micro_usd") or 0),
+                    "trace_id": r_res.get("trace_id"),
+                    "sandbox": bool(r_res.get("sandbox", False)),
+                })
+            _d_mod = d_res.get("model") if isinstance(d_res.get("model"), dict) else {}
+            if _d_mod.get("provider"):
+                llm_calls.append({
+                    "stage": "draft",
+                    "provider": _d_mod.get("provider"),
+                    "model": _d_mod.get("model"),
+                    "input_tokens": int(_d_mod.get("input_tokens") or 0),
+                    "output_tokens": int(_d_mod.get("output_tokens") or 0),
+                    "cost_micro_usd": int(_d_mod.get("cost_micro_usd") or 0),
+                    "trace_id": _d_mod.get("trace_id"),
+                    "sandbox": bool(_d_mod.get("sandbox", False)),
+                })
+            llm_usage = {
+                "calls": llm_calls,
+                "total_input_tokens": sum(c["input_tokens"] for c in llm_calls),
+                "total_output_tokens": sum(c["output_tokens"] for c in llm_calls),
+                "total_cost_micro_usd": sum(c["cost_micro_usd"] for c in llm_calls),
+                "budget_minor": int(rec.budget_minor or 0),
+                "sandbox": any(c["sandbox"] for c in llm_calls),
+            }
             rec = self.coord.update_mission(
                 mission_id,
                 tenant_id=tenant_id,
@@ -1000,6 +1056,7 @@ class DurableMissionRunner:
                     "approval_id": bound_approval_id,
                     "send": s_res,
                     "verification": v_res,
+                    "llm_usage": llm_usage,
                 },
             ) or rec
             _maybe_hard_crash(crash_after_point, 5)
@@ -1042,6 +1099,32 @@ class DurableMissionRunner:
                 failure_class=FailureClass.POLICY_DENIAL,
                 error_message=exc.message,
             ) or rec
+            raise
+        except Exception as exc:
+            _ename = type(exc).__name__
+            if _ename == "BudgetExhaustionError":
+                rec = self.coord.update_mission(
+                    mission_id,
+                    tenant_id=tenant_id,
+                    execution_state="FAILED",
+                    current_step="BUDGET_EXCEEDED",
+                    policy_state="MISSION_BUDGET_EXCEEDED",
+                    failure_class=FailureClass.POLICY_DENIAL,
+                    error_message=str(exc),
+                ) or rec
+                return rec.to_dict()
+            if _ename == "DataPolicyViolationError":
+                _pcode = "FREE_ONLY_POLICY_BLOCKED" if "FREE_ONLY_POLICY_BLOCKED" in str(exc) else "DATA_CLASS_POLICY_BLOCKED"
+                rec = self.coord.update_mission(
+                    mission_id,
+                    tenant_id=tenant_id,
+                    execution_state="FAILED",
+                    current_step="POLICY_BLOCKED",
+                    policy_state=_pcode,
+                    failure_class=FailureClass.POLICY_DENIAL,
+                    error_message=str(exc),
+                ) or rec
+                return rec.to_dict()
             raise
         finally:
             self.coord.release_lease(mission_id, tenant_id=tenant_id, holder_id=hid)

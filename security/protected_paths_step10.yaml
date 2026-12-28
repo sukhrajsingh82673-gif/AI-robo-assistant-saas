@@ -645,3 +645,4 @@ remediated_step10_paths:
 - migrations/pg/0053_durable_missions_dbos.sql
 - requirements/dbos.txt
 - tests/test_step4_pr1_durable_missions_dbos.py
+- tests/test_step5_pr1_real_model_gateway.py

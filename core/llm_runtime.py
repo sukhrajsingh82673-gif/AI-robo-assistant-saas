@@ -917,31 +917,18 @@ class LLMRuntime:
 
     def _call_gemini(self, api_key: str, model: str, msgs: List[Dict[str, str]],
                      max_tokens: int, temperature: float, timeout: float) -> Tuple[str, Dict[str, Any]]:
-        system_parts = [m["content"] for m in msgs if m["role"] == "system"]
-        contents = [
-            {"role": "model" if m["role"] == "assistant" else "user",
-             "parts": [{"text": m["content"]}]}
-            for m in msgs if m["role"] != "system"
-        ]
-        payload: Dict[str, Any] = {
-            "contents": contents,
-            "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens},
-        }
-        if system_parts:
-            payload["systemInstruction"] = {"parts": [{"text": "\n".join(system_parts)}]}
-        url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
-               f"{model}:generateContent?key={urllib.parse.quote(api_key)}")
-        data = _post_json(url, payload, timeout=timeout)
-        candidates = data.get("candidates") or []
-        if not candidates:
-            raise RuntimeError("Gemini returned no candidates")
-        parts = (candidates[0].get("content") or {}).get("parts") or []
-        content = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
-        usage = data.get("usageMetadata") or {}
-        return content.strip(), {
-            "prompt_tokens": int(usage.get("promptTokenCount", 0) or 0),
-            "completion_tokens": int(usage.get("candidatesTokenCount", 0) or 0),
-        }
+        """Legacy helper routed through the single authoritative ``llm_gateway`` dispatcher."""
+        from core.ports.llm import llm_gateway
+        content, usage = llm_gateway.dispatch_http_completion(
+            provider="google",
+            model=model,
+            messages=msgs,
+            api_key=api_key,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            timeout=timeout,
+        )
+        return content.strip(), usage
 
     def _ordered_attempts(self, cfg: Dict[str, Any]) -> List[Tuple[str, str]]:
         """Return [(provider, model)] in the order we should try them."""
@@ -1023,32 +1010,18 @@ class LLMRuntime:
 
     def _call_anthropic(self, api_key: str, model: str, msgs: List[Dict[str, str]],
                         max_tokens: int, temperature: float, timeout: float) -> Tuple[str, Dict[str, Any]]:
-        system_parts = [m["content"] for m in msgs if m["role"] == "system"]
-        user_msgs = [{"role": m["role"], "content": m["content"]} for m in msgs if m["role"] != "system"]
-        payload: Dict[str, Any] = {
-            "model": model,
-            "max_tokens": max_tokens,
-            "temperature": temperature,
-            "messages": user_msgs,
-        }
-        if system_parts:
-            payload["system"] = "\n".join(system_parts)
-        data, resp_headers = _post_json_meta(
-            "https://api.anthropic.com/v1/messages",
-            payload,
-            headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+        """Legacy helper routed through the single authoritative ``llm_gateway`` dispatcher."""
+        from core.ports.llm import llm_gateway
+        content, usage = llm_gateway.dispatch_http_completion(
+            provider="anthropic",
+            model=model,
+            messages=msgs,
+            api_key=api_key,
+            max_tokens=max_tokens,
+            temperature=temperature,
             timeout=timeout,
         )
-        blocks = data.get("content") or []
-        content = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict))
-        usage = data.get("usage") or {}
-        quota = {k: resp_headers[k] for k in ("anthropic-ratelimit-tokens-remaining", "anthropic-ratelimit-requests-remaining") if k in resp_headers}
-        return content.strip(), {
-            "prompt_tokens": int(usage.get("input_tokens", 0) or 0),
-            "completion_tokens": int(usage.get("output_tokens", 0) or 0),
-            "finish_reason": data.get("stop_reason"),
-            "remaining_quota": quota or None,
-        }
+        return content.strip(), usage
 
     def chat(
         self,

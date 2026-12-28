@@ -119,15 +119,18 @@ class CircuitBreaker:
 PRICE_CATALOG_MICRO_USD: Dict[str, Tuple[int, int]] = {
     "sandbox-stub": (1500, 6000),
     "embedded_free": (0, 0),
+    "gemini-3.5-flash-lite": (0, 0),
+    "gemini-2.5-flash": (0, 0),
+    "meta-llama/llama-3.3-70b-instruct:free": (0, 0),
 }
 
 # Current provider family hints ordered dynamically (confirmed via /v1/models discovery API)
 DEFAULT_TIER_PROVIDER_CHAIN: Dict[ModelTier, List[Tuple[str, str]]] = {
     ModelTier.PLANNER: [("anthropic", "claude-opus-5-5"), ("openai", "gpt-5")],
     ModelTier.WORKER: [("anthropic", "claude-sonnet-5-5"), ("openai", "gpt-5-mini")],
-    ModelTier.FAST: [("anthropic", "claude-haiku-5-5"), ("google", "gemini-2.5-flash")],
-    ModelTier.VISION: [("google", "gemini-2.5-flash"), ("anthropic", "claude-sonnet-5-5")],
-    ModelTier.EMBEDDING: [("openai", "text-embedding-3-small"), ("google", "gemini-2.5-flash")],
+    ModelTier.FAST: [("anthropic", "claude-haiku-5-5"), ("google", "gemini-3.5-flash-lite")],
+    ModelTier.VISION: [("google", "gemini-3.5-flash-lite"), ("anthropic", "claude-sonnet-5-5")],
+    ModelTier.EMBEDDING: [("openai", "text-embedding-3-small"), ("google", "gemini-3.5-flash-lite")],
 }
 
 TASK_EVAL_THRESHOLDS: Dict[str, Dict[str, float]] = {
@@ -381,8 +384,40 @@ class LLMGatewayPort(Port):
             self._circuit_breakers[provider] = CircuitBreaker()
         return self._circuit_breakers[provider]
 
+    def _has_configured_endpoint_or_key(self, provider: str) -> bool:
+        p = str(provider or "").strip().lower()
+        if p in ("sandbox", "sandbox_primary", "sandbox_fallback", "stub"):
+            return True
+        if p == "anthropic":
+            return bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())
+        if p == "openai":
+            return bool(os.environ.get("OPENAI_API_KEY", "").strip())
+        if p == "xai":
+            return bool(os.environ.get("XAI_API_KEY", "").strip())
+        if p in ("openrouter", "openrouter_free"):
+            return bool(os.environ.get("OPENROUTER_API_KEY", "").strip())
+        if p in ("google", "gemini", "gemini_free"):
+            return bool((os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip())
+        if p == "groq_free":
+            return bool(os.environ.get("GROQ_API_KEY", "").strip())
+        if p == "openai_compatible":
+            return bool(os.environ.get("ZONATA_OPENAI_COMPAT_BASE_URL", "").strip())
+        if p == "ollama":
+            return bool(os.environ.get("OLLAMA_BASE_URL", "").strip())
+        if p == "vllm":
+            return bool(os.environ.get("VLLM_BASE_URL", "").strip())
+        if p == "llamacpp":
+            return bool(os.environ.get("LLAMACPP_BASE_URL", "").strip())
+        if p == "local":
+            return bool(os.environ.get("LOCAL_LLM_BASE_URL", "").strip())
+        return False
+
     def _resolve_tier_config(self, tier: ModelTier) -> List[Tuple[str, str]]:
-        """Resolves ordered (provider, model) fallback chain from env/discovered registry."""
+        """Resolves ordered (provider, model) fallback chain from env/discovered registry.
+
+        Respects ``ZONATA_MODEL_COST_MODE=free_only`` and auto-selects configured
+        provider API keys when ``ZONATA_LLM_TIER_*`` is unset.
+        """
         env_key = f"ZONATA_LLM_TIER_{tier.value}"
         env_val = os.environ.get(env_key)
 
@@ -405,10 +440,35 @@ class LLMGatewayPort(Port):
             if discovered:
                 return [(r["provider"], r["model_id"]) for r in discovered[:2]]
 
+        free_only = (os.environ.get("ZONATA_MODEL_COST_MODE") or "").strip().lower() == "free_only"
+        detected: List[Tuple[str, str]] = []
+        if (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip():
+            detected.append(("google", (os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip()))
+        if os.environ.get("OPENROUTER_API_KEY", "").strip():
+            detected.append(("openrouter", (os.environ.get("OPENROUTER_MODEL") or "meta-llama/llama-3.3-70b-instruct:free").strip()))
+        if os.environ.get("GROQ_API_KEY", "").strip():
+            detected.append(("groq_free", (os.environ.get("GROQ_MODEL") or "llama-3.3-70b-versatile").strip()))
+        if not free_only:
+            if os.environ.get("ANTHROPIC_API_KEY", "").strip():
+                detected.append(("anthropic", (os.environ.get("ANTHROPIC_MODEL") or "claude-sonnet-4-5").strip()))
+            if os.environ.get("OPENAI_API_KEY", "").strip():
+                detected.append(("openai", (os.environ.get("OPENAI_MODEL") or "gpt-4o-mini").strip()))
+            if os.environ.get("XAI_API_KEY", "").strip():
+                detected.append(("xai", (os.environ.get("XAI_MODEL") or "grok-2-latest").strip()))
+        if os.environ.get("ZONATA_OPENAI_COMPAT_BASE_URL", "").strip():
+            detected.append(("openai_compatible", (os.environ.get("ZONATA_OPENAI_COMPAT_MODEL") or "default").strip()))
+        if os.environ.get("OLLAMA_BASE_URL", "").strip():
+            detected.append(("ollama", (os.environ.get("OLLAMA_MODEL") or "llama3.2").strip()))
+        if detected:
+            return detected
+
         return DEFAULT_TIER_PROVIDER_CHAIN.get(tier, [("sandbox", "sandbox-stub")])
 
     def calculate_cost_micro_usd(self, model: str, input_tokens: int, output_tokens: int) -> int:
         """Calculate cost in integer micro-USD."""
+        m_low = str(model or "").strip().lower()
+        if ":free" in m_low or m_low in ("openrouter/free", "embedded_free"):
+            return 0
         rates = PRICE_CATALOG_MICRO_USD.get(model, (3000, 15000))  # fallback to conservative max
         in_cost = (input_tokens * rates[0]) // 1000
         out_cost = (output_tokens * rates[1]) // 1000
@@ -466,7 +526,7 @@ class LLMGatewayPort(Port):
         dc = str(data_class or "TEST").strip().upper()
         p_norm = str(provider or "").strip().lower()
         m_low = str(model or "").strip().lower()
-        if dc != "REAL":
+        if dc not in ("REAL", "CONFIDENTIAL", "RESTRICTED"):
             return
 
         from core.settings.presets import is_paid_model
@@ -633,6 +693,10 @@ class LLMGatewayPort(Port):
             b_url = str(base_url or "").strip().rstrip("/")
             if p_clean in ("openrouter", "openrouter_free") and not b_url:
                 b_url = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+            elif p_clean == "openai" and not b_url:
+                b_url = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+            elif p_clean == "xai" and not b_url:
+                b_url = os.environ.get("XAI_BASE_URL", "https://api.x.ai/v1").rstrip("/")
             elif p_clean == "groq_free" and not b_url:
                 b_url = "https://api.groq.com/openai/v1"
             elif p_clean == "embedded_free" and not b_url:
@@ -706,96 +770,53 @@ class LLMGatewayPort(Port):
                 raise RuntimeError(f"Simulated outage for provider {provider}")
             return f'{{"result": "sandbox_confirmed", "provider": "{provider}", "model": "{model}"}}', tokens_in, tokens_out
 
-        # Real Anthropic REST API
+        # Route all live HTTP calls through the single dispatcher dispatch_http_completion()
+        msgs: List[Dict[str, str]] = []
+        if system_prompt:
+            msgs.append({"role": "system", "content": system_prompt})
+        msgs.append({"role": "user", "content": prompt})
+
         if provider_clean == "anthropic":
             api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
             if not api_key:
                 raise RuntimeError("ANTHROPIC_API_KEY not configured")
-            self.validate_credential_material(provider_clean, api_key)
-            url = (os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com").rstrip("/") + "/v1/messages"
-            self.validate_endpoint_policy(url)
-            payload: Dict[str, Any] = {
-                "model": model,
-                "max_tokens": max_tokens,
-                "temperature": temperature,
-                "messages": [{"role": "user", "content": prompt}],
-            }
-            if system_prompt:
-                payload["system"] = system_prompt
-            headers = {
-                "x-api-key": api_key,
-                "anthropic-version": "2023-06-01",
-                "content-type": "application/json",
-            }
-            req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                text = data["content"][0]["text"]
-                usage = data.get("usage", {})
-                return text, usage.get("input_tokens", 0), usage.get("output_tokens", 0)
+            base_url = os.environ.get("ANTHROPIC_BASE_URL", "")
+            text, usage = self.dispatch_http_completion(
+                provider="anthropic", model=model, messages=msgs, api_key=api_key, base_url=base_url,
+                max_tokens=max_tokens, temperature=temperature, timeout=timeout,
+            )
+            return text, int(usage.get("prompt_tokens", 0) or 0), int(usage.get("completion_tokens", 0) or 0)
 
-        # Real OpenAI / xAI / OpenRouter / OpenAI-compatible / Ollama / vLLM / llama.cpp
-        if provider_clean in ("openai", "xai", "openrouter", "openai_compatible", "vllm", "ollama", "llamacpp", "local"):
+        if provider_clean in ("openai", "xai", "openrouter", "openrouter_free", "groq_free", "openai_compatible", "vllm", "ollama", "llamacpp", "local"):
             cfg_map = {
                 "openai": (os.environ.get("OPENAI_API_KEY", ""), os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")),
                 "xai": (os.environ.get("XAI_API_KEY", ""), os.environ.get("XAI_BASE_URL", "https://api.x.ai/v1")),
                 "openrouter": (os.environ.get("OPENROUTER_API_KEY", ""), os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")),
+                "openrouter_free": (os.environ.get("OPENROUTER_API_KEY", ""), os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")),
+                "groq_free": (os.environ.get("GROQ_API_KEY", ""), os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1")),
                 "openai_compatible": (os.environ.get("ZONATA_OPENAI_COMPAT_API_KEY", ""), os.environ.get("ZONATA_OPENAI_COMPAT_BASE_URL", "")),
-                "ollama": (os.environ.get("OLLAMA_API_KEY", "ollama-local"), os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1")),
+                "ollama": (os.environ.get("OLLAMA_API_KEY", "ollama-local"), os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")),
                 "vllm": (os.environ.get("VLLM_API_KEY", "vllm-local"), os.environ.get("VLLM_BASE_URL", "http://127.0.0.1:8000/v1")),
                 "llamacpp": (os.environ.get("LLAMACPP_API_KEY", "llamacpp-local"), os.environ.get("LLAMACPP_BASE_URL", "http://127.0.0.1:8081/v1")),
-                "local": ("local", os.environ.get("OPENAI_BASE_URL", "http://127.0.0.1:11434/v1")),
+                "local": ("local", os.environ.get("LOCAL_LLM_BASE_URL", os.environ.get("OPENAI_BASE_URL", "http://127.0.0.1:11434/v1"))),
             }
             api_key, base_url = cfg_map[provider_clean]
-            base_url = base_url.strip().rstrip("/")
-            if provider_clean in ("ollama", "local") and base_url and not base_url.endswith("/v1"):
-                base_url = f"{base_url}/v1"
-            if not base_url:
-                raise RuntimeError(f"Base URL not configured for provider '{provider_clean}'")
-            if provider_clean in ("openai", "xai", "openrouter") and not api_key.strip():
-                raise RuntimeError(f"API key not configured for provider '{provider_clean}'")
-            if api_key:
-                self.validate_credential_material(provider_clean, api_key)
-            self.validate_endpoint_policy(base_url)
+            text, usage = self.dispatch_http_completion(
+                provider=provider_clean, model=model, messages=msgs, api_key=api_key, base_url=base_url,
+                max_tokens=max_tokens, temperature=temperature, timeout=timeout,
+            )
+            return text, int(usage.get("prompt_tokens", 0) or 0), int(usage.get("completion_tokens", 0) or 0)
 
-            url = f"{base_url}/chat/completions"
-            messages = []
-            if system_prompt:
-                messages.append({"role": "system", "content": system_prompt})
-            messages.append({"role": "user", "content": prompt})
-            payload = {
-                "model": model,
-                "messages": messages,
-                "max_tokens": max_tokens,
-                "temperature": temperature,
-            }
-            headers = {"Content-Type": "application/json"}
-            if api_key.strip():
-                headers["Authorization"] = f"Bearer {api_key.strip()}"
-            req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                text = data["choices"][0]["message"]["content"]
-                usage = data.get("usage", {})
-                return text, usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
-
-        # Real Google Gemini REST API
-        if provider_clean in ("google", "gemini"):
+        if provider_clean in ("google", "gemini", "gemini_free"):
             api_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
             if not api_key:
                 raise RuntimeError("GEMINI_API_KEY not configured")
-            self.validate_credential_material("google", api_key)
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-            payload = {"contents": [{"parts": [{"text": prompt}]}]}
-            if system_prompt:
-                payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
-            headers = {"Content-Type": "application/json"}
-            req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                text = data["candidates"][0]["content"]["parts"][0]["text"]
-                usage = data.get("usageMetadata", {})
-                return text, usage.get("promptTokenCount", 0), usage.get("candidatesTokenCount", 0)
+            base_url = os.environ.get("GEMINI_BASE_URL", "")
+            text, usage = self.dispatch_http_completion(
+                provider="google", model=model, messages=msgs, api_key=api_key, base_url=base_url,
+                max_tokens=max_tokens, temperature=temperature, timeout=timeout,
+            )
+            return text, int(usage.get("prompt_tokens", 0) or 0), int(usage.get("completion_tokens", 0) or 0)
 
         raise RuntimeError(f"Unsupported or unconfigured LLM provider '{provider}'")
 
@@ -866,6 +887,21 @@ class LLMGatewayPort(Port):
         pricing_model = chain[0][1]
         if is_test_mode and not is_staging_or_prod:
             chain = [("sandbox_primary", "sandbox-stub"), ("sandbox_fallback", "sandbox-stub")]
+        elif not any(self._has_configured_endpoint_or_key(p) for p, _ in chain):
+            return LLMGenerationResult(
+                status=PortStatus.NOT_CONFIGURED,
+                provider="not_configured",
+                model="none",
+                tier=tier,
+                text="",
+                input_tokens=0,
+                output_tokens=0,
+                cost_micro_usd=0,
+                latency_ms=0.0,
+                trace_id=f"tr_llm_{uuid.uuid4().hex[:12]}",
+                sandbox=False,
+                error="NOT_CONFIGURED: No LLM provider API key or endpoint configured.",
+            )
         return self._execute_chain(
             tenant_id=tenant_id,
             company_id=company_id,
@@ -947,6 +983,16 @@ class LLMGatewayPort(Port):
 
             try:
                 dc = os.environ.get("ZONATA_TENANT_DATA_CLASS", "TEST")
+                cost_mode = (os.environ.get("ZONATA_MODEL_COST_MODE") or "").strip().lower()
+                if cost_mode == "free_only":
+                    from core.settings.presets import is_paid_model
+                    p_low = str(provider or "").strip().lower()
+                    m_low = str(model or "").strip().lower()
+                    is_or_paid = p_low.startswith("openrouter") and m_low != "openrouter/free" and ":free" not in m_low
+                    if (is_paid_model(p_low, m_low) or is_or_paid) and not p_low.startswith("sandbox"):
+                        raise DataPolicyViolationError(
+                            f"FREE_ONLY_POLICY_BLOCKED: Model '{provider}:{model}' is blocked under ZONATA_MODEL_COST_MODE=free_only."
+                        )
                 self.enforce_data_class_firewall(
                     tenant_id=tenant_id,
                     company_id=company_id,

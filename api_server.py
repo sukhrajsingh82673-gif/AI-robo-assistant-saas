@@ -6971,6 +6971,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     to_list=to_list,
                     subject=subject,
                     body=body_text,
+                    budget_minor=int(req_data.get("budget_minor") or 0),
                     use_adk_team=bool(req_data.get("use_adk_team", False)),
                     mission_id=str(req_data.get("mission_id")).strip() if req_data.get("mission_id") else None,
                     lease_ttl_seconds=_ttl_override,
@@ -6985,11 +6986,18 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 }, status=403)
                 return
             _m_state = str(res.get("execution_state") or "").upper()
+            _p_state = str(res.get("policy_state") or "").upper()
             if _m_state == "NOT_CONFIGURED":
                 self._send_json({"success": False, "code": "NOT_CONFIGURED", "error": res.get("error_message"), "mission": res}, status=503)
                 return
             if _m_state == "NOT_IMPLEMENTED":
                 self._send_json({"success": False, "code": "NOT_IMPLEMENTED", "error": res.get("error_message"), "mission": res}, status=501)
+                return
+            if _m_state == "FAILED" and _p_state == "MISSION_BUDGET_EXCEEDED":
+                self._send_json({"success": False, "code": _p_state, "error": res.get("error_message"), "mission": res}, status=402)
+                return
+            if _m_state == "FAILED" and _p_state in ("DATA_CLASS_POLICY_BLOCKED", "FREE_ONLY_POLICY_BLOCKED"):
+                self._send_json({"success": False, "code": _p_state, "error": res.get("error_message"), "mission": res}, status=403)
                 return
             self._send_json({"success": True, "mission": res}, status=201)
             return

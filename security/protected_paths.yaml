@@ -657,6 +657,7 @@ remediated_step5_paths:
 - migrations/pg/0053_durable_missions_dbos.sql
 - requirements/dbos.txt
 - tests/test_step4_pr1_durable_missions_dbos.py
+- tests/test_step5_pr1_real_model_gateway.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true
