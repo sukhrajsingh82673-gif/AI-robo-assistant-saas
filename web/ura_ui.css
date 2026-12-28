@@ -949,3 +949,49 @@ a { color: var(--ura-accent); }
     margin-inline-start: 0;
   }
 }
+
+/* Durable missions screen — desktop & 390px phone-first */
+.ura-msn-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.ura-msn-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+}
+.ura-msn-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+}
+.ura-msn-actions {
+  display: flex;
+  align-items: flex-end;
+}
+.ura-msn-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+}
+.ura-msn-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .ura-msn-form,
+  .ura-msn-grid {
+    grid-template-columns: 1fr;
+  }
+  .ura-msn-form .ura-input,
+  .ura-msn-form .ura-btn,
+  .ura-msn-card .ura-btn {
+    min-height: 44px;
+    width: 100%;
+    justify-content: center;
+  }
+}

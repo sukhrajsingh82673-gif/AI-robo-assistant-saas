@@ -335,6 +335,77 @@ class AuthorityGateway:
             })
             return True, "GRANT_CONSUMED"
 
+    def find_active_grant_for_approval(
+        self,
+        *,
+        tenant_id: str,
+        approval_id: str,
+        operation: Optional[str] = None,
+        resource: Optional[str] = None,
+    ) -> Optional[AuthorityGrant]:
+        """Find an unconsumed, unrevoked, unexpired grant issued for ``approval_id``.
+
+        Used by automated durable mission resume so the human owner never has to
+        copy/paste a ``grant_id`` after approving in the app. Still enforces every
+        grant scope check (tenant, expiry, revocation, single-use, operation, resource).
+        """
+        if not tenant_id or not approval_id:
+            return None
+        now = time.time()
+        candidates: List[AuthorityGrant] = []
+        if self._persist:
+            self._ensure_table()
+            with db.get_connection() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT grant_id, tenant_id, identity_id, operation, resource,
+                           granted_by, granted_by_type, issued_at, expires_at,
+                           revoked, revoked_reason, used_at, used_by_action_id,
+                           single_use, metadata_json
+                    FROM authority_grants
+                    WHERE tenant_id = ? AND revoked = 0 AND used_at IS NULL AND expires_at > ?
+                    ORDER BY issued_at DESC
+                    """,
+                    (tenant_id, now),
+                ).fetchall()
+            for row in rows:
+                try:
+                    meta = json.loads(row[14] or "{}")
+                except Exception:
+                    meta = {}
+                if meta.get("approval_id") != approval_id:
+                    continue
+                candidates.append(
+                    AuthorityGrant(
+                        grant_id=row[0], tenant_id=row[1], identity_id=row[2],
+                        operation=row[3], resource=row[4], granted_by=row[5],
+                        granted_by_type=row[6], issued_at=float(row[7]),
+                        expires_at=float(row[8]), revoked=bool(row[9]),
+                        revoked_reason=row[10] or "",
+                        used_at=float(row[11]) if row[11] is not None else None,
+                        used_by_action_id=row[12] or "",
+                        single_use=bool(row[13]) if row[13] is not None else True,
+                        metadata=meta,
+                    )
+                )
+        else:
+            for g in self._grants.values():
+                if (
+                    g.tenant_id == tenant_id
+                    and not g.revoked
+                    and g.used_at is None
+                    and g.expires_at > now
+                    and (g.metadata or {}).get("approval_id") == approval_id
+                ):
+                    candidates.append(g)
+        for g in candidates:
+            if operation and g.operation != operation:
+                continue
+            if resource and g.resource != resource:
+                continue
+            return g
+        return None
+
     def audit_log(self, tenant_id: str) -> List[Dict[str, Any]]:
         return [e for e in self._audit_log if e.get("tenant_id") == tenant_id]
 

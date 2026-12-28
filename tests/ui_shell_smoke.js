@@ -264,6 +264,17 @@ async function waitFor(fn, ms) {
     }
   }
 
+  // Durable missions screen at 390px phone width (start, status, approve, result).
+  window.navigateTo('/missions');
+  await waitFor(() => !!d.querySelector('#uraMsnForm') && (d.querySelector('#uraMissionsBody') || {}).innerHTML.includes('Engine:'), 10000);
+  check('missions form rendered at 390px',
+    !!d.querySelector('#uraMsnObjective') &&
+    !!d.querySelector('#uraMsnTo') &&
+    !!d.querySelector('#uraMsnSubject') &&
+    !!d.querySelector('#uraMsnStartBtn'));
+  check('missions shows real engine badge',
+    ((d.querySelector('#uraMissionsBody') || {}).textContent || '').includes('Engine:'));
+
   // Top bar popover opens and Escape closes it.
   d.getElementById('uraStatusPill').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await sleep(250);

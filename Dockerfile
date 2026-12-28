@@ -22,6 +22,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements/core-pydantic2.txt /app/requirements/core-pydantic2.txt
 RUN pip install --no-cache-dir --require-hashes -r /app/requirements/core-pydantic2.txt
 
+# Install pinned DBOS Transact durable workflow library (MIT, zero orjson dependency)
+COPY requirements/dbos.txt /app/requirements/dbos.txt
+RUN pip install --no-cache-dir dbos==3.9.0
+
 # Create unprivileged zonata user and group
 RUN groupadd -g 10001 zonata && \
     useradd -u 10001 -g zonata -s /bin/bash -m zonata

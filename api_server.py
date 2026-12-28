@@ -6950,7 +6950,7 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             to_list = [str(x).strip() for x in (to_raw if isinstance(to_raw, list) else [to_raw]) if str(x).strip()]
             objective = str(req_data.get("objective") or "").strip()
             subject = str(req_data.get("subject") or objective).strip()
-            body_text = str(req_data.get("body") or f"Regarding: {objective}")
+            body_text = str(req_data.get("body") or "")
             if not objective or not to_list:
                 self._send_json({
                     "success": False,
@@ -6983,6 +6983,13 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     "rule": exc.rule,
                     "error": exc.message,
                 }, status=403)
+                return
+            _m_state = str(res.get("execution_state") or "").upper()
+            if _m_state == "NOT_CONFIGURED":
+                self._send_json({"success": False, "code": "NOT_CONFIGURED", "error": res.get("error_message"), "mission": res}, status=503)
+                return
+            if _m_state == "NOT_IMPLEMENTED":
+                self._send_json({"success": False, "code": "NOT_IMPLEMENTED", "error": res.get("error_message"), "mission": res}, status=501)
                 return
             self._send_json({"success": True, "mission": res}, status=201)
             return
@@ -13254,6 +13261,17 @@ def run_server(port=8080):
     except Exception:
         pass
 
+    # Start durable mission auto-resume / crash-recovery worker & DBOS (when PG16 + dbos configured)
+    try:
+        from core.work.mission_runner import durable_mission_runner
+        from core.work.dbos_engine import dbos_workflow_engine
+        if dbos_workflow_engine.is_live_pg_ready():
+            dbos_workflow_engine._ensure_launched()
+        durable_mission_runner.start_background_worker(interval_seconds=0.5)
+        print("[*] Durable Mission auto-resume worker ACTIVE", flush=True)
+    except Exception as _msn_exc:
+        print(f"[!] Durable Mission worker startup warning: {_msn_exc}", flush=True)
+
     try:
         with ThreadedHTTPServer(("", port), RoboAssistantRequestHandler) as httpd:
             if use_tls and ssl_context:
@@ -13262,6 +13280,11 @@ def run_server(port=8080):
             print(f"[*] Company OS 1.0 ready at {proto_name}://localhost:{port} (Threaded Concurrency Enabled)", flush=True)
             httpd.serve_forever()
     finally:
+        try:
+            from core.work.mission_runner import durable_mission_runner
+            durable_mission_runner.stop_background_worker()
+        except Exception:
+            pass
         universal_automation_fabric.stop_background_worker()
         try:
             from core.coworker.runtime_supervisor import shutdown_all_supervisors

@@ -86,6 +86,7 @@ class EmailSendTool(ToolContract):
                 subject=args.subject,
                 body=args.body,
                 from_addr=args.from_addr,
+                idempotency_key=idempotency_key,
             )
 
         res = action_gateway.execute_governed_operation(envelope, _do_send)

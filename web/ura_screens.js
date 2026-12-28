@@ -17,6 +17,7 @@
     { id: 'ask-ceo', group: 'Workspace', label: 'Ask CEO', icon: 'crown', route: '/ask-ceo', section: 'view-ceo' },
     { id: 'approvals', group: 'Workspace', label: 'Approvals', icon: 'check-circle', route: '/approvals', section: 'view-approvals' },
     { id: 'permissions', group: 'Workspace', label: 'Permissions', icon: 'shield', route: '/permissions', section: 'view-security' },
+    { id: 'missions', group: 'Workspace', label: 'Missions', icon: 'flow', route: '/missions', section: 'view-operations' },
     { id: 'owner', group: 'Workspace', label: 'Owner cockpit', icon: 'crown', route: '/owner', section: 'view-owner' },
     { id: 'operations', group: 'Departments', label: 'Operations (COO)', icon: 'flow', route: '/operations', section: 'view-operations' },
     { id: 'marketing', group: 'Departments', label: 'Marketing & Sales (CMO)', icon: 'megaphone', route: '/marketing', section: 'view-customers' },
@@ -47,7 +48,7 @@
     '/permissions': 'permissions', '/autonomy': 'permissions',
     '/owner': 'owner', '/cockpit': 'owner',
     '/records': 'records',
-    '/operations': 'operations', '/missions': 'operations', '/work': 'operations', '/schedule': 'operations',
+    '/operations': 'operations', '/missions': 'missions', '/work': 'operations', '/schedule': 'operations',
     '/marketing': 'marketing', '/sales': 'marketing', '/crm': 'marketing', '/customers': 'marketing',
     '/technology': 'technology', '/tech': 'technology',
     '/finance': 'finance', '/accounting': 'finance',
@@ -1108,6 +1109,34 @@
       }
       return;
     }
+    var msnApprove = e.target.closest('[data-msn-approve]');
+    if (msnApprove) {
+      e.preventDefault();
+      var aId = msnApprove.getAttribute('data-msn-approve');
+      msnApprove.disabled = true;
+      decideApproval(aId, 'APPROVE', 'governed').then(function () {
+        var mView = document.getElementById('view-operations');
+        if (mView && mView.querySelector('#uraMissionsBody')) paintMissions(mView);
+      }).catch(function (err) {
+        msnApprove.disabled = false;
+        C.toast((err && err.message) || 'Could not approve mission', 'error');
+      });
+      return;
+    }
+    var msnDecline = e.target.closest('[data-msn-decline]');
+    if (msnDecline) {
+      e.preventDefault();
+      var dId = msnDecline.getAttribute('data-msn-decline');
+      msnDecline.disabled = true;
+      decideApproval(dId, 'DENY', 'governed').then(function () {
+        var mView = document.getElementById('view-operations');
+        if (mView && mView.querySelector('#uraMissionsBody')) paintMissions(mView);
+      }).catch(function (err) {
+        msnDecline.disabled = false;
+        C.toast((err && err.message) || 'Could not decline mission', 'error');
+      });
+      return;
+    }
     var delegate = e.target.closest('[data-delegate]');
     if (delegate) {
       openDelegateSheet();
@@ -1174,12 +1203,123 @@
     if (window.URAOrgBuilderPanel) window.URAOrgBuilderPanel.render(el);
   }
 
+  // ---------------------------------------------------------------------------
+  // Durable Missions (start, live status, inline approve, verified result)
+  // ---------------------------------------------------------------------------
+  var missionsPollTimer = null;
+
+  async function renderMissions(el) {
+    el.innerHTML = pageHead(
+      'Workspace',
+      'Missions',
+      'Start a durable mission (research, draft, approve, send, verify). Survives server restarts; continues automatically once approved.',
+      '<button class="ura-btn small" type="button" data-go="/approvals">' + icon('check-circle') + 'Approvals</button>'
+    ) +
+    '<div class="ura-card ura-msn-form-card">' +
+      '<h2 style="margin:0 0 10px;font-size:1rem;">Start durable mission</h2>' +
+      '<div id="uraMsnError" role="alert" style="display:none;margin-bottom:10px;" class="ura-cc-error"></div>' +
+      '<form id="uraMsnForm" class="ura-msn-form">' +
+        '<div class="ura-msn-field"><label for="uraMsnObjective">Objective</label>' +
+          '<input id="uraMsnObjective" class="ura-input" type="text" required placeholder="e.g. Research and send Q1 partner welcome"></div>' +
+        '<div class="ura-msn-field"><label for="uraMsnTo">Recipient email</label>' +
+          '<input id="uraMsnTo" class="ura-input" type="email" required placeholder="partner@company.com"></div>' +
+        '<div class="ura-msn-field"><label for="uraMsnSubject">Email subject</label>' +
+          '<input id="uraMsnSubject" class="ura-input" type="text" required placeholder="Welcome from ZONATA"></div>' +
+        '<div class="ura-msn-field"><label class="ura-msn-check">' +
+          '<input id="uraMsnAdk" type="checkbox"> <span>Use Google ADK specialist team (NOT_IMPLEMENTED unless ADK installed)</span></label></div>' +
+        '<div class="ura-msn-actions"><button type="submit" class="ura-btn primary" id="uraMsnStartBtn">' + icon('sparkles') + 'Start mission</button></div>' +
+      '</form>' +
+    '</div>' +
+    '<div id="uraMissionsBody" style="margin-top:14px;"><div class="ura-host-loading">Loading missions…</div></div>';
+    var form = el.querySelector('#uraMsnForm');
+    if (form) {
+      form.onsubmit = async function (ev) {
+        ev.preventDefault();
+        var errBox = el.querySelector('#uraMsnError');
+        if (errBox) { errBox.style.display = 'none'; errBox.textContent = ''; }
+        var btn = el.querySelector('#uraMsnStartBtn');
+        var obj = (el.querySelector('#uraMsnObjective') || {}).value || '';
+        var to = (el.querySelector('#uraMsnTo') || {}).value || '';
+        var subj = (el.querySelector('#uraMsnSubject') || {}).value || '';
+        var adk = !!(el.querySelector('#uraMsnAdk') || {}).checked;
+        if (btn) { btn.disabled = true; btn.textContent = 'Starting…'; }
+        try {
+          await C.api('/api/missions/durable', {
+            method: 'POST',
+            body: { objective: obj.trim(), to: [to.trim()], subject: subj.trim(), use_adk_team: adk }
+          });
+          C.toast('Durable mission started', 'success');
+          form.reset();
+        } catch (err) {
+          var msg = (err && err.message) || 'Could not start mission.';
+          if (errBox) { errBox.textContent = msg; errBox.style.display = 'flex'; }
+          C.toast(msg, 'error');
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = 'Start mission'; }
+          await paintMissions(el);
+        }
+      };
+    }
+    await paintMissions(el);
+  }
+
+  async function paintMissions(el) {
+    var body = el.querySelector('#uraMissionsBody');
+    if (!body) return;
+    if (missionsPollTimer) { clearTimeout(missionsPollTimer); missionsPollTimer = null; }
+    try {
+      var res = await C.api('/api/missions/durable', { cache: 'no-store' });
+      var list = Array.isArray(res && res.missions) ? res.missions : [];
+      var eng = (res && res.workflow_engine) || {};
+      var engBadge = pill('Engine: ' + (eng.provider || 'unknown') + ' · ' + (eng.status || 'UNKNOWN'), eng.status === 'OK' ? 'good' : (eng.status === 'SANDBOX' ? 'warn' : 'bad'));
+      var needsPoll = false;
+      body.innerHTML = '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">' +
+        '<h2 style="margin:0;font-size:1rem;flex:1;">Missions</h2>' + engBadge + '</div>' +
+        (list.length ? '<div class="ura-msn-grid">' + list.map(function (m) {
+          var st = String(m.execution_state || 'QUEUED').toUpperCase();
+          var vs = String(m.verification_state || 'UNVERIFIED').toUpperCase();
+          if (st === 'QUEUED' || st === 'RUNNING' || st === 'WAITING_APPROVAL') needsPoll = true;
+          var tone = st === 'COMPLETED' && vs === 'VERIFIED' ? 'good' : (st === 'WAITING_APPROVAL' || st === 'RUNNING' || st === 'QUEUED' ? 'warn' : 'bad');
+          var ver = m.outcome && m.outcome.verification ? m.outcome.verification : null;
+          return '<div class="ura-card ura-msn-card" data-msn-id="' + h(m.mission_id) + '">' +
+            '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px;">' +
+              pill(st, tone) +
+              (vs === 'VERIFIED' ? pill('VERIFIED', 'good') : pill(vs, 'warn')) +
+              '<span class="ura-pill">' + h(m.workflow_engine || 'unknown') + '</span>' +
+            '</div>' +
+            '<h3 style="margin:0 0 4px;font-size:0.95rem;">' + h(m.objective) + '</h3>' +
+            '<div style="font-size:12px;color:var(--ura-fg-2);display:grid;gap:2px;">' +
+              '<div><b>To:</b> ' + h((m.to || []).join(', ')) + ' · <b>Subject:</b> ' + h(m.subject || '') + '</div>' +
+              '<div><b>Step:</b> ' + h(m.current_step || '') + '</div>' +
+              (m.research_summary ? '<div><b>Research:</b> ' + h(m.research_summary) + '</div>' : '') +
+              (m.error_message ? '<div style="color:var(--ura-bad);"><b>Error:</b> ' + h(m.error_message) + '</div>' : '') +
+              (ver ? '<div><b>Result:</b> draft ' + h(ver.draft_status || '') + ' · approval ' + h(ver.approval_status || '') + (ver.message_id ? ' · ' + h(ver.message_id) : '') + '</div>' : '') +
+            '</div>' +
+            (st === 'WAITING_APPROVAL' && m.approval_id ? (
+              '<div class="ura-head-actions" style="margin-top:10px;">' +
+                '<button class="ura-btn primary small" type="button" data-msn-approve="' + h(m.approval_id) + '">' + icon('check') + 'Approve</button>' +
+                '<button class="ura-btn small" type="button" data-msn-decline="' + h(m.approval_id) + '">' + icon('x') + 'Decline</button>' +
+              '</div>'
+            ) : '') +
+          '</div>';
+        }).join('') + '</div>' : emptyCard('No durable missions yet', 'Start a mission above. It will research, draft, wait for your approval, send once, and verify.'));
+      if (needsPoll && el.classList.contains('active')) {
+        missionsPollTimer = setTimeout(function () {
+          if (el.classList.contains('active') && el.querySelector('#uraMissionsBody')) paintMissions(el);
+        }, 1000);
+      }
+    } catch (err) {
+      body.innerHTML = errorCard(err.message || 'Could not load durable missions.', 'missions');
+    }
+  }
+
   var RENDERERS = {
     overview: renderOverview,
     owner: renderOwner,
     'ask-ceo': renderAskCeo,
     approvals: renderApprovals,
     permissions: renderPermissions,
+    missions: renderMissions,
     operations: renderOperations,
     marketing: renderMarketing,
     technology: renderTechnology,

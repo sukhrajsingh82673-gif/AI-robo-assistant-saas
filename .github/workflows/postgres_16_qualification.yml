@@ -157,6 +157,27 @@ jobs:
           pip install -q pytest dbos==3.9.0
           python3 -m pytest -q tests/test_step2_wired_execution.py tests/test_step2_pr2_safe_agent_execution.py tests/test_step4_pr1_durable_missions_dbos.py --tb=short
 
+      - name: Build Docker Image & Verify DBOS 3.9.0 Launches Inside Container on PostgreSQL 16
+        env:
+          DATABASE_URL: postgresql://zonata_test_user:disposable_ci_password_498273@localhost:5432/zonata_staging_qualification
+        run: |
+          docker build -t zonata-dbos-check:ci .
+          docker run --rm --network host \
+            -e DATABASE_URL="$DATABASE_URL" \
+            -e ZONATA_AUTH_SECRET="ci_disposable_auth_secret_0123456789abcdef" \
+            -e WORKFLOW_ENGINE_PROVIDER=dbos \
+            --entrypoint python3 zonata-dbos-check:ci -c "
+          import dbos
+          from core.work.dbos_engine import DBOSWorkflowEngine
+          from core.ports.base import PortStatus
+          eng = DBOSWorkflowEngine()
+          pr = eng.probe()
+          print('CONTAINER_DBOS_PROBE:', pr.to_dict())
+          assert pr.status == PortStatus.OK and pr.provider == 'dbos', pr
+          assert eng._ensure_launched() is not None
+          print('CONTAINER_DBOS_LAUNCHED_OK', dbos.__version__)
+          "
+
       - name: Generate Reconciled Test Accounting Artifact
         env:
           DATABASE_URL: postgresql://zonata_test_user:disposable_ci_password_498273@localhost:5432/zonata_staging_qualification
