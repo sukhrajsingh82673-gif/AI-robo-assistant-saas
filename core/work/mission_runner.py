@@ -1013,10 +1013,17 @@ class DurableMissionRunner:
             ) or rec
             return rec.to_dict()
         except ActionGatewayRejection as exc:
+            _transient_hold_rules = (
+                "MISSING_AUTHORITY_GRANT",
+                "APPROVAL_REQUIRED",
+                "KILL_SWITCH_ACTIVE",
+                "KILLSWITCH_TRIGGERED",
+                "ACTION_TYPE_OFF",
+            )
             rec = self.coord.update_mission(
                 mission_id,
                 tenant_id=tenant_id,
-                execution_state="WAITING_APPROVAL" if exc.rule in ("MISSING_AUTHORITY_GRANT", "APPROVAL_REQUIRED") else "FAILED",
+                execution_state="WAITING_APPROVAL" if exc.rule in _transient_hold_rules else "FAILED",
                 policy_state=exc.rule,
                 failure_class=FailureClass.POLICY_DENIAL,
                 error_message=exc.message,
