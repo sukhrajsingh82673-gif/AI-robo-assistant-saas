@@ -263,8 +263,10 @@ class DurableMissionRunner:
             cur = self.coord.get_mission(mid, tenant_id=tenant_id)
             return cur.to_dict() if cur else rec.to_dict()
 
-        # Otherwise advance in-process (e.g. test-mode SQLite durable runner or crash-injection test)
-        return self.advance_mission(
+        # Otherwise advance in-process (e.g. test-mode SQLite durable runner or crash-injection test).
+        # If autosweep grabbed the brand-new QUEUED row milliseconds before us, wait briefly
+        # so the caller sees WAITING_APPROVAL (or terminal state) rather than stale QUEUED.
+        res = self.advance_mission(
             mission_id=rec.mission_id,
             tenant_id=tenant_id,
             company_id=company_id,
@@ -272,6 +274,18 @@ class DurableMissionRunner:
             lease_ttl_seconds=lease_ttl_seconds,
             crash_after_point=crash_after_point,
         )
+        if res.get("lease_conflict") and crash_after_point is None:
+            deadline = time.time() + 10.0
+            while time.time() < deadline:
+                cur = self.coord.get_mission(mid, tenant_id=tenant_id)
+                if cur and cur.execution_state in (
+                    "WAITING_APPROVAL", "COMPLETED", "FAILED", "NOT_CONFIGURED", "NOT_IMPLEMENTED", "UNKNOWN_OUTCOME", "CANCELLED"
+                ):
+                    return cur.to_dict()
+                time.sleep(0.1)
+            cur = self.coord.get_mission(mid, tenant_id=tenant_id)
+            return cur.to_dict() if cur else res
+        return res
 
     def _run_research_stage(self, rec: MissionRecord) -> Dict[str, Any]:
         """Call real LLMGateway (never canned text). Honestly label LangGraph/ADK NOT_IMPLEMENTED."""

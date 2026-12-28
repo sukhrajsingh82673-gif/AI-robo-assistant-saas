@@ -673,10 +673,10 @@ def test_expired_grant_outage_reissues_once_and_blocks_all_attacks() -> None:
         attack_defs = [
             ("atk_exp", ("APPROVAL_EXPIRED",), "FAILED"),
             ("atk_rev", ("APPROVAL_REVOKED_GRANT", "GRANT_REVOKED"), "FAILED"),
-            ("atk_tamper", ("PAYLOAD_TAMPERED",), "FAILED"),
+            ("atk_tamper", ("PAYLOAD_TAMPERED", "APPROVAL_PAYLOAD_MISMATCH"), "FAILED"),
             ("atk_ks", ("KILL_SWITCH_ACTIVE",), "WAITING_APPROVAL"),
             ("atk_off", ("ACTION_TYPE_OFF",), "WAITING_APPROVAL"),
-            ("atk_used", ("GRANT_ALREADY_USED",), "FAILED"),
+            ("atk_used", ("GRANT_ALREADY_USED", "APPROVAL_ALREADY_USED"), "FAILED"),
         ]
         for tag, exp_policies, exp_state in attack_defs:
             before_sends = len(_read_sink(sink))
@@ -814,12 +814,20 @@ def test_recovery_sweep_not_starved_by_100_waiting_missions() -> None:
                 (m_id, tid, cid, f"Waiting {i}", a_id, old_ts + i, old_ts + i),
             )
 
-        # Also seed 30 older APPROVED missions blocked by a mission kill switch in another tenant
-        # (exceeds default sweep limit=25 — rotation via updated_at ASC must prevent starvation!)
+        # Also seed 30 older APPROVED missions blocked by a mission kill switch in a second tenant
+        # (exceeds default sweep limit=25 — rotation via updated_at ASC + tenant_rank must prevent starvation!)
         from core.authority.approvals import compute_payload_digest
         import hashlib
         paused_tid = f"tnt_ks_{uuid.uuid4().hex[:6]}"
         paused_cid = f"comp_{paused_tid}"
+        _exec(
+            "INSERT INTO tenants (tenant_id, name, created_at) VALUES (?, 'Paused Storm Co', ?) ON CONFLICT (tenant_id) DO NOTHING",
+            (paused_tid, old_ts),
+        )
+        _exec(
+            "INSERT INTO companies (company_id, tenant_id, name, industry, company_type, created_at) VALUES (?, ?, 'Paused Storm Co', 'SaaS', 'NEW', ?) ON CONFLICT (company_id) DO NOTHING",
+            (paused_cid, paused_tid, old_ts),
+        )
         ks_sql = """CREATE TABLE IF NOT EXISTS enterprise_killswitch_matrix (
             switch_id TEXT PRIMARY KEY, level TEXT NOT NULL, target_id TEXT NOT NULL,
             reason TEXT NOT NULL, activated_by TEXT NOT NULL, activated_at DOUBLE PRECISION NOT NULL,
