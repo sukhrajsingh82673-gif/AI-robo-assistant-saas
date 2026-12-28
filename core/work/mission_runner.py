@@ -96,9 +96,16 @@ def _ensure_email_drafts_table() -> None:
 def _maybe_hard_crash(crash_after_point: Optional[int], point: int) -> None:
     """TEST-ONLY hard kill (SIGKILL-equivalent ``os._exit(137)``) for durability tests.
 
-    Never active unless ``ZONATA_TEST_MODE=1``.
+    Never active unless ``ZONATA_TEST_MODE=1``. Supports either explicit
+    ``crash_after_point`` or test-only ``ZONATA_TEST_CRASH_AFTER_POINT`` env var
+    so a real DBOS workflow waking on ``DBOS.send()`` can crash mid-step.
     """
-    if crash_after_point is not None and int(crash_after_point) == point and os.environ.get("ZONATA_TEST_MODE") == "1":
+    if os.environ.get("ZONATA_TEST_MODE") != "1":
+        return
+    if crash_after_point is not None and int(crash_after_point) == point:
+        os._exit(137)
+    env_pt = os.environ.get("ZONATA_TEST_CRASH_AFTER_POINT", "").strip()
+    if env_pt.isdigit() and int(env_pt) == point:
         os._exit(137)
 
 
@@ -609,8 +616,16 @@ class DurableMissionRunner:
         if rec.execution_state == "COMPLETED" and rec.verification_state == "VERIFIED":
             return rec.to_dict()
 
+        effective_ttl = float(lease_ttl_seconds)
+        if os.environ.get("ZONATA_TEST_MODE") == "1" and effective_ttl == 60.0:
+            env_ttl = os.environ.get("ZONATA_TEST_LEASE_TTL_SECONDS", "").strip()
+            if env_ttl:
+                try:
+                    effective_ttl = max(0.1, min(60.0, float(env_ttl)))
+                except ValueError:
+                    pass
         lease = self.coord.acquire_lease(
-            mission_id, tenant_id=tenant_id, holder_id=hid, ttl_seconds=lease_ttl_seconds
+            mission_id, tenant_id=tenant_id, holder_id=hid, ttl_seconds=effective_ttl
         )
         if lease is None:
             return {

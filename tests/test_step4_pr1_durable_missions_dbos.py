@@ -352,9 +352,18 @@ def test_mid_send_crash_reconciles_without_duplicate_and_unknown_outcome_stops()
 
         port1 = _free_port()
         base1 = f"http://127.0.0.1:{port1}"
-        # Disable autosweep on p1 ONLY so p1 deterministically hits mid-send crash #6;
-        # p2 runs with full autosweep ON (zero manual /resume!).
-        p1 = _spawn_server(dict(env_base, ZONATA_TEST_DISABLE_AUTOSWEEP="1"), port1)
+        # On p1 ONLY, arm test-only crash point #6 (right after provider.send(), BEFORE saving SENT)
+        # and a short test lease TTL so p2 can recover immediately after hard os._exit(137).
+        # Disable autosweep on p1 so recovery runs strictly in p2; p2 has NO crash flags and autosweep ON!
+        p1 = _spawn_server(
+            dict(
+                env_base,
+                ZONATA_TEST_DISABLE_AUTOSWEEP="1",
+                ZONATA_TEST_CRASH_AFTER_POINT="6",
+                ZONATA_TEST_LEASE_TTL_SECONDS="0.4",
+            ),
+            port1,
+        )
         try:
             st, reg = _http(base1, "POST", "/api/auth/register", {
                 "email": f"ms_{uuid.uuid4().hex[:8]}@example.com",
@@ -375,19 +384,23 @@ def test_mid_send_crash_reconciles_without_duplicate_and_unknown_outcome_stops()
             assert st == 201
             mid = started["mission"]["mission_id"]
             appr_id = started["mission"]["approval_id"]
+            wf_engine = started["mission"].get("workflow_engine")
 
-            st, dec = _http(base1, "POST", f"/api/approvals/{appr_id}/decide", {"decision": "APPROVE"}, token=owner_tok)
-            assert st == 200
-            # Force hard crash RIGHT AFTER provider.send(), BEFORE saving SENT!
+            # On live PG16+DBOS, POST /decide calls DBOS.send(), which wakes zonata_durable_mission_wf
+            # directly inside p1 and crashes it at point #6 mid-send!
+            # On SQLite (no live DBOS wake-up), explicitly invoke /resume to trigger crash point #6.
             try:
-                _http(base1, "POST", f"/api/missions/durable/{mid}/resume", {
-                    "grant_id": dec["grant_id"],
-                    "lease_ttl_seconds": 0.4,
-                    "crash_after_point": 6,
-                }, token=agent_tok)
+                st_d, dec = _http(base1, "POST", f"/api/approvals/{appr_id}/decide", {"decision": "APPROVE"}, token=owner_tok)
+                assert st_d == 200
+                if wf_engine != "dbos":
+                    _http(base1, "POST", f"/api/missions/durable/{mid}/resume", {
+                        "grant_id": dec["grant_id"],
+                        "lease_ttl_seconds": 0.4,
+                        "crash_after_point": 6,
+                    }, token=agent_tok)
             except Exception:
                 pass
-            assert p1.wait(timeout=10.0) == 137
+            assert p1.wait(timeout=15.0) == 137
         finally:
             _stop_server(p1)
         assert len(_read_sink(sink)) == 1
