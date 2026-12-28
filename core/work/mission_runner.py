@@ -891,6 +891,20 @@ class DurableMissionRunner:
                     ) or rec
                     _maybe_hard_crash(crash_after_point, 3)
                     return rec.to_dict()
+                # If a workflow replay (e.g. DBOS.recv()) passed a grant_id that has
+                # since EXPIRED during an outage, clear ONLY GRANT_EXPIRED so it flows
+                # through the strict _try_reissue_short_lived_grant() invariants below.
+                # Revoked/used/cross-tenant/non-transferable grants are NEVER cleared!
+                if grant_id:
+                    _g_ok, _g_code = authority_gateway.verify_grant(
+                        grant_id,
+                        tenant_id=tenant_id,
+                        identity_id=str((appr_rec or {}).get("requester_id") or rec.requester_id),
+                        operation="SEND_EXTERNAL_MESSAGE",
+                        resource=str((appr_rec or {}).get("resource") or ""),
+                    )
+                    if not _g_ok and _g_code == "GRANT_EXPIRED":
+                        grant_id = None
                 # Auto-resolve active single-use grant issued by Owner approval — NO human copy/paste needed!
                 if not grant_id:
                     found_grt = authority_gateway.find_active_grant_for_approval(
