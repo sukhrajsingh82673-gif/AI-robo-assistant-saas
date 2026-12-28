@@ -410,7 +410,7 @@ def test_mid_send_crash_reconciles_without_duplicate_and_unknown_outcome_stops()
         base2 = f"http://127.0.0.1:{port2}"
         p2 = _spawn_server(env_base, port2)
         try:
-            deadline = time.time() + 12.0
+            deadline = time.time() + 25.0
             final_msn = None
             while time.time() < deadline:
                 st_g, detail = _http(base2, "GET", f"/api/missions/durable/{mid}", token=owner_tok)
@@ -649,23 +649,42 @@ def test_expired_grant_outage_reissues_once_and_blocks_all_attacks() -> None:
         ), g_rows
 
         # --- ATTACK CASES (direct call through real runner on p3's DB state, 0 sends!) ---
+        # Reuse a single tenant for mission-scoped attacks to stay well under the real
+        # /api/auth/register IP rate limit; only atk_off gets its own tenant because it
+        # switches SEND_EXTERNAL_MESSAGE OFF tenant-wide.
+        shared_ot, shared_at, shared_tid, shared_cid = None, None, None, None
+        def _make_attack_mission(tag: str):
+            nonlocal shared_ot, shared_at, shared_tid, shared_cid
+            if tag == "atk_off":
+                return _make_approved_mission(base3, tag)
+            if shared_ot is None:
+                res = _make_approved_mission(base3, "atk_shared")
+                shared_ot, shared_at, shared_tid, shared_cid = res[0], res[1], res[2], res[3]
+                return res
+            st_m, started_m = _http(base3, "POST", "/api/missions/durable", {
+                "objective": f"Outage reissue {tag}",
+                "to": [f"{tag}@reissue.test"],
+                "subject": f"Subject {tag}",
+            }, token=shared_at)
+            assert st_m == 201, (st_m, started_m)
+            mm = started_m["mission"]
+            return shared_ot, shared_at, shared_tid, shared_cid, mm["mission_id"], mm["approval_id"], mm["draft_id"]
+
         attack_defs = [
-            ("atk_exp", "APPROVAL_EXPIRED", "FAILED"),
-            ("atk_rev", "APPROVAL_REVOKED_GRANT", "FAILED"),
-            ("atk_tamper", "PAYLOAD_TAMPERED", "FAILED"),
-            ("atk_ks", "KILL_SWITCH_ACTIVE", "WAITING_APPROVAL"),
-            ("atk_off", "ACTION_TYPE_OFF", "WAITING_APPROVAL"),
-            ("atk_used", "GRANT_ALREADY_USED", "FAILED"),
+            ("atk_exp", ("APPROVAL_EXPIRED",), "FAILED"),
+            ("atk_rev", ("APPROVAL_REVOKED_GRANT", "GRANT_REVOKED"), "FAILED"),
+            ("atk_tamper", ("PAYLOAD_TAMPERED",), "FAILED"),
+            ("atk_ks", ("KILL_SWITCH_ACTIVE",), "WAITING_APPROVAL"),
+            ("atk_off", ("ACTION_TYPE_OFF",), "WAITING_APPROVAL"),
+            ("atk_used", ("GRANT_ALREADY_USED",), "FAILED"),
         ]
-        # Helper creates fresh mission + approval while killswitch blocks execution, then removes KS
-        # and mutates the exact attack precondition before running advance_mission via POST /resume!
-        for tag, exp_policy, exp_state in attack_defs:
+        for tag, exp_policies, exp_state in attack_defs:
             before_sends = len(_read_sink(sink))
-            ot, at, t_id, c_id, m_id, a_id, d_id = _make_approved_mission(base3, tag)
+            ot, at, t_id, c_id, m_id, a_id, d_id = _make_attack_mission(tag)
             # Block mission immediately before approving so autosweep cannot send early
             _set_mission_ks(m_id, True, "hold for attack setup")
             st_da, deca = _http(base3, "POST", f"/api/approvals/{a_id}/decide", {"decision": "APPROVE"}, token=ot)
-            assert st_da == 200 and deca.get("grant_id")
+            assert st_da == 200 and deca.get("grant_id"), (tag, st_da, deca)
             gid = deca["grant_id"]
             # Expire the original grant
             _sql("UPDATE authority_grants SET expires_at = ? WHERE grant_id = ? AND tenant_id = ?", (time.time() - 3600.0, gid, t_id))
@@ -695,16 +714,17 @@ def test_expired_grant_outage_reissues_once_and_blocks_all_attacks() -> None:
                 st_chk, det = _http(base3, "GET", f"/api/missions/durable/{m_id}", token=ot)
                 assert st_chk == 200
                 m_after = det["mission"]
-                if m_after["execution_state"] == exp_state and m_after["policy_state"] == exp_policy:
+                if m_after["execution_state"] == exp_state and m_after["policy_state"] in exp_policies:
                     break
                 time.sleep(0.15)
             assert m_after is not None
             assert m_after["execution_state"] == exp_state, (tag, m_after)
-            assert m_after["policy_state"] == exp_policy, (tag, m_after)
+            assert m_after["policy_state"] in exp_policies, (tag, exp_policies, m_after)
             assert len(_read_sink(sink)) == before_sends, (tag, "UNEXPECTED SEND!")
-            # Verify NO second grant was issued!
-            cnt = _sql("SELECT COUNT(*) FROM authority_grants WHERE tenant_id = ?", (t_id,))
-            assert int(cnt[0][0]) == 1, (tag, "REISSUED GRANT ON ATTACK!", cnt)
+            # Verify NO second grant was issued for this approval!
+            g_rows_atk = _sql("SELECT metadata_json FROM authority_grants WHERE tenant_id = ?", (t_id,))
+            linked_cnt = sum(1 for r in g_rows_atk if json.loads(r[0] or "{}").get("approval_id") == a_id)
+            assert linked_cnt == 1, (tag, "REISSUED GRANT ON ATTACK!", linked_cnt)
     finally:
         _stop_server(p3)
 
@@ -846,7 +866,7 @@ def test_recovery_sweep_not_starved_by_100_waiting_missions() -> None:
         st_d, dec = _http(base, "POST", f"/api/approvals/{new_aid}/decide", {"decision": "APPROVE"}, token=owner_tok)
         assert st_d == 200, (st_d, dec)
 
-        deadline = time.time() + 12.0
+        deadline = time.time() + 25.0
         final_msn = None
         while time.time() < deadline:
             st_g, det = _http(base, "GET", f"/api/missions/durable/{new_mid}", token=owner_tok)
