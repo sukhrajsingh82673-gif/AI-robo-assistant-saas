@@ -167,7 +167,7 @@ jobs:
             -e ZONATA_AUTH_SECRET="ci_disposable_auth_secret_0123456789abcdef" \
             -e WORKFLOW_ENGINE_PROVIDER=dbos \
             --entrypoint python3 zonata-dbos-check:ci -c "
-          import dbos
+          import importlib.metadata, dbos
           from core.work.dbos_engine import DBOSWorkflowEngine
           from core.ports.base import PortStatus
           eng = DBOSWorkflowEngine()
@@ -175,7 +175,7 @@ jobs:
           print('CONTAINER_DBOS_PROBE:', pr.to_dict())
           assert pr.status == PortStatus.OK and pr.provider == 'dbos', pr
           assert eng._ensure_launched() is not None
-          print('CONTAINER_DBOS_LAUNCHED_OK', dbos.__version__)
+          print('CONTAINER_DBOS_LAUNCHED_OK', importlib.metadata.version('dbos'))
           "
 
       - name: Generate Reconciled Test Accounting Artifact
