@@ -406,6 +406,92 @@ class AuthorityGateway:
             return g
         return None
 
+    def inspect_grants_for_approval(
+        self,
+        *,
+        tenant_id: str,
+        approval_id: str,
+        operation: Optional[str] = None,
+        resource: Optional[str] = None,
+        now: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Inspect all grants linked to ``approval_id`` within ``tenant_id``.
+
+        Returns exact state so callers can safely decide whether to reissue a
+        fresh short-lived grant after an outage longer than the original grant TTL:
+        - ``active_grant``: first unrevoked, unconsumed, unexpired grant matching scope
+        - ``has_revoked``: True if ANY grant for this approval was explicitly revoked
+        - ``has_used``: True if ANY grant for this approval was already consumed
+        - ``expired_grant_ids``: IDs of unrevoked, unconsumed, expired grants
+        """
+        result: Dict[str, Any] = {
+            "active_grant": None,
+            "has_revoked": False,
+            "has_used": False,
+            "expired_grant_ids": [],
+        }
+        if not tenant_id or not approval_id:
+            return result
+        ts = time.time() if now is None else float(now)
+        all_linked: List[AuthorityGrant] = []
+        if self._persist:
+            self._ensure_table()
+            with db.get_connection() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT grant_id, tenant_id, identity_id, operation, resource,
+                           granted_by, granted_by_type, issued_at, expires_at,
+                           revoked, revoked_reason, used_at, used_by_action_id,
+                           single_use, metadata_json
+                    FROM authority_grants
+                    WHERE tenant_id = ?
+                    ORDER BY issued_at DESC
+                    """,
+                    (tenant_id,),
+                ).fetchall()
+            for row in rows:
+                try:
+                    meta = json.loads(row[14] or "{}")
+                except Exception:
+                    meta = {}
+                if meta.get("approval_id") != approval_id:
+                    continue
+                all_linked.append(
+                    AuthorityGrant(
+                        grant_id=row[0], tenant_id=row[1], identity_id=row[2],
+                        operation=row[3], resource=row[4], granted_by=row[5],
+                        granted_by_type=row[6], issued_at=float(row[7]),
+                        expires_at=float(row[8]), revoked=bool(row[9]),
+                        revoked_reason=row[10] or "",
+                        used_at=float(row[11]) if row[11] is not None else None,
+                        used_by_action_id=row[12] or "",
+                        single_use=bool(row[13]) if row[13] is not None else True,
+                        metadata=meta,
+                    )
+                )
+        else:
+            for g in self._grants.values():
+                if g.tenant_id == tenant_id and (g.metadata or {}).get("approval_id") == approval_id:
+                    all_linked.append(g)
+
+        for g in all_linked:
+            if g.revoked:
+                result["has_revoked"] = True
+                continue
+            if g.used_at is not None:
+                result["has_used"] = True
+                continue
+            if g.expires_at <= ts:
+                result["expired_grant_ids"].append(g.grant_id)
+                continue
+            if result["active_grant"] is None:
+                if operation and g.operation != operation:
+                    continue
+                if resource and g.resource != resource:
+                    continue
+                result["active_grant"] = g
+        return result
+
     def audit_log(self, tenant_id: str) -> List[Dict[str, Any]]:
         return [e for e in self._audit_log if e.get("tenant_id") == tenant_id]
 

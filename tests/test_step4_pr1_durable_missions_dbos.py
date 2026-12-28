@@ -314,7 +314,7 @@ def test_auto_resume_after_kill_and_owner_approve_no_manual_resume_no_grant_id()
             if final_msn["execution_state"] == "COMPLETED":
                 break
             time.sleep(0.25)
-        assert final_msn is not None and final_msn["execution_state"] == "COMPLETED", final_msn
+        assert final_msn is not None and final_msn["execution_state"] == "COMPLETED", json.dumps(final_msn, indent=2)
         assert final_msn["verification_state"] == "VERIFIED", final_msn
         assert final_msn["outcome"]["verification"]["draft_status"] == "SENT"
         assert final_msn["outcome"]["verification"]["approval_status"] == "USED"
@@ -479,6 +479,385 @@ def test_model_not_configured_and_adk_not_implemented_never_fake_success() -> No
         assert st_adk == 501 and body_adk.get("code") == "NOT_IMPLEMENTED", (st_adk, body_adk)
         assert body_adk["mission"]["execution_state"] == "NOT_IMPLEMENTED"
         assert len(_read_sink(sink)) == 0
+    finally:
+        _stop_server(p)
+
+
+def test_expired_grant_outage_reissues_once_and_blocks_all_attacks() -> None:
+    """PART 1a: Outage longer than grant TTL still finishes ONCE if approval is valid,
+    unused, unrevoked, payload unchanged, kill switch & Off clear.
+    Every attack case refuses reissue and sends 0 emails."""
+    import sqlite3
+
+    tmpdir = pathlib.Path(tempfile.mkdtemp(prefix="zonata-reissue-"))
+    sink = tmpdir / "sent_emails.jsonl"
+    db_file = tmpdir / "reissue.db"
+    secret = "test_secret_reissue_0123456789abcdef"
+    env_base = dict(os.environ, **{
+        "ZONATA_TEST_MODE": "1",
+        "ZONATA_PUBLIC_GA_MODE": "1",
+        "ZONATA_RESTRICTED_PILOT_MODE": "0",
+        "ZONATA_AUTH_SECRET": secret,
+        "ZONATA_REPO_ROOT": str(REPO_ROOT),
+        "ZONATA_MOCK_EMAIL_SINK": str(sink),
+        "ZONATA_MOCK_LLM_MODE": "ok",
+    })
+    is_pg = os.environ.get("ZONATA_DB_DIALECT") == "postgresql"
+    if not is_pg:
+        env_base["ZONATA_DB_DIALECT"] = "sqlite"
+        env_base["ZONATA_DB_PATH"] = str(db_file)
+        env_base["ZONATA_SESSION_TEST_DB"] = str(db_file)
+        env_base.pop("DATABASE_URL", None)
+
+    def _sql(query: str, params: tuple = ()) -> list:
+        if is_pg:
+            from core.db import db as _pgdb
+            with _pgdb.get_connection() as conn:
+                cur = conn.execute(query, params)
+                rows = cur.fetchall() if cur.description else []
+                conn.commit()
+                return rows
+        conn = sqlite3.connect(str(db_file))
+        try:
+            cur = conn.execute(query, params)
+            rows = cur.fetchall() if cur.description else []
+            conn.commit()
+            return rows
+        finally:
+            conn.close()
+
+    def _make_approved_mission(base: str, tag: str, disable_dbos_wait: bool = False):
+        st, reg = _http(base, "POST", "/api/auth/register", {
+            "email": f"{tag}_{uuid.uuid4().hex[:8]}@example.com",
+            "password": "StrongPassword!123",
+            "name": "Owner",
+            "company_name": f"Co {tag}",
+        })
+        assert st == 201, (st, reg)
+        owner_tok = reg["token"]
+        tid, cid = reg["user"]["tenant_id"], reg["user"]["company_id"]
+        agent_tok = _mint_agent_token(secret, tid, cid)
+        st, started = _http(base, "POST", "/api/missions/durable", {
+            "objective": f"Outage reissue {tag}",
+            "to": [f"{tag}@reissue.test"],
+            "subject": f"Subject {tag}",
+        }, token=agent_tok)
+        assert st == 201, (st, started)
+        mid = started["mission"]["mission_id"]
+        appr_id = started["mission"]["approval_id"]
+        draft_id = started["mission"]["draft_id"]
+        return owner_tok, agent_tok, tid, cid, mid, appr_id, draft_id
+
+    # --- Happy path: start on p1, approve on p2 (with autosweep paused via direct DB expiry),
+    # expire the grant into the past, then let fresh p3 auto-sweep reissue ONCE and finish! ---
+    port1 = _free_port()
+    p1 = _spawn_server(dict(env_base, ZONATA_TEST_DISABLE_AUTOSWEEP="1"), port1)
+    try:
+        owner_tok, agent_tok, tid, cid, mid, appr_id, draft_id = _make_approved_mission(
+            f"http://127.0.0.1:{port1}", "ok"
+        )
+        # Kill p1 BEFORE approval so DBOS in p1 doesn't send immediately before we expire the grant
+        p1.kill()
+        p1.wait(timeout=10.0)
+    finally:
+        _stop_server(p1)
+
+    # Approve via direct server-side route on a short-lived server with autosweep disabled,
+    # keeping DBOS stopped from finishing by expiring grant right after approval — even cleaner:
+    # insert approval decision via real /api/approvals/<id>/decide on p2 (no live DBOS workflow
+    # was started in p2), then expire the grant in DB BEFORE starting p3 with autosweep ON!
+    port2 = _free_port()
+    # Force non-DBOS approval-only pause on p2? Actually on PG16 DBOS.send() sends to DBOS queue
+    # only if DBOS worker for that workflow runs; since p1 died while waiting, p2's DBOS.launch()
+    # starts recovery! So just expire the grant right after /decide in DB? Instead: use a fresh
+    # tenant via /api/auth/register & approve via /decide, OR temporarily set kill switch on
+    # mission during /decide so zero email sends, expire the grant, release kill switch!
+    def _set_mission_ks(mission_id: str, active: bool, reason: str = "Simulated outage window") -> None:
+        _sql(
+            """CREATE TABLE IF NOT EXISTS enterprise_killswitch_matrix (
+                switch_id TEXT PRIMARY KEY,
+                level TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                activated_by TEXT NOT NULL,
+                activated_at DOUBLE PRECISION NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                deactivated_at DOUBLE PRECISION,
+                deactivated_by TEXT
+            )"""
+        )
+        sw_id = f"ks_mission_{mission_id}"
+        if active:
+            _sql(
+                """INSERT INTO enterprise_killswitch_matrix
+                   (switch_id, level, target_id, reason, activated_by, activated_at, is_active)
+                   VALUES (?, 'MISSION', ?, ?, 'HUMAN_OWNER', ?, 1)
+                   ON CONFLICT (switch_id) DO UPDATE SET is_active = 1, reason = EXCLUDED.reason""",
+                (sw_id, mission_id, reason, time.time()),
+            )
+        else:
+            _sql(
+                "UPDATE enterprise_killswitch_matrix SET is_active = 0, deactivated_at = ?, deactivated_by = 'HUMAN_OWNER' WHERE switch_id = ?",
+                (time.time(), sw_id),
+            )
+
+    p2 = _spawn_server(dict(env_base, ZONATA_TEST_DISABLE_AUTOSWEEP="1"), port2)
+    try:
+        base2 = f"http://127.0.0.1:{port2}"
+        # Activate kill switch on this mission briefly so p2's DBOS recovery can't race ahead before we expire the grant
+        _set_mission_ks(mid, True, "Simulated outage window")
+        st_d, dec = _http(base2, "POST", f"/api/approvals/{appr_id}/decide", {"decision": "APPROVE"}, token=owner_tok)
+        assert st_d == 200 and dec.get("grant_id"), (st_d, dec)
+        old_grant_id = dec["grant_id"]
+        assert len(_read_sink(sink)) == 0
+        # Simulate outage longer than short-lived grant TTL (grant expired, approval still valid!)
+        _sql("UPDATE authority_grants SET expires_at = ? WHERE grant_id = ? AND tenant_id = ?", (time.time() - 3600.0, old_grant_id, tid))
+        # Release the simulated outage kill switch
+        _set_mission_ks(mid, False)
+        p2.kill()
+        p2.wait(timeout=10.0)
+    finally:
+        _stop_server(p2)
+
+    # Boot fresh p3 with normal autosweep ON — must auto-reissue short-lived grant & finish ONCE!
+    port3 = _free_port()
+    p3 = _spawn_server(env_base, port3)
+    try:
+        base3 = f"http://127.0.0.1:{port3}"
+        deadline = time.time() + 15.0
+        final_msn = None
+        while time.time() < deadline:
+            st_g, detail = _http(base3, "GET", f"/api/missions/durable/{mid}", token=owner_tok)
+            assert st_g == 200
+            final_msn = detail["mission"]
+            if final_msn["execution_state"] == "COMPLETED":
+                break
+            time.sleep(0.25)
+        assert final_msn is not None and final_msn["execution_state"] == "COMPLETED", json.dumps(final_msn, indent=2)
+        assert final_msn["verification_state"] == "VERIFIED", final_msn
+        assert len(_read_sink(sink)) == 1
+        # Verify a fresh grant was issued with reissued_after_expiry=True and consumed!
+        g_rows = _sql(
+            "SELECT grant_id, used_at, metadata_json FROM authority_grants WHERE tenant_id = ? AND grant_id <> ?",
+            (tid, old_grant_id),
+        )
+        assert any(
+            json.loads(r[2] or "{}").get("approval_id") == appr_id
+            and json.loads(r[2] or "{}").get("reissued_after_expiry") is True
+            and r[1] is not None
+            for r in g_rows
+        ), g_rows
+
+        # --- ATTACK CASES (direct call through real runner on p3's DB state, 0 sends!) ---
+        attack_defs = [
+            ("atk_exp", "APPROVAL_EXPIRED", "FAILED"),
+            ("atk_rev", "APPROVAL_REVOKED_GRANT", "FAILED"),
+            ("atk_tamper", "PAYLOAD_TAMPERED", "FAILED"),
+            ("atk_ks", "KILL_SWITCH_ACTIVE", "WAITING_APPROVAL"),
+            ("atk_off", "ACTION_TYPE_OFF", "WAITING_APPROVAL"),
+            ("atk_used", "GRANT_ALREADY_USED", "FAILED"),
+        ]
+        # Helper creates fresh mission + approval while killswitch blocks execution, then removes KS
+        # and mutates the exact attack precondition before running advance_mission via POST /resume!
+        for tag, exp_policy, exp_state in attack_defs:
+            before_sends = len(_read_sink(sink))
+            ot, at, t_id, c_id, m_id, a_id, d_id = _make_approved_mission(base3, tag)
+            # Block mission immediately before approving so autosweep cannot send early
+            _set_mission_ks(m_id, True, "hold for attack setup")
+            st_da, deca = _http(base3, "POST", f"/api/approvals/{a_id}/decide", {"decision": "APPROVE"}, token=ot)
+            assert st_da == 200 and deca.get("grant_id")
+            gid = deca["grant_id"]
+            # Expire the original grant
+            _sql("UPDATE authority_grants SET expires_at = ? WHERE grant_id = ? AND tenant_id = ?", (time.time() - 3600.0, gid, t_id))
+
+            if tag == "atk_exp":
+                _sql("UPDATE action_approvals SET expires_at = ? WHERE approval_id = ? AND tenant_id = ?", (time.time() - 60.0, a_id, t_id))
+            elif tag == "atk_rev":
+                _sql("UPDATE authority_grants SET revoked = 1, revoked_reason = 'owner revoked' WHERE grant_id = ? AND tenant_id = ?", (gid, t_id))
+            elif tag == "atk_tamper":
+                _sql("UPDATE email_drafts SET body = 'TAMPERED PAYLOAD' WHERE draft_id = ? AND tenant_id = ?", (d_id, t_id))
+            elif tag == "atk_off":
+                st_off, _ = _http(base3, "POST", "/api/authority/permissions", {
+                    "action_class": "SEND_EXTERNAL_MESSAGE", "mode": "OFF",
+                }, token=ot)
+                assert st_off == 200, st_off
+            elif tag == "atk_used":
+                _sql("UPDATE authority_grants SET used_at = ?, used_by_action_id = 'act_prev' WHERE grant_id = ? AND tenant_id = ?", (time.time() - 120.0, gid, t_id))
+
+            if tag != "atk_ks":
+                _set_mission_ks(m_id, False)
+
+            # Call real /resume endpoint (no grant_id!) and poll briefly in case autosweep already took the lease
+            _http(base3, "POST", f"/api/missions/durable/{m_id}/resume", {}, token=at)
+            m_after = None
+            dl_atk = time.time() + 5.0
+            while time.time() < dl_atk:
+                st_chk, det = _http(base3, "GET", f"/api/missions/durable/{m_id}", token=ot)
+                assert st_chk == 200
+                m_after = det["mission"]
+                if m_after["execution_state"] == exp_state and m_after["policy_state"] == exp_policy:
+                    break
+                time.sleep(0.15)
+            assert m_after is not None
+            assert m_after["execution_state"] == exp_state, (tag, m_after)
+            assert m_after["policy_state"] == exp_policy, (tag, m_after)
+            assert len(_read_sink(sink)) == before_sends, (tag, "UNEXPECTED SEND!")
+            # Verify NO second grant was issued!
+            cnt = _sql("SELECT COUNT(*) FROM authority_grants WHERE tenant_id = ?", (t_id,))
+            assert int(cnt[0][0]) == 1, (tag, "REISSUED GRANT ON ATTACK!", cnt)
+    finally:
+        _stop_server(p3)
+
+
+def test_recovery_sweep_not_starved_by_100_waiting_missions() -> None:
+    """PART 1b: 100 older unapproved WAITING_APPROVAL missions (plus kill-switched paused
+    approved missions in another tenant) must NEVER starve a newly approved mission."""
+    import sqlite3
+
+    tmpdir = pathlib.Path(tempfile.mkdtemp(prefix="zonata-starve-"))
+    sink = tmpdir / "sent_emails.jsonl"
+    db_file = tmpdir / "starve.db"
+    secret = "test_secret_starve_0123456789abcdef"
+    env_base = dict(os.environ, **{
+        "ZONATA_TEST_MODE": "1",
+        "ZONATA_PUBLIC_GA_MODE": "1",
+        "ZONATA_RESTRICTED_PILOT_MODE": "0",
+        "ZONATA_AUTH_SECRET": secret,
+        "ZONATA_REPO_ROOT": str(REPO_ROOT),
+        "ZONATA_MOCK_EMAIL_SINK": str(sink),
+        "ZONATA_MOCK_LLM_MODE": "ok",
+    })
+    is_pg = os.environ.get("ZONATA_DB_DIALECT") == "postgresql"
+    if not is_pg:
+        env_base["ZONATA_DB_DIALECT"] = "sqlite"
+        env_base["ZONATA_DB_PATH"] = str(db_file)
+        env_base["ZONATA_SESSION_TEST_DB"] = str(db_file)
+        env_base.pop("DATABASE_URL", None)
+
+    port = _free_port()
+    base = f"http://127.0.0.1:{port}"
+    p = _spawn_server(env_base, port)
+    try:
+        st, reg = _http(base, "POST", "/api/auth/register", {
+            "email": f"st_{uuid.uuid4().hex[:8]}@example.com",
+            "password": "StrongPassword!123",
+            "name": "Owner",
+            "company_name": "Starve Co",
+        })
+        assert st == 201
+        owner_tok = reg["token"]
+        tid, cid = reg["user"]["tenant_id"], reg["user"]["company_id"]
+        agent_tok = _mint_agent_token(secret, tid, cid)
+
+        # Start 1 NEW mission FIRST (ensures action_approvals + email_drafts additive columns exist!)
+        st_m, started = _http(base, "POST", "/api/missions/durable", {
+            "objective": "Newly approved priority mission",
+            "to": ["fast@starve.test"],
+            "subject": "Not Starved",
+        }, token=agent_tok)
+        assert st_m == 201, (st_m, started)
+        new_mid = started["mission"]["mission_id"]
+        new_aid = started["mission"]["approval_id"]
+
+        # Seed 100 OLDER unapproved WAITING_APPROVAL missions directly in DB
+        old_ts = time.time() - 86400.0
+        def _exec(q: str, params: tuple = ()) -> None:
+            if is_pg:
+                from core.db import db as _pgdb
+                with _pgdb.get_connection() as c:
+                    c.execute(q, params)
+                    c.commit()
+            else:
+                c = sqlite3.connect(str(db_file))
+                try:
+                    c.execute(q, params)
+                    c.commit()
+                finally:
+                    c.close()
+
+        for i in range(100):
+            m_id = f"msn_wait_{i:03d}_{uuid.uuid4().hex[:6]}"
+            a_id = f"appr_wait_{i:03d}_{uuid.uuid4().hex[:6]}"
+            _exec(
+                """INSERT INTO action_approvals (
+                    approval_id, tenant_id, company_id, action_id, action_class,
+                    payload_digest, requester_id, maker_id, approver_role, status,
+                    quorum_required, approvals_received, expires_at, created_at
+                ) VALUES (?, ?, ?, ?, 'SEND_EXTERNAL_MESSAGE', 'dig', 'agt_1', 'agt_1', 'OWNER', 'PENDING', 1, '[]', ?, ?)""",
+                (a_id, tid, cid, f"act_{m_id}", time.time() + 3600, old_ts + i),
+            )
+            _exec(
+                """INSERT INTO durable_missions (
+                    mission_id, tenant_id, company_id, objective, requester_id, owner_id,
+                    execution_state, current_step, approval_id, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, 'agt_1', 'own_1', 'WAITING_APPROVAL', 'WAITING_APPROVAL', ?, ?, ?)""",
+                (m_id, tid, cid, f"Waiting {i}", a_id, old_ts + i, old_ts + i),
+            )
+
+        # Also seed 30 older APPROVED missions blocked by a mission kill switch in another tenant
+        # (exceeds default sweep limit=25 — rotation via updated_at ASC must prevent starvation!)
+        from core.authority.approvals import compute_payload_digest
+        import hashlib
+        paused_tid = f"tnt_ks_{uuid.uuid4().hex[:6]}"
+        paused_cid = f"comp_{paused_tid}"
+        ks_sql = """CREATE TABLE IF NOT EXISTS enterprise_killswitch_matrix (
+            switch_id TEXT PRIMARY KEY, level TEXT NOT NULL, target_id TEXT NOT NULL,
+            reason TEXT NOT NULL, activated_by TEXT NOT NULL, activated_at DOUBLE PRECISION NOT NULL,
+            is_active INTEGER NOT NULL DEFAULT 1, deactivated_at DOUBLE PRECISION, deactivated_by TEXT
+        )"""
+        _exec(ks_sql)
+        body_txt = "Paused storm body"
+        body_sha = hashlib.sha256(body_txt.encode("utf-8")).hexdigest()
+        dig = compute_payload_digest({"to": ["x@y.test"], "subject": "Paused", "body_sha256": body_sha})
+        for i in range(30):
+            pm = f"msn_ksp_{i:02d}_{uuid.uuid4().hex[:5]}"
+            pa = f"appr_ksp_{i:02d}_{uuid.uuid4().hex[:5]}"
+            pd = f"drf_{pm}"
+            _exec(
+                """INSERT INTO action_approvals (
+                    approval_id, tenant_id, company_id, action_id, action_class,
+                    payload_digest, requester_id, maker_id, approver_role, approver_id,
+                    approver_type, status, quorum_required, approvals_received, expires_at, created_at, decided_at, resource
+                ) VALUES (?, ?, ?, ?, 'SEND_EXTERNAL_MESSAGE', ?, 'agt_k', 'agt_k', 'OWNER', 'own_k', 'OWNER', 'APPROVED', 1, '[]', ?, ?, ?, 'email:x@y.test')""",
+                (pa, paused_tid, paused_cid, f"act_{pm}", dig, time.time() + 3600, old_ts + i, old_ts + i),
+            )
+            _exec(
+                """INSERT INTO email_drafts (
+                    draft_id, tenant_id, company_id, approval_id, requester_id,
+                    to_json, subject, body, body_sha256, from_addr, status, created_at
+                ) VALUES (?, ?, ?, ?, 'agt_k', '["x@y.test"]', 'Paused', ?, ?, '', 'DRAFT', ?)""",
+                (pd, paused_tid, paused_cid, pa, body_txt, body_sha, old_ts + i),
+            )
+            _exec(
+                """INSERT INTO enterprise_killswitch_matrix
+                   (switch_id, level, target_id, reason, activated_by, activated_at, is_active)
+                   VALUES (?, 'MISSION', ?, 'paused tenant storm', 'HUMAN_OWNER', ?, 1)""",
+                (f"ks_mission_{pm}", pm, old_ts + i),
+            )
+            _exec(
+                """INSERT INTO durable_missions (
+                    mission_id, tenant_id, company_id, objective, requester_id, owner_id,
+                    execution_state, current_step, approval_id, draft_id, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, 'agt_k', 'own_k', 'WAITING_APPROVAL', 'WAITING_APPROVAL', ?, ?, ?, ?)""",
+                (pm, paused_tid, paused_cid, f"Paused {i}", pa, pd, old_ts + i, old_ts + i),
+            )
+
+        # NOW approve the 1 NEW mission — must NOT be starved behind the 100 waiting + 30 paused missions!
+        st_d, dec = _http(base, "POST", f"/api/approvals/{new_aid}/decide", {"decision": "APPROVE"}, token=owner_tok)
+        assert st_d == 200, (st_d, dec)
+
+        deadline = time.time() + 12.0
+        final_msn = None
+        while time.time() < deadline:
+            st_g, det = _http(base, "GET", f"/api/missions/durable/{new_mid}", token=owner_tok)
+            assert st_g == 200
+            final_msn = det["mission"]
+            if final_msn["execution_state"] == "COMPLETED":
+                break
+            time.sleep(0.2)
+        assert final_msn is not None and final_msn["execution_state"] == "COMPLETED", json.dumps(final_msn, indent=2)
+        assert final_msn["verification_state"] == "VERIFIED"
+        assert len(_read_sink(sink)) == 1
     finally:
         _stop_server(p)
 

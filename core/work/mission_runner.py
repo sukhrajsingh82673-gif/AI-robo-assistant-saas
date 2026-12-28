@@ -569,6 +569,179 @@ class DurableMissionRunner:
             "sandbox": out.sandbox,
         }
 
+    def _try_reissue_short_lived_grant(
+        self,
+        rec: MissionRecord,
+        appr_rec: Dict[str, Any],
+        draft_id: str,
+    ) -> Tuple[Optional[str], str, bool, str]:
+        """Safely reissue a fresh short-lived single-use grant after an outage longer than grant TTL.
+
+        Returns ``(grant_id, denial_code, is_permanent, detail)``.
+        Refuses to reissue unless ALL invariants hold:
+        1. Approval is in ``(rec.tenant_id, rec.company_id)``, status == ``APPROVED``,
+           unexpired (``expires_at > now``), and unused (``used_at is None``).
+        2. Recorded approver is a non-self, non-governed (human) principal.
+        3. No prior grant for this approval was explicitly revoked or already consumed.
+        4. Stored draft is still ``DRAFT``, bound to this approval, and recomputed
+           SHA-256 + ``compute_payload_digest`` + ``resource`` exactly match the approval.
+        5. Owner ``Off`` switch for ``SEND_EXTERNAL_MESSAGE`` is clear.
+        6. All kill switches (platform/global, tenant, company, agent, employee, mission,
+           integration, external communication, tool, coordination) are clear.
+        """
+        from core.action_envelope import ActionEnvelope
+        from core.action_gateway import action_gateway
+        from core.authority.approvals import compute_payload_digest
+        from core.authority.autonomy_ladder_v2 import action_autonomy_registry
+        from core.authority.types import GOVERNED_PRINCIPAL_TYPES
+        from core.evidence_service import evidence_service
+
+        now = time.time()
+        bound_approval_id = str(appr_rec.get("approval_id") or "")
+        if (
+            not bound_approval_id
+            or str(appr_rec.get("tenant_id") or "") != rec.tenant_id
+            or str(appr_rec.get("company_id") or "") != rec.company_id
+        ):
+            return None, "APPROVAL_SCOPE_MISMATCH", True, "Approval does not belong to mission tenant/company."
+
+        if str(appr_rec.get("status") or "").upper() != "APPROVED":
+            return None, f"APPROVAL_{str(appr_rec.get('status') or 'INVALID').upper()}", True, "Approval is not in APPROVED state."
+
+        if appr_rec.get("used_at") is not None or str(appr_rec.get("used_by_action_id") or "").strip():
+            return None, "APPROVAL_ALREADY_USED", True, "Approval has already been consumed."
+
+        expires_at = appr_rec.get("expires_at")
+        if expires_at is None or float(expires_at) <= now:
+            return None, "APPROVAL_EXPIRED", True, "Approval itself has expired; fresh owner approval is required."
+
+        approver_id = str(appr_rec.get("approver_id") or "").strip()
+        approver_type = str(appr_rec.get("approver_type") or "").strip()
+        requester_id = str(appr_rec.get("requester_id") or rec.requester_id).strip()
+        governed = {p.value for p in GOVERNED_PRINCIPAL_TYPES}
+        if not approver_id or not approver_type or approver_type in governed or approver_id == requester_id:
+            return None, "APPROVAL_INVALID_APPROVER", True, "Approval lacks a valid non-self human approver."
+
+        operation = str(appr_rec.get("action_class") or "SEND_EXTERNAL_MESSAGE")
+        resource = str(appr_rec.get("resource") or "")
+        if operation != "SEND_EXTERNAL_MESSAGE" or not resource:
+            return None, "APPROVAL_SCOPE_MISMATCH", True, "Approval operation/resource does not match mission send."
+
+        # Verify no revoked or consumed grant exists for this approval
+        g_state = authority_gateway.inspect_grants_for_approval(
+            tenant_id=rec.tenant_id,
+            approval_id=bound_approval_id,
+            operation=operation,
+            resource=resource,
+            now=now,
+        )
+        if g_state["active_grant"] is not None:
+            return g_state["active_grant"].grant_id, "GRANT_ACTIVE", False, ""
+        if g_state["has_revoked"]:
+            return None, "APPROVAL_REVOKED_GRANT", True, "A grant linked to this approval was explicitly revoked; refusing to reissue."
+        if g_state["has_used"]:
+            return None, "GRANT_ALREADY_USED", True, "A grant linked to this approval was already consumed; refusing to reissue."
+
+        # Verify stored draft payload matches the approved SHA-256 digest & resource
+        _ensure_email_drafts_table()
+        with db.get_connection() as conn:
+            drow = conn.execute(
+                """
+                SELECT status, approval_id, to_json, subject, body, body_sha256
+                FROM email_drafts
+                WHERE draft_id = ? AND tenant_id = ? AND company_id = ?
+                """,
+                (draft_id, rec.tenant_id, rec.company_id),
+            ).fetchone()
+        if not drow:
+            return None, "PAYLOAD_TAMPERED", True, "Bound email draft is missing."
+        d_status, d_appr, d_to_json, d_subject, d_body, d_body_sha = (
+            str(drow[0] or "").upper(),
+            str(drow[1] or ""),
+            str(drow[2] or "[]"),
+            str(drow[3] or ""),
+            str(drow[4] or ""),
+            str(drow[5] or ""),
+        )
+        if d_status != "DRAFT" or d_appr != bound_approval_id:
+            return None, "PAYLOAD_TAMPERED", True, f"Draft status '{d_status}' or approval binding mismatch."
+        try:
+            actual_to = json.loads(d_to_json)
+            if not isinstance(actual_to, list):
+                raise ValueError("to_json must be a list")
+        except Exception:
+            return None, "PAYLOAD_TAMPERED", True, "Draft recipient list is malformed."
+        actual_body_sha = hashlib.sha256(d_body.encode("utf-8")).hexdigest()
+        actual_resource = f"email:{','.join(actual_to)}"
+        actual_digest = compute_payload_digest({"to": actual_to, "subject": d_subject, "body_sha256": actual_body_sha})
+        expected_digest = str(appr_rec.get("payload_digest") or "")
+        if (
+            actual_body_sha != d_body_sha
+            or actual_resource != resource
+            or not expected_digest
+            or actual_digest != expected_digest
+        ):
+            return None, "PAYLOAD_TAMPERED", True, "Draft payload digest or resource changed after approval; refusing to reissue grant."
+
+        # Check Owner 'Off' permission switch (transient — owner may re-enable)
+        if action_autonomy_registry.is_action_off(rec.tenant_id, rec.company_id, "SEND_EXTERNAL_MESSAGE"):
+            return None, "ACTION_TYPE_OFF", False, "Action type 'SEND_EXTERNAL_MESSAGE' is switched OFF by the owner."
+
+        # Check ALL kill switches (transient — owner may release)
+        env = ActionEnvelope.create(
+            tenant_id=rec.tenant_id,
+            company_id=rec.company_id,
+            agent_id=requester_id,
+            capability_id="email.send",
+            target=resource,
+            intent=f"reissue_grant:{rec.mission_id}",
+            parameters={"mission_id": rec.mission_id, "integration_id": "email"},
+            action_class="SEND_EXTERNAL_MESSAGE",
+            mission_id=rec.mission_id,
+            approval_id=bound_approval_id,
+            principal_id=requester_id,
+        )
+        ks_hit = action_gateway._check_kill_switches(env)
+        if ks_hit is not None:
+            return None, ks_hit[0], False, ks_hit[1]
+
+        # All invariants passed — issue a fresh short-lived (300s) single-use grant!
+        fresh = authority_gateway.issue_grant(
+            tenant_id=rec.tenant_id,
+            identity_id=requester_id,
+            operation=operation,
+            resource=resource,
+            granted_by=approver_id,
+            granted_by_type=approver_type,
+            ttl_seconds=300.0,
+            single_use=True,
+            metadata={
+                "approval_id": bound_approval_id,
+                "mission_id": rec.mission_id,
+                "reissued_after_expiry": True,
+                "previous_expired_grant_ids": list(g_state["expired_grant_ids"]),
+            },
+        )
+        try:
+            evidence_service.record_event(
+                tenant_id=rec.tenant_id,
+                company_id=rec.company_id,
+                event_type="GRANT_REISSUED_AFTER_EXPIRY",
+                payload={
+                    "mission_id": rec.mission_id,
+                    "approval_id": bound_approval_id,
+                    "grant_id": fresh.grant_id,
+                    "previous_expired_grant_ids": list(g_state["expired_grant_ids"]),
+                    "payload_digest": actual_digest,
+                },
+                agent_id=requester_id,
+                action_id=f"act_msn_{rec.mission_id}",
+                verification_state="VERIFIED",
+            )
+        except Exception:
+            pass
+        return fresh.grant_id, "GRANT_REISSUED", False, ""
+
     def _run_verify_stage(self, rec: MissionRecord, *, draft_id: str, approval_id: str) -> Dict[str, Any]:
         """Independently read back DB records — never trust an agent self-report."""
         with db.get_connection() as conn:
@@ -714,16 +887,26 @@ class DurableMissionRunner:
                     )
                     if found_grt:
                         grant_id = found_grt.grant_id
+                # If outage outlasted the short-lived grant TTL, safely reissue ONLY if approval
+                # is still valid, unused, unrevoked, payload unchanged, kill switch & Off clear.
                 if not grant_id:
-                    rec = self.coord.update_mission(
-                        mission_id,
-                        tenant_id=tenant_id,
-                        execution_state="WAITING_APPROVAL",
-                        current_step="WAITING_APPROVAL",
-                        policy_state="MISSING_GRANT",
-                        failure_class=FailureClass.POLICY_DENIAL,
-                    ) or rec
-                    return rec.to_dict()
+                    re_grant_id, re_code, re_perm, re_detail = self._try_reissue_short_lived_grant(
+                        rec, appr_rec or {}, draft_id
+                    )
+                    if re_grant_id:
+                        grant_id = re_grant_id
+                    else:
+                        next_state = "FAILED" if re_perm else "WAITING_APPROVAL"
+                        rec = self.coord.update_mission(
+                            mission_id,
+                            tenant_id=tenant_id,
+                            execution_state=next_state,
+                            current_step="DENIED" if re_perm else "WAITING_APPROVAL",
+                            policy_state=re_code,
+                            failure_class=FailureClass.POLICY_DENIAL,
+                            error_message=re_detail or None,
+                        ) or rec
+                        return rec.to_dict()
 
             # Stage 4: Send strictly once (or reconcile if draft stuck in SENDING after mid-send crash)
             use_appr = approval_id or bound_approval_id
@@ -829,56 +1012,116 @@ class DurableMissionRunner:
             self.coord.release_lease(mission_id, tenant_id=tenant_id, holder_id=hid)
 
     def run_recovery_sweep(self, limit: int = 25) -> int:
-        """Scan all recoverable missions and advance approved / crashed ones automatically.
+        """Scan prioritized recoverable missions and advance them without starvation.
 
-        Returns number of missions attempted. Never touches ``NOT_CONFIGURED``,
-        ``NOT_IMPLEMENTED``, ``UNKNOWN_OUTCOME``, ``CANCELLED``, or ``COMPLETED`` missions.
+        Uses SQL-level prioritized buckets so hundreds of unapproved ``WAITING_APPROVAL``
+        missions (or paused kill-switched missions) can NEVER starve a newly approved
+        mission or a crashed ``RUNNING`` one:
+        1. ``WAITING_APPROVAL`` joined directly to ``APPROVED``/``USED`` approvals
+           (ready missions strictly ahead of ``KILL_SWITCH_ACTIVE``/``ACTION_TYPE_OFF``
+           paused missions, which back off 5s; FIFO by ``updated_at``).
+        2. ``QUEUED`` / ``RUNNING`` missions (FIFO by ``updated_at``).
+        3. ``WAITING_APPROVAL`` joined to ``SENDING`` / ``SENT`` drafts (mid-send recovery).
+
+        Every bucket skips actively leased missions and scopes all JOINs by ``tenant_id``.
+        Never touches ``NOT_CONFIGURED``, ``NOT_IMPLEMENTED``, ``UNKNOWN_OUTCOME``,
+        ``CANCELLED``, ``FAILED``, or ``COMPLETED`` missions.
         """
         from core.work.missions import _ensure_mission_tables
 
         _ensure_mission_tables()
-        rows: List[Any] = []
-        try:
-            with db.get_connection() as conn:
-                rows = conn.execute(
-                    """
-                    SELECT mission_id, tenant_id, company_id, approval_id, draft_id, execution_state
-                    FROM durable_missions
-                    WHERE execution_state IN ('QUEUED', 'RUNNING', 'WAITING_APPROVAL')
-                    ORDER BY updated_at ASC
-                    LIMIT ?
-                    """,
-                    (int(limit),),
-                ).fetchall()
-        except Exception as exc:
-            if "no such table" in str(exc).lower() or "does not exist" in str(exc).lower():
-                return 0
-            return 0
+        now = time.time()
+        lim = max(1, int(limit))
+        seen: set = set()
+        candidates: List[Tuple[str, str, str]] = []
+
+        def _collect(sql: str, params: Tuple[Any, ...]) -> None:
+            try:
+                with db.get_connection() as conn:
+                    rows = conn.execute(sql, params).fetchall()
+                for row in rows:
+                    mid, tid, cid = str(row[0]), str(row[1]), str(row[2] or "")
+                    if mid not in seen:
+                        seen.add(mid)
+                        candidates.append((mid, tid, cid))
+            except Exception as exc:
+                msg = str(exc).lower()
+                if "no such table" in msg or "does not exist" in msg:
+                    return
+                logger.warning("Recovery sweep bucket query failed: %s", exc)
+
+        # Bucket 1: Approved missions waiting to resume (never starved by unapproved backlog
+        # OR by another tenant's kill-switch/approved storm!). Ready missions sort ahead of
+        # paused missions, tenant_rank guarantees strict cross-tenant round-robin fairness,
+        # and paused missions back off 5s between re-checks.
+        _collect(
+            """
+            SELECT mission_id, tenant_id, company_id
+            FROM (
+                SELECT m.mission_id,
+                       m.tenant_id,
+                       m.company_id,
+                       m.updated_at,
+                       CASE WHEN COALESCE(m.policy_state, '') IN ('KILL_SWITCH_ACTIVE', 'ACTION_TYPE_OFF') THEN 1 ELSE 0 END AS is_paused,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY m.tenant_id,
+                                        CASE WHEN COALESCE(m.policy_state, '') IN ('KILL_SWITCH_ACTIVE', 'ACTION_TYPE_OFF') THEN 1 ELSE 0 END
+                           ORDER BY m.updated_at ASC
+                       ) AS tenant_rank
+                FROM durable_missions m
+                INNER JOIN action_approvals a
+                    ON a.approval_id = m.approval_id AND a.tenant_id = m.tenant_id
+                LEFT JOIN durable_mission_leases l
+                    ON l.mission_id = m.mission_id AND l.tenant_id = m.tenant_id
+                WHERE m.execution_state = 'WAITING_APPROVAL'
+                  AND a.status IN ('APPROVED', 'USED')
+                  AND (l.expires_at IS NULL OR l.expires_at <= ?)
+                  AND (
+                      COALESCE(m.policy_state, '') NOT IN ('KILL_SWITCH_ACTIVE', 'ACTION_TYPE_OFF')
+                      OR m.updated_at <= ?
+                  )
+            ) q
+            ORDER BY q.is_paused ASC, q.tenant_rank ASC, q.updated_at ASC
+            LIMIT ?
+            """,
+            (now, now - 5.0, lim),
+        )
+
+        # Bucket 2: Crashed RUNNING or pending QUEUED missions
+        _collect(
+            """
+            SELECT m.mission_id, m.tenant_id, m.company_id
+            FROM durable_missions m
+            LEFT JOIN durable_mission_leases l
+                ON l.mission_id = m.mission_id AND l.tenant_id = m.tenant_id
+            WHERE m.execution_state IN ('QUEUED', 'RUNNING')
+              AND (l.expires_at IS NULL OR l.expires_at <= ?)
+            ORDER BY m.updated_at ASC
+            LIMIT ?
+            """,
+            (now, lim),
+        )
+
+        # Bucket 3: Mid-send crash drafts still marked WAITING_APPROVAL
+        _collect(
+            """
+            SELECT m.mission_id, m.tenant_id, m.company_id
+            FROM durable_missions m
+            INNER JOIN email_drafts d
+                ON d.draft_id = m.draft_id AND d.tenant_id = m.tenant_id
+            LEFT JOIN durable_mission_leases l
+                ON l.mission_id = m.mission_id AND l.tenant_id = m.tenant_id
+            WHERE m.execution_state = 'WAITING_APPROVAL'
+              AND d.status IN ('SENDING', 'SENT')
+              AND (l.expires_at IS NULL OR l.expires_at <= ?)
+            ORDER BY m.updated_at ASC
+            LIMIT ?
+            """,
+            (now, lim),
+        )
 
         attempted = 0
-        for row in rows:
-            mid, tid, cid, appr_id, draft_id, exec_st = str(row[0]), str(row[1]), str(row[2] or ""), row[3], row[4], str(row[5])
-            should_run = exec_st in ("QUEUED", "RUNNING")
-            if not should_run and exec_st == "WAITING_APPROVAL" and appr_id:
-                try:
-                    appr = approvals_manager.get_approval(str(appr_id), tid, cid)
-                    if appr and str(appr.get("status") or "").upper() in ("APPROVED", "USED"):
-                        should_run = True
-                except Exception:
-                    pass
-                if not should_run and draft_id:
-                    try:
-                        with db.get_connection() as conn:
-                            drow = conn.execute(
-                                "SELECT status FROM email_drafts WHERE draft_id = ? AND tenant_id = ?",
-                                (str(draft_id), tid),
-                            ).fetchone()
-                        if drow and str(drow[0]).upper() in ("SENT", "SENDING"):
-                            should_run = True
-                    except Exception:
-                        pass
-            if not should_run:
-                continue
+        for mid, tid, cid in candidates:
             attempted += 1
             try:
                 self.advance_mission(
