@@ -468,7 +468,7 @@ class TestSecrets(SettingsV2TestBase):
         self.assertTrue(self.service.verify_audit(self.owner)["ok"])
 
     def test_reader_without_secret_permission_does_not_see_last4(self):
-        value = "sk-live-REAL-VALUE-1234"
+        value = "sk-live-REAL-VALUE-WXYZ"
         self.service.put_secret(
             self.owner, "llm_api_key", value, scope_type=ScopeType.COMPANY, scope_id="c1"
         )
@@ -477,7 +477,8 @@ class TestSecrets(SettingsV2TestBase):
         self.assertTrue(metadata["configured"])
         self.assertEqual(metadata["last4"], "")
         self.assertIsNone(metadata["created_by"])
-        self.assertNotIn("1234", json.dumps(effective))
+        self.assertNotIn("WXYZ", json.dumps(effective))
+        self.assertNotIn(value, json.dumps(effective))
 
     def test_short_secret_does_not_leak_through_last4(self):
         result = self.service.put_secret(

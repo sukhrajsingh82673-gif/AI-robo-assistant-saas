@@ -70,16 +70,29 @@ class KillSwitchMatrix:
                 deactivated_by TEXT
             );
             """)
-            # Additive SQLite migration for pre-existing tables lacking tenant_id/company_id.
-            try:
-                cols = {r[1] for r in conn.execute("PRAGMA table_info(enterprise_killswitch_matrix)").fetchall()}
-                if "tenant_id" not in cols:
-                    conn.execute("ALTER TABLE enterprise_killswitch_matrix ADD COLUMN tenant_id TEXT NOT NULL DEFAULT '*'")
-                if "company_id" not in cols:
-                    conn.execute("ALTER TABLE enterprise_killswitch_matrix ADD COLUMN company_id TEXT NOT NULL DEFAULT '*'")
-            except Exception:
-                pass
+            # Additive migration for pre-existing tables lacking tenant_id/company_id.
+            if db.is_postgresql():
+                if not db.pg_column_exists(conn, "enterprise_killswitch_matrix", "tenant_id"):
+                    conn.execute(
+                        "ALTER TABLE enterprise_killswitch_matrix "
+                        "ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT '*'"
+                    )
+                if not db.pg_column_exists(conn, "enterprise_killswitch_matrix", "company_id"):
+                    conn.execute(
+                        "ALTER TABLE enterprise_killswitch_matrix "
+                        "ADD COLUMN IF NOT EXISTS company_id TEXT NOT NULL DEFAULT '*'"
+                    )
+            else:
+                try:
+                    cols = {r[1] for r in conn.execute("PRAGMA table_info(enterprise_killswitch_matrix)").fetchall()}
+                    if "tenant_id" not in cols:
+                        conn.execute("ALTER TABLE enterprise_killswitch_matrix ADD COLUMN tenant_id TEXT NOT NULL DEFAULT '*'")
+                    if "company_id" not in cols:
+                        conn.execute("ALTER TABLE enterprise_killswitch_matrix ADD COLUMN company_id TEXT NOT NULL DEFAULT '*'")
+                except Exception:
+                    pass
             conn.execute("CREATE INDEX IF NOT EXISTS idx_ks_level ON enterprise_killswitch_matrix(level, target_id, is_active);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_ks_tenant_active ON enterprise_killswitch_matrix(tenant_id, is_active);")
             conn.commit()
 
     def _make_switch_id(self, level: str, scope_tenant_id: str, target_id: str) -> str:

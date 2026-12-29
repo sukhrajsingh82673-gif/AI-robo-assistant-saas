@@ -1,8 +1,8 @@
 """Per-API-key LLM Rate Limiter, Secret Redaction & Deferred Queue (Prompt 04 L1).
 
-All free-tier limits belong to the API key, keyed by SHA-256 hash so raw
-secrets are never persisted in rate-limit tables, and strictly isolated by
-``tenant_id`` under PostgreSQL forced RLS.
+All free-tier limits belong to the API key, keyed by a keyed HMAC-SHA-256
+fingerprint so raw secrets are never persisted in rate-limit tables, and strictly
+isolated by ``tenant_id`` under PostgreSQL forced RLS.
 
 Concurrency guarantee:
 - SQLite: ``BEGIN IMMEDIATE`` serializes concurrent threads/processes before reading
@@ -13,7 +13,7 @@ Concurrency guarantee:
 
 from __future__ import annotations
 
-import hashlib
+import hmac
 import json
 import os
 import re
@@ -31,9 +31,39 @@ _SECRET_PATTERN = re.compile(
 )
 
 
+def _api_key_hash_secret() -> bytes:
+    for env_name in (
+        "ZONATA_LLM_KEY_HASH_SECRET",
+        "SECRET_VAULT_KEY",
+        "ZONATA_AUTH_SECRET",
+        "KMS_MASTER_KEY",
+    ):
+        value = (os.environ.get(env_name) or "").strip()
+        if value:
+            return value.encode("utf-8")
+    try:
+        from core.secrets import SecretManager
+        managed = SecretManager.get_secret("sec_llm_api_key_hash")
+        if managed:
+            return str(managed).encode("utf-8")
+    except Exception:
+        pass
+    app_env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").lower()
+    if app_env in ("production", "prod", "staging") or os.environ.get("ZONATA_STRICT_AUTH", "0") == "1":
+        raise RuntimeError(
+            "LLM API key fingerprint secret is required in production/staging "
+            "(set ZONATA_LLM_KEY_HASH_SECRET or SECRET_VAULT_KEY)."
+        )
+    return b"zonata-llm-api-key-fingerprint-dev-v1"
+
+
 def api_key_hash(api_key: str) -> str:
-    """Return a non-reversible SHA-256 fingerprint for an API key."""
-    return hashlib.sha256(str(api_key or "").encode("utf-8")).hexdigest()
+    """Return a non-reversible keyed HMAC-SHA-256 fingerprint for an API key."""
+    return hmac.digest(
+        _api_key_hash_secret(),
+        str(api_key or "").encode("utf-8"),
+        "sha256",
+    ).hex()
 
 
 def redact_secret_values(text: Any, *extra_secrets: Optional[str]) -> str:

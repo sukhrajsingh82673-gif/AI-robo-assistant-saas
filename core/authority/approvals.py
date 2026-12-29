@@ -110,25 +110,35 @@ class ApprovalsManager:
         pass
 
     def _ensure_columns(self, conn) -> None:
-        """Additive column migration for pre-existing SQLite databases (PG uses migration 0050)."""
-        if db.is_postgresql():
-            return
-        db_key = getattr(db, "db_path", None) or "default"
+        """Additive column migration for pre-existing SQLite and PostgreSQL databases."""
+        is_pg = db.is_postgresql()
+        if is_pg:
+            db_key = ("postgresql", str(getattr(db, "database_url", None) or ""))
+            if not db.pg_tables_ready(conn, "action_approvals"):
+                return
+        else:
+            db_key = ("sqlite", getattr(db, "db_path", None) or "default")
         if db_key in _APPROVAL_SCHEMA_READY:
             return
-        for sql in (
-            "ALTER TABLE action_approvals ADD COLUMN used_at DOUBLE PRECISION",
-            "ALTER TABLE action_approvals ADD COLUMN used_by_action_id TEXT",
-            "ALTER TABLE action_approvals ADD COLUMN resource TEXT",
-            "ALTER TABLE action_approvals ADD COLUMN summary_what TEXT",
-            "ALTER TABLE action_approvals ADD COLUMN summary_to_whom TEXT",
-            "ALTER TABLE action_approvals ADD COLUMN summary_amount_minor_units INTEGER",
-            "ALTER TABLE action_approvals ADD COLUMN summary_currency TEXT",
-        ):
-            try:
-                conn.execute(sql)
-            except Exception:
-                pass
+        columns = (
+            ("used_at", "DOUBLE PRECISION"),
+            ("used_by_action_id", "TEXT"),
+            ("resource", "TEXT"),
+            ("summary_what", "TEXT"),
+            ("summary_to_whom", "TEXT"),
+            ("summary_amount_minor_units", "BIGINT"),
+            ("summary_currency", "TEXT"),
+        )
+        for name, col_type in columns:
+            if is_pg:
+                conn.execute(
+                    f"ALTER TABLE action_approvals ADD COLUMN IF NOT EXISTS {name} {col_type}"
+                )
+            else:
+                try:
+                    conn.execute(f"ALTER TABLE action_approvals ADD COLUMN {name} {col_type}")
+                except Exception:
+                    pass
         _APPROVAL_SCHEMA_READY.add(db_key)
 
     def create_approval_request(
