@@ -754,6 +754,12 @@ def test_recovery_sweep_not_starved_by_100_waiting_missions() -> None:
         env_base["ZONATA_SESSION_TEST_DB"] = str(db_file)
         env_base.pop("DATABASE_URL", None)
 
+    if is_pg:
+        from core.db import db as _pgdb
+        with _pgdb.get_connection() as _c:
+            _c.execute("DELETE FROM auth_rate_limits")
+            _c.commit()
+
     port = _free_port()
     base = f"http://127.0.0.1:{port}"
     p = _spawn_server(env_base, port)
