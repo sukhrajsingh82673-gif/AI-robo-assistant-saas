@@ -756,6 +756,7 @@ def test_recovery_sweep_not_starved_by_100_waiting_missions() -> None:
 
     if is_pg:
         from core.db import db as _pgdb
+        _pgdb.initialize()
         with _pgdb.get_connection() as _c:
             _c.execute("DELETE FROM auth_rate_limits")
             _c.commit()
