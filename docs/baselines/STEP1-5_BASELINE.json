@@ -592,8 +592,8 @@
     },
     "core/authority/approvals.py": {
       "is_symlink": false,
-      "sha256": "b751a9bf5ba0aa7db16bf722abeb6bd166fe2d528db3385f7b7ab5208bef0981",
-      "size": 24961
+      "sha256": "2071ba16577ec34aae03e8e9751b56c5a1adcc0726f739fd219238330acefa0a",
+      "size": 25201
     },
     "core/authority/autonomy.py": {
       "is_symlink": false,
@@ -2297,8 +2297,8 @@
     },
     "core/killswitch_matrix.py": {
       "is_symlink": false,
-      "sha256": "a717e6af7ae428e2a1811554f4a5a276971ac7269d2f4eb027a050a1f038b794",
-      "size": 15144
+      "sha256": "b8d57342cb15f44e6e53768eff9ea829bed646b7c3305511494d253e37b09632",
+      "size": 15967
     },
     "core/knowledge_gateway.py": {
       "is_symlink": false,
@@ -8807,8 +8807,8 @@
     },
     "tests/test_settings_v2_phase2.py": {
       "is_symlink": false,
-      "sha256": "95c34f95470019a03a782aaef13023f4e40bba3090dd367eaeeff3a5bea4ff91",
-      "size": 33757
+      "sha256": "b1568b29a41fe41556e026efa86dfcf9dc913b7c797e121c63692d51d0a2ec1a",
+      "size": 33812
     },
     "tests/test_settings_v2_ui_smoke.py": {
       "is_symlink": false,

@@ -13,7 +13,7 @@ Concurrency guarantee:
 
 from __future__ import annotations
 
-import hmac
+import hashlib
 import json
 import os
 import re
@@ -58,11 +58,13 @@ def _api_key_hash_secret() -> bytes:
 
 
 def api_key_hash(api_key: str) -> str:
-    """Return a non-reversible keyed HMAC-SHA-256 fingerprint for an API key."""
-    return hmac.digest(
-        _api_key_hash_secret(),
-        str(api_key or "").encode("utf-8"),
+    """Return a non-reversible PBKDF2-HMAC-SHA-256 fingerprint for an API key."""
+    return hashlib.pbkdf2_hmac(
         "sha256",
+        str(api_key or "").encode("utf-8"),
+        b"zonata-llm-api-key-v1:" + _api_key_hash_secret(),
+        120_000,
+        dklen=32,
     ).hex()
 
 

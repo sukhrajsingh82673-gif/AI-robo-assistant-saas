@@ -13,6 +13,7 @@ Enforces:
 from __future__ import annotations
 
 import json
+import pathlib
 import secrets
 import threading
 import time
@@ -54,13 +55,26 @@ class AuthorityGateway:
         self._audit_log: List[Dict[str, Any]] = []
 
     def _ensure_table(self) -> None:
-        if not self._persist or db.is_postgresql():
+        if not self._persist:
             return
-        db_key = getattr(db, "db_path", None) or "default"
+        db_key = getattr(db, "db_path", None) or ("postgresql" if db.is_postgresql() else "default")
         if db_key in _GRANT_SCHEMA_READY:
             return
         with _GRANT_LOCK:
             if db_key in _GRANT_SCHEMA_READY:
+                return
+            if db.is_postgresql():
+                with db.get_connection() as conn:
+                    if not db.pg_tables_ready(conn, "authority_grants"):
+                        sql_path = (
+                            pathlib.Path(__file__).resolve().parent.parent.parent
+                            / "migrations"
+                            / "pg"
+                            / "0050_step2_authority_grants.sql"
+                        )
+                        conn.execute(sql_path.read_text(encoding="utf-8"))
+                        conn.commit()
+                _GRANT_SCHEMA_READY.add(db_key)
                 return
             with db.get_connection() as conn:
                 conn.execute("""
