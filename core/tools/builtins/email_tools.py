@@ -25,6 +25,8 @@ class EmailSendInput(BaseModel):
     subject: str = Field(..., description="Email subject line")
     body: str = Field(..., description="Email body plain text")
     from_addr: Optional[str] = Field(None, description="Sender email address")
+    approval_id: Optional[str] = Field(None, description="Approved action_approvals ID")
+    grant_id: Optional[str] = Field(None, description="Short-lived single-use AuthorityGateway grant ID")
 
 
 class EmailSendOutput(BaseModel):
@@ -57,7 +59,10 @@ class EmailSendTool(ToolContract):
         args: EmailSendInput,
         idempotency_key: Optional[str] = None,
     ) -> EmailSendOutput:
-        # ActionGateway evaluation
+        import hashlib
+
+        body_sha = hashlib.sha256((args.body or "").encode("utf-8")).hexdigest()
+        target = f"email:{','.join(args.to)}"
         envelope = ActionEnvelope.create(
             tenant_id=tenant_id,
             company_id=company_id,
@@ -66,24 +71,25 @@ class EmailSendTool(ToolContract):
             principal_type=PrincipalType.AGENT.value,
             action_class=ActionClass.SEND_EXTERNAL_MESSAGE.value,
             capability_id="email_out",
-            target=f"email:{','.join(args.to)}",
+            target=target,
             intent=f"Send email: {args.subject}",
-            parameters={"to": args.to, "subject": args.subject},
+            parameters={"to": list(args.to), "subject": args.subject, "body_sha256": body_sha},
+            approval_id=args.approval_id,
+            authorization_contract_id=args.grant_id,
             idempotency_key=idempotency_key,
         )
-        decision = action_gateway.evaluate_decision_gate(envelope)
-        if decision.status != "APPROVED":
-            raise ActionGatewayRejection(
-                f"Email sending rejected by ActionGateway: {decision.reason or decision.rule_id}"
+
+        def _do_send():
+            provider = resolve_email_provider()
+            return provider.send(
+                to=args.to,
+                subject=args.subject,
+                body=args.body,
+                from_addr=args.from_addr,
+                idempotency_key=idempotency_key,
             )
 
-        provider = resolve_email_provider()
-        res = provider.send(
-            to=args.to,
-            subject=args.subject,
-            body=args.body,
-            from_addr=args.from_addr,
-        )
+        res = action_gateway.execute_governed_operation(envelope, _do_send)
 
         return EmailSendOutput(
             to=args.to,

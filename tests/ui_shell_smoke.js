@@ -190,6 +190,91 @@ async function waitFor(fn, ms) {
   await waitFor(() => (d.getElementById('view-approvals').innerHTML || '').includes('Waiting'), 6000);
   check('approvals screen', (d.getElementById('view-approvals').innerHTML || '').includes('Waiting'));
 
+  // Permissions screen interactive check at 390px phone width (runs before route burst loop).
+  window.innerWidth = 390;
+  window.innerHeight = 844;
+  window.dispatchEvent(new window.Event('resize'));
+  window.navigateTo('/permissions');
+  await waitFor(() => d.querySelectorAll('#view-security [data-perm-row]').length >= 11, 10000);
+  const permRows = d.querySelectorAll('#view-security [data-perm-row]');
+  if (permRows.length < 11) {
+    console.error('PERMISSIONS BODY:', (d.getElementById('uraPermissionsBody') || {}).innerHTML);
+    console.error('PERMISSIONS FETCHES:', (window.__fetchLog || []).filter((x) => x.includes('permissions')));
+  }
+  check('permissions 11 action rows', permRows.length >= 11, String(permRows.length));
+  const allHaveThreeModes = permRows.length >= 11 && Array.from(permRows).every((row) =>
+    row.querySelector('[data-perm-mode="ASK_OWNER"]') &&
+    row.querySelector('[data-perm-mode="ALONE"]') &&
+    row.querySelector('[data-perm-mode="OFF"]')
+  );
+  check('permissions Ask/Alone/Off buttons present', allHaveThreeModes);
+  const lockedAloneDisabled = ['COMMIT_SPEND', 'POST_LEDGER', 'FINANCIAL_TRANSFER', 'DELETE_DATA', 'CHANGE_PERMISSION', 'LEGAL_COMMITMENT']
+    .every((cls) => {
+      const b = d.querySelector(`#view-security [data-perm-row="${cls}"] [data-perm-mode="ALONE"]`);
+      return b && b.disabled;
+    });
+  check('permissions locked Alone disabled', lockedAloneDisabled);
+  const sendRow = d.querySelector('#view-security [data-perm-row="SEND_EXTERNAL_MESSAGE"]');
+  const sendLimit = sendRow && sendRow.querySelector('[data-perm-limit="SEND_EXTERNAL_MESSAGE"]');
+  const sendAlone = sendRow && sendRow.querySelector('[data-perm-mode="ALONE"]');
+  if (sendLimit && sendAlone) {
+    // Missing limit must show inline error, never silently allow Alone.
+    sendLimit.value = '';
+    sendAlone.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await sleep(200);
+    const errText = (d.querySelector('#uraPermError') || {}).textContent || '';
+    check('permissions requires daily limit', errText.toLowerCase().includes('daily limit'), errText);
+    // Valid limit persists via POST /api/authority/permissions.
+    sendLimit.value = '3';
+    sendAlone.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    const savedOk = await waitFor(() => {
+      const btn = d.querySelector('#view-security [data-perm-row="SEND_EXTERNAL_MESSAGE"] [data-perm-mode="ALONE"]');
+      return btn && btn.getAttribute('aria-pressed') === 'true';
+    }, 6000);
+    const usedText = (d.querySelector('#view-security [data-perm-row="SEND_EXTERNAL_MESSAGE"] .ura-perm-used') || {}).textContent || '';
+    check('permissions phone Alone+limit saved', savedOk && usedText.includes('/ 3'), usedText);
+    // Restore SEND_EXTERNAL_MESSAGE to ASK_OWNER.
+    const askBtn = d.querySelector('#view-security [data-perm-row="SEND_EXTERNAL_MESSAGE"] [data-perm-mode="ASK_OWNER"]');
+    if (askBtn) {
+      askBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      await waitFor(() => {
+        const b = d.querySelector('#view-security [data-perm-row="SEND_EXTERNAL_MESSAGE"] [data-perm-mode="ASK_OWNER"]');
+        return b && b.getAttribute('aria-pressed') === 'true';
+      }, 6000);
+    }
+  } else {
+    check('permissions phone Alone+limit saved', false, 'missing send row controls');
+  }
+  // Toggle DRAFT Off and back Alone.
+  const draftOff = d.querySelector('#view-security [data-perm-row="DRAFT"] [data-perm-mode="OFF"]');
+  if (draftOff) {
+    draftOff.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    const offOk = await waitFor(() => {
+      const b = d.querySelector('#view-security [data-perm-row="DRAFT"] [data-perm-mode="OFF"]');
+      return b && b.getAttribute('aria-pressed') === 'true';
+    }, 6000);
+    check('permissions phone DRAFT Off saved', offOk);
+    const draftAlone = d.querySelector('#view-security [data-perm-row="DRAFT"] [data-perm-mode="ALONE"]');
+    if (draftAlone) {
+      draftAlone.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      await waitFor(() => {
+        const b = d.querySelector('#view-security [data-perm-row="DRAFT"] [data-perm-mode="ALONE"]');
+        return b && b.getAttribute('aria-pressed') === 'true';
+      }, 6000);
+    }
+  }
+
+  // Durable missions screen at 390px phone width (start, status, approve, result).
+  window.navigateTo('/missions');
+  await waitFor(() => !!d.querySelector('#uraMsnForm') && (d.querySelector('#uraMissionsBody') || {}).innerHTML.includes('Engine:'), 10000);
+  check('missions form rendered at 390px',
+    !!d.querySelector('#uraMsnObjective') &&
+    !!d.querySelector('#uraMsnTo') &&
+    !!d.querySelector('#uraMsnSubject') &&
+    !!d.querySelector('#uraMsnStartBtn'));
+  check('missions shows real engine badge',
+    ((d.querySelector('#uraMissionsBody') || {}).textContent || '').includes('Engine:'));
+
   // Top bar popover opens and Escape closes it.
   d.getElementById('uraStatusPill').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await sleep(250);

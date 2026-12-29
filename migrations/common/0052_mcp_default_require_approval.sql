@@ -1,0 +1,3 @@
+-- Common reference for 0052_mcp_default_require_approval.sql
+-- SQLite enforces column addition and undeclared READ_INTERNAL elevation via GovernedMCPClient._ensure_columns()
+-- and _resolve_effective_action_class(). PostgreSQL applies migrations/pg/0052_mcp_default_require_approval.sql.

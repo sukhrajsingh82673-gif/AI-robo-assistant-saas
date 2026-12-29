@@ -181,6 +181,12 @@ class CoordinationClient:
                 del self._store[ns_key]
             return None
 
+    def delete_idempotency_key(self, key: str) -> None:
+        """Release an idempotency reservation when pre-execution validation rejects before any side effect."""
+        ns_key = self._namespaced(f"idemp:{key}")
+        with self._lock:
+            self._store.pop(ns_key, None)
+
     def check_rate_limit(self, key: str, max_requests: int, window_seconds: float) -> Tuple[bool, int, float]:
         """
         Sliding window rate limit governor.

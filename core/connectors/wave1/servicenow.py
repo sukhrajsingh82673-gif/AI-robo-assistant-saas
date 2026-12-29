@@ -16,4 +16,4 @@ class ServiceNowConnector(BaseEnterpriseConnector):
         if self.replay_mode:
             return self.get_replay_fixture("get_incident")
         self.verify_live_configured()
-        return {}
+        raise NotImplementedError(f"NOT_IMPLEMENTED: Connector '{self.CONNECTOR_NAME}' live call is not implemented.")

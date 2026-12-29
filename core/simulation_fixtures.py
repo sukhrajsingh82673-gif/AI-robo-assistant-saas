@@ -196,6 +196,8 @@ def seed_synthetic_enterprise(db_path: str) -> Dict[str, Any]:
                 """,
                 (u_id, SIM_TENANT_ID, email, name, role, now)
             )
+            # Release SQLite write lock before generate_token() calls record_token_owner() on a separate connection.
+            conn.commit()
             # Pre-generate valid tokens
             user_obj = {
                 "user_id": u_id,

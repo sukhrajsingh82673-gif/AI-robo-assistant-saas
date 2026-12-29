@@ -88,6 +88,8 @@ class LedgerPostInput(BaseModel):
     description: str = Field(..., description="Business description of the ledger posting")
     total_amount_minor_units: int = Field(..., description="Total posting amount in integer minor units")
     currency: str = Field("USD", description="Currency code (e.g. USD, EUR)")
+    approval_id: Optional[str] = Field(None, description="Approved action_approvals ID")
+    grant_id: Optional[str] = Field(None, description="Short-lived single-use AuthorityGateway grant ID")
 
 
 class LedgerPostOutput(BaseModel):
@@ -119,7 +121,7 @@ class LedgerPostTool(ToolContract):
         args: LedgerPostInput,
         idempotency_key: Optional[str] = None,
     ) -> LedgerPostOutput:
-        # Route through ActionGateway for authority and approval checks
+        # Route through ActionGateway execute_governed_operation (atomic single-use approval & grant)
         envelope = ActionEnvelope.create(
             tenant_id=tenant_id,
             company_id=company_id,
@@ -128,24 +130,31 @@ class LedgerPostTool(ToolContract):
             principal_type=PrincipalType.AGENT.value,
             action_class=ActionClass.POST_LEDGER.value,
             capability_id="database",
-            target=f"ledger:{args.journal_entry_id}",
+            target=f"journal_entries/{args.journal_entry_id}",
             intent=f"Post ledger entry: {args.description}",
             parameters={
-                "journal_entry_id": args.journal_entry_id,
+                "entry_id": args.journal_entry_id,
                 "amount_minor_units": args.total_amount_minor_units,
                 "currency": args.currency,
             },
             spend_amount_minor_units=args.total_amount_minor_units,
+            approval_id=args.approval_id,
+            authorization_contract_id=args.grant_id,
             idempotency_key=idempotency_key,
         )
-        decision = action_gateway.evaluate_decision_gate(envelope)
-        if decision.status != "APPROVED":
-            raise ActionGatewayRejection(
-                f"Ledger post rejected by ActionGateway: {decision.reason or decision.rule_id}"
+
+        def _do_post():
+            kernel = LedgerKernel()
+            return kernel.post_journal_entry(
+                tenant_id,
+                company_id,
+                args.journal_entry_id,
+                principal_id=principal_id,
+                approval_id=args.approval_id,
+                grant_id=args.grant_id,
             )
 
-        kernel = LedgerKernel(tenant_id=tenant_id, company_id=company_id)
-        res = kernel.post_journal_entry(args.journal_entry_id)
+        res = action_gateway.execute_governed_operation(envelope, _do_post)
 
         return LedgerPostOutput(
             journal_entry_id=args.journal_entry_id,

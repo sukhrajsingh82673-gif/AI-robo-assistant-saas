@@ -173,6 +173,7 @@ class ZonataAgentRuntime:
             or arguments.get("amount_minor_units", 0)
             or getattr(tool, "cost_cents", 0)
         )
+        _clean_args = {k: v for k, v in arguments.items() if k not in ("approval_id", "grant_id")} if isinstance(arguments, dict) else arguments
         envelope = ActionEnvelope.create(
             tenant_id=tenant_id,
             company_id=company_id,
@@ -183,14 +184,26 @@ class ZonataAgentRuntime:
             capability_id=tool.required_capability,
             target=f"tool:{tool_name}",
             intent=f"Execute tool {tool_name}",
-            parameters=arguments,
+            parameters=_clean_args,
             spend_amount_minor_units=spend_amount,
+            approval_id=arguments.get("approval_id") if isinstance(arguments, dict) else None,
+            authorization_contract_id=arguments.get("grant_id") if isinstance(arguments, dict) else None,
             idempotency_key=idempotency_key,
         )
 
-        decision = action_gateway.evaluate_decision_gate(envelope)
-        if decision.status != "APPROVED":
-            # Record rejected step
+        # ActionGateway Authority Gate + Atomic Single-Use Execution
+        try:
+            output_model = action_gateway.execute_governed_operation(
+                envelope,
+                lambda: tool.execute(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    principal_id=agent_id,
+                    args=parsed_args,
+                    idempotency_key=idempotency_key,
+                ),
+            )
+        except ActionGatewayRejection as exc:
             duration_ms = (time.perf_counter() - t0) * 1000.0
             self._persist_step(
                 step_id=step_id,
@@ -204,24 +217,18 @@ class ZonataAgentRuntime:
                 status="REJECTED",
                 idempotency_key=idempotency_key,
                 duration_ms=duration_ms,
-                error=decision.reason or decision.rule_id,
+                error=exc.message or exc.rule,
             )
             return {
                 "status": "AUTHORITY_DENIED",
-                "error": f"ActionGateway rejected execution: {decision.reason or decision.rule_id}",
-                "rule_id": decision.rule_id,
-                "decision_id": decision.decision_id,
+                "error": f"ActionGateway rejected execution: {exc.message or exc.rule}",
+                "rule_id": exc.rule,
             }
+        except Exception:
+            raise
 
-        # Tool Execution
+        # Record output & evidence ledger
         try:
-            output_model = tool.execute(
-                tenant_id=tenant_id,
-                company_id=company_id,
-                principal_id=agent_id,
-                args=parsed_args,
-                idempotency_key=idempotency_key,
-            )
             raw_data = (
                 output_model.model_dump()
                 if hasattr(output_model, "model_dump")

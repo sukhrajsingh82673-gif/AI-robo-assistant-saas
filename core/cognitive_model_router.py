@@ -18,6 +18,9 @@ Implements Section 25 & Section 26 of the Gemma 4 Master Specification:
     Never allows model availability to become a single point of failure for governance.
 """
 
+
+__deprecated__ = True
+__canonical_replacement__ = "core.ports.llm"
 import time
 import logging
 from typing import Dict, Any, Optional, List, Tuple

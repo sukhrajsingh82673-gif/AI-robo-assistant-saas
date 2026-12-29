@@ -10,6 +10,9 @@ Constitutional Invariants:
   ALL_EXTERNAL_MODEL_CALLS_MUST_PASS_DLP_FIREWALL
 """
 
+
+__deprecated__ = True
+__canonical_replacement__ = "core.ports.llm"
 import time
 import json
 import uuid

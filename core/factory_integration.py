@@ -10,6 +10,9 @@ Implements Stage 5:
 
 from __future__ import annotations
 
+
+__deprecated__ = True
+__canonical_replacement__ = "agent_factory"
 import json
 import logging
 import time

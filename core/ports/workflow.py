@@ -224,7 +224,17 @@ class SandboxWorkflowEngineProvider(LocalWorkflowEngine):
 def resolve_workflow_provider() -> WorkflowEnginePort:
     """Resolve workflow provider based on environment and test mode."""
     is_test = os.environ.get("ZONATA_TEST_MODE") == "1" or os.environ.get("APP_ENV") in ("test", "testing")
-    engine_type = os.environ.get("WORKFLOW_ENGINE_PROVIDER", "local").lower()
+    engine_type = os.environ.get("WORKFLOW_ENGINE_PROVIDER", "dbos" if os.environ.get("DATABASE_URL") else "local").lower()
+
+    if engine_type == "dbos":
+        try:
+            from core.work.dbos_engine import DBOSWorkflowEngine
+            eng = DBOSWorkflowEngine()
+            if eng.is_live_pg_ready() or not is_test:
+                return eng
+        except Exception:
+            if not is_test:
+                return NotConfiguredWorkflowEngineProvider("DBOS workflow engine failed to initialize")
 
     if is_test:
         return SandboxWorkflowEngineProvider()

@@ -1642,11 +1642,11 @@ SETTINGS_DEFINITIONS = [
     },
     {
         "id": "ai_tenant_data_class", "category": "ai_providers", "name": "Tenant Data Classification", "type": "select",
-        "default": "TEST", "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
-        "options": ["TEST", "REAL"],
-        "desc": "Free models may log or train on prompts — use TEST data only on free tiers. REAL company data is restricted to a local model (Ollama) or a paid plan with a contractual no-training policy.",
-        "hint": "Keep TEST on free models; switch to REAL only when using a local Ollama model or paid zero-retention provider.",
-        "suggestion": "TEST",
+        "default": "CONFIDENTIAL", "scope": "Company", "editable_by": "OWNER", "risk": "HIGH",
+        "options": ["TEST", "REAL", "CONFIDENTIAL", "RESTRICTED"],
+        "desc": "Free models may log or train on prompts — only companies explicitly marked TEST may use non-confidential free tiers. Unknown or missing defaults to CONFIDENTIAL. REAL/CONFIDENTIAL/RESTRICTED data is restricted to a local model (Ollama) or a paid zero-retention provider.",
+        "hint": "Default is CONFIDENTIAL (fail-closed). Switch to TEST only for synthetic non-sensitive testing.",
+        "suggestion": "CONFIDENTIAL",
     },
 
     # --- Task-Class Default Models & Fallback Chains ---

@@ -5,6 +5,9 @@ Enforces encrypted storage of credentials, secret referencing (secret:// URI sch
 rotation, audit logging, and automated leakage prevention.
 """
 
+
+__deprecated__ = True
+__canonical_replacement__ = "core.vault.vault"
 import os
 import time
 import uuid

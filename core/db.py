@@ -4246,6 +4246,8 @@ CREATE TABLE IF NOT EXISTS enterprise_killswitch_matrix (
     switch_id TEXT PRIMARY KEY,
     level TEXT NOT NULL,
     target_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL DEFAULT '*',
+    company_id TEXT NOT NULL DEFAULT '*',
     reason TEXT NOT NULL,
     activated_by TEXT NOT NULL,
     activated_at REAL NOT NULL,

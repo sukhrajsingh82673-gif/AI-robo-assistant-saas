@@ -66,6 +66,9 @@ class ZonataADKToolWrapper:
             else str(self._tool.required_action_class)
         )
 
+        from core.action_gateway import ActionGatewayRejection
+
+        _clean_params = {k: v for k, v in arguments.items() if k not in ("approval_id", "grant_id")} if isinstance(arguments, dict) else arguments
         envelope = ActionEnvelope.create(
             tenant_id=tenant_id,
             company_id=company_id,
@@ -73,25 +76,29 @@ class ZonataADKToolWrapper:
             capability_id=getattr(self._tool, "required_capability", "database"),
             target=self.tool_name,
             intent=f"ADK squad execute {self.tool_name}",
-            parameters=arguments,
+            parameters=_clean_params,
             action_class=resolved_act_class,
             idempotency_key=idempotency_key,
+            approval_id=arguments.get("approval_id") if isinstance(arguments, dict) else None,
+            authorization_contract_id=arguments.get("grant_id") if isinstance(arguments, dict) else None,
         )
 
-        decision = action_gateway.evaluate_decision_gate(envelope)
-        if not decision.allowed:
-            raise ADKToolExecutionError(
-                f"ActionGateway rejected tool '{self.tool_name}': {decision.rule_id} - {decision.reason}"
+        try:
+            result = action_gateway.execute_governed_operation(
+                envelope,
+                lambda: tool_registry.execute(
+                    name=self.tool_name,
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    principal_id=actor_id,
+                    arguments=arguments,
+                    idempotency_key=idempotency_key,
+                ),
             )
-
-        result = tool_registry.execute(
-            name=self.tool_name,
-            tenant_id=tenant_id,
-            company_id=company_id,
-            principal_id=actor_id,
-            arguments=arguments,
-            idempotency_key=idempotency_key,
-        )
+        except ActionGatewayRejection as exc:
+            raise ADKToolExecutionError(
+                f"ActionGateway rejected tool '{self.tool_name}': {exc.rule} - {exc.message}"
+            ) from exc
 
         outcome = {
             "tool": self.tool_name,

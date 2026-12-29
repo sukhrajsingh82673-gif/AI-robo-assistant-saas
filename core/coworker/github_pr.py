@@ -5,15 +5,21 @@ Security invariants:
   - Refuses pushes to main/master/production, force-pushes, PR merges, and
     branch-protection changes.
   - Refuses repositories outside ``coworker_github_allowed_repos`` when configured.
+  - Executes every PR (or direct mutating request) through ActionGateway
+    ``execute_governed_operation`` so approval & grant are atomically consumed
+    (one approval = one PR, safe under parallel races).
   - Honestly returns ``NOT_CONFIGURED`` when no token is stored.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+import time
 import urllib.error
 import urllib.request
+import uuid
 from typing import Any, Dict, List, Optional
 
 from core.coworker.node_policy import evaluate_node_task_policy, redact_value
@@ -47,7 +53,58 @@ def _resolve_github_token(tenant_id: str, company_id: str) -> str:
         return ""
 
 
-def _gh_request(method: str, path: str, token: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def _build_github_write_envelope(
+    *,
+    tenant_id: str,
+    company_id: str,
+    principal_id: str,
+    principal_type: str,
+    target: str,
+    intent: str,
+    mission_id: str,
+    parameters: Dict[str, Any],
+    approval_id: Optional[str],
+    grant_id: Optional[str],
+):
+    from core.action_envelope import ActionEnvelope
+
+    now = time.time()
+    return ActionEnvelope(
+        action_id=f"act_gh_{uuid.uuid4().hex[:10]}",
+        tenant_id=tenant_id,
+        company_id=company_id,
+        mission_id=mission_id,
+        workflow_id="coworker_github",
+        agent_id=principal_id,
+        parent_agent_id=None,
+        capability_id="",
+        target=target,
+        intent=intent,
+        parameters_hash="",
+        risk_class="HIGH",
+        authorization_contract_id=grant_id,
+        approval_id=approval_id,
+        credential_handle=None,
+        idempotency_key=f"gh-{uuid.uuid4().hex[:20]}",
+        deadline=now + 60.0,
+        parent_action_id=None,
+        causality_id="github_write",
+        created_at=now,
+        expires_at=now + 60.0,
+        parameters=dict(parameters),
+        action_class="EXTERNAL_API_WRITE",
+        principal_type=principal_type,
+        principal_id=principal_id,
+    )
+
+
+def _gh_http_raw(
+    method: str,
+    path: str,
+    token: str,
+    payload: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Internal raw GitHub HTTP call. Only invoke inside ActionGateway execute_governed_operation or after GET kill-switch check."""
     url = f"https://api.github.com{path}"
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(
@@ -67,6 +124,54 @@ def _gh_request(method: str, path: str, token: str, payload: Optional[Dict[str, 
         return json.loads(raw) if raw.strip() else {}
 
 
+def _gh_request(
+    method: str,
+    path: str,
+    token: str,
+    payload: Optional[Dict[str, Any]] = None,
+    *,
+    tenant_id: str,
+    company_id: Optional[str] = None,
+    principal_id: str = "agt_github",
+    principal_type: str = "AGENT",
+    approval_id: Optional[str] = None,
+    grant_id: Optional[str] = None,
+    gate_target: Optional[str] = None,
+    approval_payload: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    if not tenant_id or tenant_id == "default":
+        raise ValueError("tenant_id is mandatory for GitHub requests (no default tenant allowed)")
+    if method.upper() != "GET":
+        from core.action_gateway import action_gateway
+
+        if not company_id:
+            raise ValueError("company_id is mandatory for mutating GitHub requests")
+        clean_params = dict(approval_payload) if approval_payload is not None else dict(payload or {})
+        env = _build_github_write_envelope(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            principal_id=principal_id,
+            principal_type=principal_type,
+            target=gate_target or f"github:{path}",
+            intent=f"GitHub {method.upper()} {path}",
+            mission_id=f"github:{method.upper()}:{path}",
+            parameters=clean_params,
+            approval_id=approval_id,
+            grant_id=grant_id,
+        )
+        return action_gateway.execute_governed_operation(
+            env,
+            lambda: _gh_http_raw(method, path, token, payload),
+        )
+    from core.killswitch_matrix import KillSwitchMatrix
+    KillSwitchMatrix(tenant_id=tenant_id).assert_can_execute(
+        company_id=company_id,
+        integration_id="github",
+        external_communication=False,
+    )
+    return _gh_http_raw(method, path, token, payload)
+
+
 def create_branch_commit_and_pr(
     *,
     tenant_id: str,
@@ -77,8 +182,17 @@ def create_branch_commit_and_pr(
     body: str,
     files: Optional[List[Dict[str, str]]] = None,
     base_branch: str = "main",
+    principal_id: str = "agt_github",
+    principal_type: str = "AGENT",
+    approval_id: Optional[str] = None,
+    grant_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Create a non-protected branch, commit files, and open a PR (never merges)."""
+    """Create a non-protected branch, commit files, and open a PR (never merges).
+
+    Consumes the approval and grant atomically ONCE for the entire PR operation.
+    """
+    from core.action_gateway import ActionGatewayRejection, action_gateway
+
     verdict = evaluate_node_task_policy(
         tenant_id=tenant_id,
         company_id=company_id,
@@ -101,26 +215,55 @@ def create_branch_commit_and_pr(
     safe_branch = str(redact_value(branch, [token]))
     safe_title = str(redact_value(title, [token]))
     safe_body = str(redact_value(body, [token]))
-    try:
-        ref_data = _gh_request("GET", f"/repos/{repo}/git/ref/heads/{base_branch}", token)
+    sanitized_files: List[tuple[str, str]] = []
+    for fobj in files or []:
+        fpath = str(fobj.get("path") or "").lstrip("/")
+        safe_content = str(redact_value(str(fobj.get("content") or ""), [token]))
+        sanitized_files.append((fpath, safe_content))
+    pr_target = f"github:pr:{repo}:{safe_branch}"
+    pr_approval_payload = {
+        "repo": repo,
+        "branch": safe_branch,
+        "base_branch": base_branch,
+        "title": safe_title,
+        "body": safe_body,
+        "files": [
+            {"path": fp, "sha256": hashlib.sha256(fc.encode("utf-8")).hexdigest()}
+            for fp, fc in sanitized_files
+        ],
+    }
+
+    env = _build_github_write_envelope(
+        tenant_id=tenant_id,
+        company_id=company_id,
+        principal_id=principal_id,
+        principal_type=principal_type,
+        target=pr_target,
+        intent=f"GitHub PR {repo}:{safe_branch}",
+        mission_id=f"github:pr:{repo}:{safe_branch}",
+        parameters=pr_approval_payload,
+        approval_id=approval_id,
+        grant_id=grant_id,
+    )
+
+    def _run_pr_steps() -> Dict[str, Any]:
+        ref_data = _gh_http_raw("GET", f"/repos/{repo}/git/ref/heads/{base_branch}", token)
         base_sha = ref_data["object"]["sha"]
-        _gh_request("POST", f"/repos/{repo}/git/refs", token, {"ref": f"refs/heads/{safe_branch}", "sha": base_sha})
-        for fobj in files or []:
-            fpath = str(fobj.get("path") or "").lstrip("/")
-            safe_content = str(redact_value(str(fobj.get("content") or ""), [token]))
+        _gh_http_raw(
+            "POST", f"/repos/{repo}/git/refs", token,
+            {"ref": f"refs/heads/{safe_branch}", "sha": base_sha},
+        )
+        for fpath, safe_content in sanitized_files:
             content_b64 = base64.b64encode(safe_content.encode("utf-8")).decode("ascii")
             commit_msg = str(redact_value(f"chore(coworker): update {fpath}", [token]))
-            _gh_request("PUT", f"/repos/{repo}/contents/{fpath}", token, {
-                "message": commit_msg,
-                "content": content_b64,
-                "branch": safe_branch,
-            })
-        pr = _gh_request("POST", f"/repos/{repo}/pulls", token, {
-            "title": safe_title,
-            "body": safe_body,
-            "head": safe_branch,
-            "base": base_branch,
-        })
+            _gh_http_raw(
+                "PUT", f"/repos/{repo}/contents/{fpath}", token,
+                {"message": commit_msg, "content": content_b64, "branch": safe_branch},
+            )
+        pr = _gh_http_raw(
+            "POST", f"/repos/{repo}/pulls", token,
+            {"title": safe_title, "body": safe_body, "head": safe_branch, "base": base_branch},
+        )
         return {
             "success": True,
             "status": "PR_OPENED",
@@ -128,6 +271,11 @@ def create_branch_commit_and_pr(
             "pr_url": pr.get("html_url"),
             "branch": safe_branch,
         }
+
+    try:
+        return action_gateway.execute_governed_operation(env, _run_pr_steps)
+    except ActionGatewayRejection:
+        raise
     except urllib.error.HTTPError as exc:
         err = redact_value(exc.read().decode("utf-8", errors="replace")[:200], [token])
         return {"success": False, "status": "ERROR", "code": f"GITHUB_HTTP_{exc.code}", "message": err}

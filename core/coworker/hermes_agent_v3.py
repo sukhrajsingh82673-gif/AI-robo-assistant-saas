@@ -251,41 +251,67 @@ class HermesInferenceGateway:
         """
         target_model = model or self.default_model
 
-        # 1. Live inference if endpoint configured
+        # 1. Live inference routed strictly through llm_gateway (blocked in prod without opt-in)
         if self.endpoint:
-            try:
-                payload: Dict[str, Any] = {
+            env_name = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
+            is_prod = env_name in ("staging", "production", "prod") or os.environ.get("ZONATA_PRODUCTION") == "1"
+            if is_prod and os.environ.get("ZONATA_ALLOW_LEGACY_HERMES_ADAPTER") != "1":
+                return {
+                    "content": "",
+                    "tool_calls": [],
                     "model": target_model,
-                    "messages": messages,
-                    "temperature": temperature
+                    "source": "BLOCKED_IN_PRODUCTION",
+                    "available": False,
+                    "status": "BLOCKED_IN_PRODUCTION",
+                    "error": "Legacy hermes_agent_v3 direct endpoint is disabled in staging/production; use llm_gateway.",
                 }
-                if tools:
-                    payload["tools"] = tools
-                    payload["tool_choice"] = "auto"
-
-                data_bytes = json.dumps(payload).encode("utf-8")
-                req = urllib.request.Request(
-                    f"{self.endpoint}/v1/chat/completions",
-                    data=data_bytes,
-                    headers={
-                        "Content-Type": "application/json",
-                        "Authorization": f"Bearer {self.api_key}" if self.api_key else ""
-                    }
+            try:
+                from core.ports.llm import llm_gateway
+                tid = getattr(self.local_adapter, "tenant_id", "") or ""
+                cid = getattr(self.local_adapter, "company_id", "") or ""
+                dc = llm_gateway.resolve_company_data_class(tid, cid)
+                llm_gateway.enforce_data_class_firewall(
+                    tenant_id=tid,
+                    company_id=cid,
+                    provider="openai_compatible",
+                    model=target_model,
+                    data_class=dc,
                 )
-                with urllib.request.urlopen(req, timeout=30.0) as resp:
-                    res = json.loads(resp.read().decode())
-                    choice = res.get("choices", [{}])[0].get("message", {})
+                llm_gateway.validate_endpoint_policy(self.endpoint)
+                ep_v1 = self.endpoint.rstrip("/")
+                if not ep_v1.endswith("/v1"):
+                    ep_v1 = f"{ep_v1}/v1"
+                content, usage = llm_gateway.dispatch_http_completion(
+                    provider="openai_compatible",
+                    model=target_model,
+                    messages=messages,
+                    api_key=self.api_key,
+                    base_url=ep_v1,
+                    max_tokens=1024,
+                    temperature=temperature,
+                    timeout=30.0,
+                )
+                return {
+                    "content": content,
+                    "tool_calls": [],
+                    "model": target_model,
+                    "source": "LLM_GATEWAY_HERMES_ENDPOINT",
+                    "available": True,
+                    "status": "COMPLETED",
+                    "usage": usage,
+                }
+            except Exception as exc:
+                if type(exc).__name__ == "DataPolicyViolationError":
                     return {
-                        "content": choice.get("content", ""),
-                        "tool_calls": choice.get("tool_calls", []),
+                        "content": "",
+                        "tool_calls": [],
                         "model": target_model,
-                        "source": "LIVE_HERMES_ENDPOINT",
-                        "available": True,
-                        "status": "COMPLETED",
-                        "usage": res.get("usage", {})
+                        "source": "LLM_GATEWAY_HERMES_ENDPOINT",
+                        "available": False,
+                        "status": "DATA_CLASS_POLICY_BLOCKED",
+                        "error": str(exc),
                     }
-            except Exception:
-                # Endpoint configured but unreachable: report it below.
+                # Endpoint configured or unreachable: report honestly below.
                 pass
 
         # 2. Local inference adapter: a real model, or deterministic rule engine if explicitly allowed.

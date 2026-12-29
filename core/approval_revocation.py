@@ -4,6 +4,9 @@ Enterprise Approval Lifecycle & Revocation Engine
 Enforces time-bound, specific, non-transferable human approvals with real-time revocation.
 """
 
+
+__deprecated__ = True
+__canonical_replacement__ = "core.authority.approvals"
 import time
 import uuid
 import hashlib

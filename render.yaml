@@ -1,7 +1,11 @@
 # ==============================================================================
 # ZONATA UNIVERSAL AI COMPANY OPERATING SYSTEM
 # Render Blueprint Specification (Free-First Staging Deployment)
-# Deploys security-hardened container against persistent serverless PostgreSQL
+# NOTE: Render free web services sleep after 15 idle minutes and do NOT support
+# preDeployCommand release steps. 24x7 operation requires paid hosting before
+# Step 4 acceptance. On paid plans / Docker Compose, run
+#   python3 -m migrations.pg_runner
+# as a release step and set ZONATA_SKIP_STARTUP_MIGRATIONS=1.
 # ==============================================================================
 
 services:
@@ -19,6 +23,16 @@ services:
         value: staging
       - key: ENVIRONMENT
         value: staging
+      - key: ZONATA_SKIP_STARTUP_MIGRATIONS
+        value: "0" # Set to "1" when running release step: python3 -m migrations.pg_runner
+      - key: ZONATA_STARTUP_MIGRATION_TIMEOUT_SEC
+        value: "30" # Bounds synchronous startup migrations so port binding cannot hang
+      - key: PG_MIGRATION_CONNECT_TIMEOUT_SEC
+        value: "10"
+      - key: PG_MIGRATION_LOCK_TIMEOUT_MS
+        value: "15000"
+      - key: PG_MIGRATION_STATEMENT_TIMEOUT_MS
+        value: "60000"
       - key: ZONATA_STRICT_AUTH
         value: "1"
       - key: ZONATA_DISABLE_DEMO_SEED

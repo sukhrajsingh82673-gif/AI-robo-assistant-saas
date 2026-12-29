@@ -14,6 +14,9 @@ Constitutional Invariant:
   HIGHLY_RESTRICTED_DATA_ROUTED_ONLY_TO_SOVEREIGN_ENDPOINTS
 """
 
+
+__deprecated__ = True
+__canonical_replacement__ = "core.ports.llm"
 import time
 import logging
 from typing import Dict, Any, Optional, List, Tuple

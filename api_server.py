@@ -1356,27 +1356,9 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             self._internal_tick()
             return
 
-        # ZONATA Agent Factory (public health & readiness only; all other AF routes require verified auth_context)
-        if path in ("/api/v8/agent-factory/health", "/api/v8/agent-factory/ready"):
-            from agent_factory.api.routes import AgentFactoryRouter
-            status, data, resp_headers = AgentFactoryRouter(initialize_schema=False).dispatch("GET", path, dict(self.headers), b"", None)
-            self._send_json(data, status=status, headers=resp_headers)
-            return
-
-        # Standard Health & Liveness Endpoints (Public)
-        if path == "/readyz":
-            from core.baseline.health import check_readiness
-            from core.free_tier_guard import check_free_tier
-            code, payload = check_readiness()
-            if isinstance(payload, dict):
-                payload["free_tier"] = check_free_tier()
-            self._send_json(payload, status=code)
-            return
-
-        if path in ("/health", "/healthz", "/livez", "/api/v1/health"):
-            from core.baseline.health import check_liveness
-            code, payload = check_liveness()
-            self._send_json(payload, status=code)
+        # Extracted public health & readiness routes (core/api/routes/health.py)
+        from core.api.routes.health import dispatch_public_health_get
+        if dispatch_public_health_get(self, path):
             return
             # Authoritative Merkle ledger integrity check — derived honestly from ledger verifier
             try:
@@ -2557,6 +2539,33 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 self._send_json({"grants": grants_out})
             return
 
+        elif path == "/api/missions/durable":
+            from core.work.missions import durable_mission_coordinator
+            from core.ports.workflow import resolve_workflow_provider
+            wf_probe = resolve_workflow_provider().probe()
+            missions = [m.to_dict() for m in durable_mission_coordinator.list_missions(tenant_id=tenant_id, company_id=company_id)]
+            self._send_json({
+                "missions": missions,
+                "workflow_engine": wf_probe.to_dict() if hasattr(wf_probe, "to_dict") else {"status": str(wf_probe.status)},
+            })
+            return
+
+        elif path.startswith("/api/missions/durable/"):
+            from core.work.missions import durable_mission_coordinator
+            mid = path.strip("/").split("/")[3]
+            rec = durable_mission_coordinator.get_mission(mid, tenant_id=tenant_id)
+            if not rec or (company_id and rec.company_id and rec.company_id != company_id):
+                self._send_json({"success": False, "code": "MISSION_NOT_FOUND", "error": f"Durable mission '{mid}' not found."}, status=404)
+                return
+            steps = durable_mission_coordinator.get_steps(mid, tenant_id=tenant_id)
+            lease = durable_mission_coordinator.get_lease(mid, tenant_id=tenant_id)
+            self._send_json({
+                "mission": rec.to_dict(),
+                "steps": steps,
+                "lease": lease.to_dict() if lease else None,
+            })
+            return
+
         elif path == "/api/missions":
             missions_list = []
             for c in get_portfolio(tenant_id).list_companies():
@@ -2580,13 +2589,32 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         elif path == "/api/approvals":
-            approvals = ApprovalPipeline.list_approvals(tenant_id)
-            self._send_json({"approvals": approvals})
+            from core.authority.approvals import approvals_manager
+            governed = approvals_manager.list_approvals(tenant_id, company_id=company_id)
+            legacy = ApprovalPipeline.list_approvals(tenant_id)
+            for item in legacy:
+                item.setdefault("kind", "legacy")
+            self._send_json({"approvals": governed + legacy, "governed": governed, "legacy": legacy})
+            return
+
+        elif path == "/api/authority/permissions":
+            from core.authority.autonomy_ladder_v2 import action_autonomy_registry
+            policies = action_autonomy_registry.list_policies(tenant_id, company_id)
+            self._send_json({"policies": policies, "company_id": company_id})
             return
 
         elif path == "/api/knowledge":
+            from core.authority.autonomy_ladder_v2 import action_autonomy_registry
             companies = get_portfolio(tenant_id).list_companies()
-            cid = companies[0].company_id if companies else ""
+            cid = company_id or (companies[0].company_id if companies else "")
+            if cid and action_autonomy_registry.is_action_off(tenant_id, cid, "READ_INTERNAL"):
+                self._send_json({
+                    "success": False,
+                    "code": "GATEWAY_DENIED:ACTION_TYPE_OFF",
+                    "rule": "ACTION_TYPE_OFF",
+                    "error": "Action type 'READ_INTERNAL' is switched OFF by the owner.",
+                }, status=403)
+                return
             facts = CoreKnowledgeGraph.query_facts(tenant_id, cid)
             baseline = CoreKnowledgeGraph.get_company_baseline(tenant_id, cid)
             self._send_json({"baseline": baseline, "facts": facts})
@@ -5982,8 +6010,16 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             if path == "/api/v1/neon/ai/chat":
                 messages = req_data.get("messages", [])
                 model = req_data.get("model", "gpt-5-mini")
-                res = neon_ai_gateway.chat_completion(messages, model=model)
-                self._send_json(res, status=200 if res.get("success") else 400)
+                res = neon_ai_gateway.chat_completion(
+                    messages,
+                    model=model,
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    mission_id=str(req_data.get("mission_id")).strip() if req_data.get("mission_id") else None,
+                )
+                code = str(res.get("code") or "")
+                sc = 200 if res.get("success") else (403 if code in ("DATA_CLASS_POLICY_BLOCKED", "FREE_ONLY_POLICY_BLOCKED") else (402 if code == "MISSION_BUDGET_EXCEEDED" else 400))
+                self._send_json(res, status=sc)
                 return
 
         if path.startswith("/api/v8/agent-factory/"):
@@ -6684,13 +6720,344 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             })
             return
 
+        elif path == "/api/authority/permissions":
+            from core.authority.autonomy_ladder_v2 import action_autonomy_registry
+            from core.authority.types import Rule15Violation
+            _role_up = str((auth_context or {}).get("role") or "").upper()
+            _ptype_raw = str((auth_context or {}).get("principal_type") or "HUMAN").upper()
+            if _ptype_raw in ("AGENT", "AI_EMPLOYEE", "MODEL") or _role_up != "OWNER":
+                self._send_json({
+                    "success": False,
+                    "code": "OWNER_ONLY_PERMISSIONS",
+                    "error": "Only the workspace Owner may change action permission levels or daily limits.",
+                }, status=403)
+                return
+            try:
+                pol = action_autonomy_registry.set_policy(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    action_class=str(req_data.get("action_class") or ""),
+                    mode=str(req_data.get("mode") or "ASK_OWNER"),
+                    daily_limit=req_data.get("daily_limit"),
+                    enabled=bool(req_data.get("enabled", True)),
+                    actor_id=str((auth_context or {}).get("user_id") or ""),
+                    actor_type="OWNER",
+                )
+                self._send_json({"success": True, "policy": pol}, status=200)
+            except Rule15Violation as exc:
+                self._send_json({"success": False, "code": "RULE_15_VIOLATION", "error": str(exc)}, status=403)
+            except ValueError as exc:
+                self._send_json({"success": False, "code": "PERMISSION_INVALID", "error": str(exc)}, status=400)
+            return
+
+        elif path == "/api/agent/email/draft":
+            import hashlib as _hl
+            from core.authority.approvals import approvals_manager
+            from core.authority.autonomy_ladder_v2 import action_autonomy_registry
+            for _draft_cls in ("DRAFT", "CREATE_DOCUMENT"):
+                if action_autonomy_registry.is_action_off(tenant_id, company_id, _draft_cls):
+                    self._send_json({
+                        "success": False,
+                        "code": "GATEWAY_DENIED:ACTION_TYPE_OFF",
+                        "rule": "ACTION_TYPE_OFF",
+                        "error": f"Action type '{_draft_cls}' is switched OFF by the owner.",
+                        "emails_sent": 0,
+                    }, status=403)
+                    return
+            to_raw = req_data.get("to") or []
+            to_list = [str(x).strip() for x in (to_raw if isinstance(to_raw, list) else [to_raw]) if str(x).strip()]
+            subject = str(req_data.get("subject") or "").strip()
+            body_text = str(req_data.get("body") or "")
+            from_addr = str(req_data.get("from_addr") or "").strip()
+            if not to_list or not subject:
+                self._send_json({"success": False, "code": "INVALID_EMAIL_DRAFT", "error": "Recipient 'to' and 'subject' are required."}, status=400)
+                return
+            body_sha = _hl.sha256(body_text.encode("utf-8")).hexdigest()
+            req_actor = str((auth_context or {}).get("user_id") or (auth_context or {}).get("agent_id") or "agent")
+            resource = f"email:{','.join(to_list)}"
+            payload_bound = {"to": to_list, "subject": subject, "body_sha256": body_sha}
+            appr = approvals_manager.create_approval_request(
+                tenant_id=tenant_id,
+                company_id=company_id,
+                action_id=f"act_email_{uuid.uuid4().hex[:12]}",
+                action_class="SEND_EXTERNAL_MESSAGE",
+                payload=payload_bound,
+                requester_id=req_actor,
+                maker_id=req_actor,
+                approver_role="OWNER",
+                resource=resource,
+            )
+            draft_id = f"drf_{uuid.uuid4().hex[:14]}"
+            now_ts = time.time()
+            with db.get_connection() as conn:
+                if not db.is_postgresql():
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS email_drafts (
+                            draft_id TEXT PRIMARY KEY,
+                            tenant_id TEXT NOT NULL,
+                            company_id TEXT NOT NULL,
+                            approval_id TEXT NOT NULL,
+                            requester_id TEXT NOT NULL,
+                            to_json TEXT NOT NULL,
+                            subject TEXT NOT NULL,
+                            body TEXT NOT NULL,
+                            body_sha256 TEXT NOT NULL,
+                            from_addr TEXT NOT NULL DEFAULT '',
+                            status TEXT NOT NULL DEFAULT 'DRAFT',
+                            message_id TEXT,
+                            sent_at DOUBLE PRECISION,
+                            created_at DOUBLE PRECISION NOT NULL
+                        )
+                    """)
+                conn.execute(
+                    """
+                    INSERT INTO email_drafts (
+                        draft_id, tenant_id, company_id, approval_id, requester_id,
+                        to_json, subject, body, body_sha256, from_addr, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?)
+                    """,
+                    (
+                        draft_id, tenant_id, company_id, appr["approval_id"], req_actor,
+                        json.dumps(to_list), subject, body_text, body_sha, from_addr, now_ts,
+                    ),
+                )
+                conn.commit()
+            self._send_json({
+                "success": True,
+                "draft_id": draft_id,
+                "approval_id": appr["approval_id"],
+                "status": "DRAFT",
+                "resource": resource,
+                "summary_what": appr.get("summary_what"),
+                "summary_to_whom": appr.get("summary_to_whom"),
+                "summary_amount_minor_units": appr.get("summary_amount_minor_units"),
+                "summary_currency": appr.get("summary_currency"),
+                "emails_sent": 0,
+            }, status=201)
+            return
+
+        elif path == "/api/agent/email/send":
+            from core.action_gateway import ActionGatewayRejection
+            from core.tools.builtins.email_tools import EmailSendInput, EmailSendTool
+            draft_id = str(req_data.get("draft_id") or "").strip()
+            if not draft_id:
+                self._send_json({"success": False, "code": "MISSING_DRAFT_ID", "error": "draft_id is required."}, status=400)
+                return
+            with db.get_connection() as conn:
+                if not db.is_postgresql():
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS email_drafts (
+                            draft_id TEXT PRIMARY KEY,
+                            tenant_id TEXT NOT NULL,
+                            company_id TEXT NOT NULL,
+                            approval_id TEXT NOT NULL,
+                            requester_id TEXT NOT NULL,
+                            to_json TEXT NOT NULL,
+                            subject TEXT NOT NULL,
+                            body TEXT NOT NULL,
+                            body_sha256 TEXT NOT NULL,
+                            from_addr TEXT NOT NULL DEFAULT '',
+                            status TEXT NOT NULL DEFAULT 'DRAFT',
+                            message_id TEXT,
+                            sent_at DOUBLE PRECISION,
+                            created_at DOUBLE PRECISION NOT NULL
+                        )
+                    """)
+                row = conn.execute(
+                    """
+                    SELECT to_json, subject, body, from_addr, status
+                    FROM email_drafts
+                    WHERE draft_id = ? AND tenant_id = ? AND company_id = ?
+                    """,
+                    (draft_id, tenant_id, company_id),
+                ).fetchone()
+                if not row:
+                    self._send_json({"success": False, "code": "DRAFT_NOT_FOUND", "error": "Email draft not found in this tenant."}, status=404)
+                    return
+                if str(row[4]).upper() in ("SENT", "SENDING"):
+                    self._send_json({"success": False, "code": "DRAFT_ALREADY_SENT", "error": "Email draft was already sent or is sending."}, status=409)
+                    return
+                _claim = conn.execute(
+                    """
+                    UPDATE email_drafts
+                    SET status = 'SENDING'
+                    WHERE draft_id = ? AND tenant_id = ? AND company_id = ? AND status = 'DRAFT'
+                    """,
+                    (draft_id, tenant_id, company_id),
+                )
+                conn.commit()
+                if (_claim.rowcount or 0) != 1:
+                    self._send_json({"success": False, "code": "DRAFT_ALREADY_SENT", "error": "Email draft was already claimed for sending."}, status=409)
+                    return
+            to_list = json.loads(row[0] or "[]")
+            subject = str(row[1] or "")
+            body_text = str(row[2] or "")
+            from_addr = str(row[3] or "") or None
+            actor_id = str((auth_context or {}).get("user_id") or (auth_context or {}).get("agent_id") or "agent")
+            tool = EmailSendTool()
+            try:
+                out = tool.execute(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    principal_id=actor_id,
+                    args=EmailSendInput(
+                        to=to_list,
+                        subject=subject,
+                        body=body_text,
+                        from_addr=from_addr,
+                        approval_id=req_data.get("approval_id"),
+                        grant_id=req_data.get("grant_id"),
+                    ),
+                    idempotency_key=f"email-draft-{draft_id}",
+                )
+            except ActionGatewayRejection as exc:
+                with db.get_connection() as conn:
+                    conn.execute(
+                        "UPDATE email_drafts SET status = 'DRAFT' WHERE draft_id = ? AND tenant_id = ? AND company_id = ? AND status = 'SENDING'",
+                        (draft_id, tenant_id, company_id),
+                    )
+                    conn.commit()
+                self._send_json({
+                    "success": False,
+                    "code": f"GATEWAY_DENIED:{exc.rule}",
+                    "rule": exc.rule,
+                    "error": exc.message,
+                    "emails_sent": 0,
+                }, status=403)
+                return
+            except Exception:
+                with db.get_connection() as conn:
+                    conn.execute(
+                        "UPDATE email_drafts SET status = 'DRAFT' WHERE draft_id = ? AND tenant_id = ? AND company_id = ? AND status = 'SENDING'",
+                        (draft_id, tenant_id, company_id),
+                    )
+                    conn.commit()
+                raise
+            with db.get_connection() as conn:
+                conn.execute(
+                    "UPDATE email_drafts SET status = 'SENT', message_id = ?, sent_at = ? WHERE draft_id = ? AND tenant_id = ? AND company_id = ?",
+                    (out.message_id, time.time(), draft_id, tenant_id, company_id),
+                )
+                conn.commit()
+            self._send_json({
+                "success": True,
+                "draft_id": draft_id,
+                "status": out.status,
+                "provider": out.provider,
+                "message_id": out.message_id,
+                "to": out.to,
+                "subject": out.subject,
+                "emails_sent": 1,
+            }, status=200)
+            return
+
+        elif path == "/api/missions/durable":
+            from core.action_gateway import ActionGatewayRejection
+            from core.work.mission_runner import durable_mission_runner
+            to_raw = req_data.get("to") or []
+            to_list = [str(x).strip() for x in (to_raw if isinstance(to_raw, list) else [to_raw]) if str(x).strip()]
+            objective = str(req_data.get("objective") or "").strip()
+            subject = str(req_data.get("subject") or objective).strip()
+            body_text = str(req_data.get("body") or "")
+            if not objective or not to_list:
+                self._send_json({
+                    "success": False,
+                    "code": "INVALID_MISSION",
+                    "error": "'objective' and at least one recipient in 'to' are required.",
+                }, status=400)
+                return
+            req_actor = str((auth_context or {}).get("user_id") or (auth_context or {}).get("agent_id") or "agent")
+            crash_pt = req_data.get("crash_after_point") if os.environ.get("ZONATA_TEST_MODE") == "1" else None
+            _ttl_override = float(req_data.get("lease_ttl_seconds") or 60.0) if os.environ.get("ZONATA_TEST_MODE") == "1" else 60.0
+            try:
+                res = durable_mission_runner.start_mission(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    objective=objective,
+                    requester_id=req_actor,
+                    owner_id=str(req_data.get("owner_id") or req_actor),
+                    to_list=to_list,
+                    subject=subject,
+                    body=body_text,
+                    budget_minor=int(req_data.get("budget_minor") or 0),
+                    use_adk_team=bool(req_data.get("use_adk_team", False)),
+                    mission_id=str(req_data.get("mission_id")).strip() if req_data.get("mission_id") else None,
+                    lease_ttl_seconds=_ttl_override,
+                    crash_after_point=int(crash_pt) if crash_pt is not None else None,
+                )
+            except ActionGatewayRejection as exc:
+                self._send_json({
+                    "success": False,
+                    "code": f"GATEWAY_DENIED:{exc.rule}",
+                    "rule": exc.rule,
+                    "error": exc.message,
+                }, status=403)
+                return
+            _m_state = str(res.get("execution_state") or "").upper()
+            _p_state = str(res.get("policy_state") or "").upper()
+            if _m_state == "NOT_CONFIGURED":
+                self._send_json({"success": False, "code": "NOT_CONFIGURED", "error": res.get("error_message"), "mission": res}, status=503)
+                return
+            if _m_state == "NOT_IMPLEMENTED":
+                self._send_json({"success": False, "code": "NOT_IMPLEMENTED", "error": res.get("error_message"), "mission": res}, status=501)
+                return
+            if _m_state == "FAILED" and _p_state == "MISSION_BUDGET_EXCEEDED":
+                self._send_json({"success": False, "code": _p_state, "error": res.get("error_message"), "mission": res}, status=402)
+                return
+            if _m_state == "FAILED" and _p_state in ("DATA_CLASS_POLICY_BLOCKED", "FREE_ONLY_POLICY_BLOCKED"):
+                self._send_json({"success": False, "code": _p_state, "error": res.get("error_message"), "mission": res}, status=403)
+                return
+            self._send_json({"success": True, "mission": res}, status=201)
+            return
+
+        elif path.startswith("/api/missions/durable/") and path.endswith("/resume"):
+            from core.action_gateway import ActionGatewayRejection
+            from core.work.mission_runner import durable_mission_runner
+            mid = path.strip("/").split("/")[3]
+            crash_pt = req_data.get("crash_after_point") if os.environ.get("ZONATA_TEST_MODE") == "1" else None
+            _ttl_override = float(req_data.get("lease_ttl_seconds") or 60.0) if os.environ.get("ZONATA_TEST_MODE") == "1" else 60.0
+            try:
+                res = durable_mission_runner.advance_mission(
+                    mission_id=mid,
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    approval_id=req_data.get("approval_id"),
+                    grant_id=req_data.get("grant_id"),
+                    lease_ttl_seconds=_ttl_override,
+                    crash_after_point=int(crash_pt) if crash_pt is not None else None,
+                )
+            except KeyError as exc:
+                self._send_json({"success": False, "code": "MISSION_NOT_FOUND", "error": str(exc)}, status=404)
+                return
+            except ActionGatewayRejection as exc:
+                self._send_json({
+                    "success": False,
+                    "code": f"GATEWAY_DENIED:{exc.rule}",
+                    "rule": exc.rule,
+                    "error": exc.message,
+                }, status=403)
+                return
+            status_code = 409 if res.get("lease_conflict") else 200
+            self._send_json({"success": not res.get("lease_conflict"), "mission": res}, status=status_code)
+            return
+
+        elif path.startswith("/api/missions/durable/") and path.endswith("/cancel"):
+            from core.work.mission_runner import durable_mission_runner
+            from core.work.dbos_engine import dbos_workflow_engine
+            mid = path.strip("/").split("/")[3]
+            reason = str(req_data.get("reason") or "Cancelled by owner")
+            res = durable_mission_runner.cancel_mission(mid, tenant_id=tenant_id, reason=reason)
+            if not res:
+                self._send_json({"success": False, "code": "MISSION_NOT_FOUND", "error": f"Durable mission '{mid}' not found."}, status=404)
+                return
+            if res.get("workflow_id") and dbos_workflow_engine.is_live_pg_ready():
+                dbos_workflow_engine.cancel(str(res["workflow_id"]), reason=reason)
+            self._send_json({"success": True, "mission": res}, status=200)
+            return
+
         elif path == "/api/approvals":
-            desc = req_data.get("action_desc", "Automated system operation")
-            reason = req_data.get("reason", "Required operational step")
-            risk = req_data.get("risk_level", "MEDIUM")
-            consequence = req_data.get("consequence", "Production state change")
             companies = get_portfolio(tenant_id).list_companies()
-            cid = req_data.get("company_id") or (companies[0].company_id if companies else "")
+            cid = company_id or (companies[0].company_id if companies else "")
             if not cid or not get_portfolio(tenant_id).get_company(cid):
                 self._send_json({
                     "error": "No company is onboarded for this tenant",
@@ -6699,10 +7066,44 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 }, status=409)
                 return
 
+            # Governed ActionGateway approval request (creates action_approvals record bound to payload SHA-256)
+            if req_data.get("action_class"):
+                from core.authority.approvals import approvals_manager
+                req_actor = str((auth_context or {}).get("user_id") or (auth_context or {}).get("agent_id") or "unknown")
+                action_class = str(req_data.get("action_class") or "").strip().upper()
+                payload = req_data.get("payload") if isinstance(req_data.get("payload"), dict) else {}
+                resource = str(req_data.get("resource") or "").strip() or None
+                ttl = float(req_data.get("expires_in_seconds") or 3600.0)
+                if ttl <= 0 or ttl > 86400.0 * 30:
+                    self._send_json({"success": False, "code": "INVALID_TTL", "error": "expires_in_seconds must be between 1 and 2592000."}, status=400)
+                    return
+                approver_role = str(req_data.get("approver_role") or "OWNER").upper()
+                if action_class in ("COMMIT_SPEND", "POST_LEDGER", "CHANGE_PERMISSION", "DELETE_DATA", "LEGAL_COMMITMENT"):
+                    approver_role = "OWNER"
+                action_id = str(req_data.get("action_id") or f"act_{uuid.uuid4().hex[:12]}")
+                req = approvals_manager.create_approval_request(
+                    tenant_id=tenant_id,
+                    company_id=cid,
+                    action_id=action_id,
+                    action_class=action_class,
+                    payload=payload,
+                    requester_id=req_actor,
+                    maker_id=req_actor,
+                    approver_role=approver_role,
+                    expires_in_seconds=ttl,
+                    resource=resource,
+                )
+                self._send_json({"success": True, "kind": "governed", "request_id": req["approval_id"], **req}, status=201)
+                return
+
+            desc = req_data.get("action_desc", "Automated system operation")
+            reason = req_data.get("reason", "Required operational step")
+            risk = req_data.get("risk_level", "MEDIUM")
+            consequence = req_data.get("consequence", "Production state change")
             req = ApprovalPipeline.create_request(
                 tenant_id=tenant_id,
                 company_id=cid,
-                agent_id="agent_requester",
+                agent_id=str((auth_context or {}).get("user_id") or "agent_requester"),
                 action_desc=desc,
                 reason=reason,
                 risk_level=risk,
@@ -6716,10 +7117,117 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                 return
             parts = path.strip("/").split("/")
             req_id = parts[2]
-            approved = req_data.get("approved", True)
+            raw_dec = str(req_data.get("decision") or "").upper()
+            if raw_dec in ("APPROVE", "APPROVED"):
+                approved = True
+            elif raw_dec in ("DENY", "DENIED", "REJECT", "REJECTED", "CANCEL", "CANCELLED"):
+                approved = False
+            else:
+                approved = bool(req_data.get("approved", True))
+
+            user_id = str((auth_context or {}).get("user_id") or "")
+            role = str((auth_context or {}).get("role") or "").upper()
+            ptype_raw = str((auth_context or {}).get("principal_type") or "HUMAN").upper()
+            if role in ("AGENT", "AI_EMPLOYEE", "MODEL", "EXTERNAL_AGENT", "WORKER") or ptype_raw in ("AGENT", "AI_EMPLOYEE", "MODEL"):
+                self._send_json({
+                    "success": False,
+                    "code": "RULE_15_VIOLATION",
+                    "error": "AI agents and governed principals cannot decide approvals or issue grants.",
+                }, status=403)
+                return
+
+            # Unified governed approvals (action_approvals) -> automatically issue short-lived single-use grant on APPROVE
+            if req_id.startswith("appr_"):
+                from core.authority.approvals import approvals_manager
+                from core.authority.grants import authority_gateway
+                from core.authority.types import AIApprovalError, SelfApprovalError
+
+                existing = approvals_manager.get_approval(req_id, tenant_id, company_id=company_id)
+                if not existing:
+                    self._send_json({"success": False, "code": "APPROVAL_NOT_FOUND", "error": f"Approval '{req_id}' not found."}, status=404)
+                    return
+                cid_eff = existing["company_id"]
+                try:
+                    if raw_dec in ("CANCEL", "CANCELLED"):
+                        dec = approvals_manager.cancel(
+                            req_id, tenant_id, cid_eff, actor_id=user_id,
+                            reason=str(req_data.get("reason") or "Cancelled by owner"),
+                        )
+                        self._send_json({"success": True, "kind": "governed", **dec})
+                        return
+                    if not approved:
+                        dec = approvals_manager.reject(
+                            req_id, tenant_id, cid_eff, actor_id=user_id,
+                            reason=str(req_data.get("reason") or "Declined by owner"),
+                        )
+                        self._send_json({"success": True, "kind": "governed", **dec})
+                        return
+
+                    if existing.get("status") != "PENDING":
+                        self._send_json({
+                            "success": False,
+                            "code": "APPROVAL_NOT_PENDING",
+                            "error": f"Approval '{req_id}' is already '{existing.get('status')}' and cannot be re-decided.",
+                        }, status=409)
+                        return
+                    approver_type = "OWNER" if role == "OWNER" else "HUMAN"
+                    dec = approvals_manager.approve(
+                        req_id, tenant_id, cid_eff,
+                        approver_id=user_id,
+                        approver_type=approver_type,
+                        approver_role=role,
+                        decision_reason=str(req_data.get("reason") or "Approved by owner"),
+                    )
+                    resp_body: Dict[str, Any] = {"success": True, "kind": "governed", **dec}
+                    if dec.get("status") == "APPROVED" and existing.get("status") == "PENDING" and dec.get("resource"):
+                        grant_ttl = float(req_data.get("grant_ttl_seconds") or 300.0)
+                        if grant_ttl <= 0 or grant_ttl > 3600.0:
+                            grant_ttl = 300.0
+                        grant = authority_gateway.issue_grant(
+                            tenant_id=tenant_id,
+                            identity_id=str(dec["requester_id"]),
+                            operation=str(dec["action_class"]),
+                            resource=str(dec["resource"]),
+                            granted_by=user_id,
+                            granted_by_type=approver_type,
+                            ttl_seconds=grant_ttl,
+                            single_use=True,
+                            metadata={"approval_id": req_id},
+                        )
+                        resp_body["grant_id"] = grant.grant_id
+                        resp_body["grant_expires_at"] = grant.expires_at
+                    # Wake up any suspended DBOS durable mission workflow waiting on this approval
+                    try:
+                        from core.work.missions import durable_mission_coordinator
+                        from core.work.dbos_engine import dbos_workflow_engine
+                        linked_msn = durable_mission_coordinator.get_mission_by_approval(req_id, tenant_id=tenant_id)
+                        if linked_msn:
+                            resp_body["mission_id"] = linked_msn.mission_id
+                            if linked_msn.workflow_id and dbos_workflow_engine.is_live_pg_ready():
+                                signalled = dbos_workflow_engine.send_signal(
+                                    linked_msn.workflow_id,
+                                    "approval",
+                                    {
+                                        "decision": "APPROVE",
+                                        "approval_id": req_id,
+                                        "grant_id": resp_body.get("grant_id"),
+                                    },
+                                )
+                                resp_body["dbos_signalled"] = signalled
+                    except Exception:
+                        pass
+                    self._send_json(resp_body, status=200)
+                    return
+                except (SelfApprovalError, AIApprovalError) as exc:
+                    self._send_json({"success": False, "code": "APPROVAL_FORBIDDEN", "error": str(exc)}, status=403)
+                    return
+                except ValueError as exc:
+                    self._send_json({"success": False, "code": "APPROVAL_INVALID", "error": str(exc)}, status=400)
+                    return
+
             user = {
-                "user_id": (auth_context or {}).get("user_id"),
-                "role": (auth_context or {}).get("role"),
+                "user_id": user_id,
+                "role": role,
             }
             res = ApprovalPipeline.decide_request(
                 tenant_id=tenant_id,
@@ -11953,21 +12461,67 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
             success_url = req_data.get("success_url") or f"{base}/?billing=success"
             cancel_url = req_data.get("cancel_url") or f"{base}/?billing=cancelled"
 
+            # Derive caller principal strictly from verified auth_context (never req_data)
+            _role_up = str((auth_context or {}).get("role") or "").upper()
+            _ptype_raw = str((auth_context or {}).get("principal_type") or "").upper()
+            if _ptype_raw in ("AGENT", "AI_EMPLOYEE", "MODEL") or _role_up in ("AGENT", "AI_EMPLOYEE", "MODEL"):
+                _bill_ptype = _ptype_raw if _ptype_raw in ("AGENT", "AI_EMPLOYEE", "MODEL") else _role_up
+            elif _role_up == "OWNER":
+                _bill_ptype = "OWNER"
+            else:
+                self._send_json({
+                    "success": False,
+                    "error": "Only the workspace Owner can complete payments.",
+                    "code": "OWNER_ONLY_BILLING",
+                    "detail": "Ask your workspace Owner to complete checkout or upgrade the plan.",
+                }, status=403)
+                return
+            _bill_pid = str((auth_context or {}).get("user_id") or (auth_context or {}).get("agent_id") or "")
+            _bill_approval = req_data.get("approval_id")
+            _bill_grant = req_data.get("grant_id")
+            _cust_approval = req_data.get("customer_approval_id") or _bill_approval
+            _cust_grant = req_data.get("customer_grant_id") or _bill_grant
+            _bill_cid = company_id or ""
+
             if provider == "stripe":
-                cust = saas_billing_engine.stripe.create_customer(
-                    tenant_id=tenant_id,
-                    email=req_data.get("email") or f"{tenant_id}@example.com",
-                    company_name=req_data.get("company_name") or "Enterprise",
-                )
-                if not cust.get("success"):
+                # Never trust customer_id from the browser; always use the one stored for this tenant.
+                stored_customer_id = saas_billing_engine.get_provider_customer_id(tenant_id, "stripe")
+                supplied_customer_id = str(req_data.get("customer_id") or "").strip()
+                if supplied_customer_id and supplied_customer_id != (stored_customer_id or ""):
                     self._send_json({
-                        "error": "Stripe is not available",
-                        "code": cust.get("code", "PROVIDER_ERROR"),
-                        "provider": "stripe",
-                        "detail": cust.get("detail"),
-                        "required_env": cust.get("required_env", []),
-                    }, status=503)
+                        "success": False,
+                        "error": "Cannot override billing customer_id from request.",
+                        "code": "CUSTOMER_ID_OVERRIDE_FORBIDDEN",
+                        "detail": "Billing customer identity is bound server-side to this tenant.",
+                    }, status=403)
                     return
+                if stored_customer_id:
+                    cust = {"success": True, "stripe_customer_id": stored_customer_id}
+                else:
+                    cust = saas_billing_engine.stripe.create_customer(
+                        tenant_id=tenant_id,
+                        email=req_data.get("email") or f"{tenant_id}@example.com",
+                        company_name=req_data.get("company_name") or "Enterprise",
+                        company_id=_bill_cid,
+                        principal_id=_bill_pid or "unknown",
+                        principal_type=_bill_ptype,
+                        approval_id=_cust_approval,
+                        grant_id=_cust_grant,
+                    )
+                    if not cust.get("success"):
+                        _st = 403 if str(cust.get("code") or "").startswith("GATEWAY_DENIED") else 503
+                        self._send_json({
+                            "error": "Stripe is not available" if _st == 503 else "Action denied by governance gateway",
+                            "code": cust.get("code", "PROVIDER_ERROR"),
+                            "provider": "stripe",
+                            "detail": cust.get("detail"),
+                            "required_env": cust.get("required_env", []),
+                        }, status=_st)
+                        return
+                    if cust.get("stripe_customer_id"):
+                        saas_billing_engine.set_provider_customer_id(
+                            tenant_id, str(cust["stripe_customer_id"]), "stripe"
+                        )
                 session = saas_billing_engine.stripe.create_checkout_session(
                     tenant_id=tenant_id,
                     customer_id=cust.get("stripe_customer_id"),
@@ -11975,15 +12529,21 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     tier=tier.value,
                     success_url=success_url,
                     cancel_url=cancel_url,
+                    company_id=_bill_cid,
+                    principal_id=_bill_pid or "unknown",
+                    principal_type=_bill_ptype,
+                    approval_id=_bill_approval,
+                    grant_id=_bill_grant,
                 )
                 if not session.get("success"):
+                    _st = 403 if str(session.get("code") or "").startswith("GATEWAY_DENIED") else 503
                     self._send_json({
-                        "error": "Stripe checkout could not be created",
+                        "error": "Stripe checkout could not be created" if _st == 503 else "Action denied by governance gateway",
                         "code": session.get("code", "PROVIDER_ERROR"),
                         "provider": "stripe",
                         "detail": session.get("detail"),
                         "required_env": session.get("required_env", []),
-                    }, status=503)
+                    }, status=_st)
                     return
                 self._send_json({
                     "success": True,
@@ -12000,15 +12560,21 @@ class RoboAssistantRequestHandler(http.server.SimpleHTTPRequestHandler):
                     amount_inr=plan.monthly_price_usd * 85.0,
                     tenant_id=tenant_id,
                     receipt=f"rcpt_{tenant_id}"[:40],
+                    company_id=_bill_cid,
+                    principal_id=_bill_pid or "unknown",
+                    principal_type=_bill_ptype,
+                    approval_id=_bill_approval,
+                    grant_id=_bill_grant,
                 )
                 if not order.get("success"):
+                    _st = 403 if str(order.get("code") or "").startswith("GATEWAY_DENIED") else 503
                     self._send_json({
-                        "error": "Razorpay is not available",
+                        "error": "Razorpay is not available" if _st == 503 else "Action denied by governance gateway",
                         "code": order.get("code", "PROVIDER_ERROR"),
                         "provider": "razorpay",
                         "detail": order.get("detail"),
                         "required_env": order.get("required_env", []),
-                    }, status=503)
+                    }, status=_st)
                     return
                 self._send_json({
                     "success": True,
@@ -12569,22 +13135,35 @@ def run_server(port=8080):
     db.verify_readiness()
     from core.database_engine import engine
     engine.verify_readiness()
-    # Apply all pending PostgreSQL migrations in order under an advisory lock before serving.
+    # Apply pending PostgreSQL migrations in a bounded startup window unless a
+    # dedicated release step owns migrations (ZONATA_SKIP_STARTUP_MIGRATIONS=1).
     if db.dialect == DatabaseDialect.POSTGRESQL:
-        try:
-            from migrations.pg_runner import apply_pending_migrations
-            _mig_res = apply_pending_migrations()
+        if os.environ.get("ZONATA_SKIP_STARTUP_MIGRATIONS", "0") == "1":
             print(
-                f"[*] PG migrations: status={_mig_res.get('status')} "
-                f"applied={_mig_res.get('applied_count')}/{_mig_res.get('total_count')} "
-                f"newly_applied={len(_mig_res.get('newly_applied') or [])} "
-                f"pending={len(_mig_res.get('pending') or [])}",
+                "[*] PG startup migrations skipped (ZONATA_SKIP_STARTUP_MIGRATIONS=1); "
+                "expecting release step 'python3 -m migrations.pg_runner'",
                 flush=True,
             )
-            if _mig_res.get("error"):
-                print(f"[!] PG migration warning: {_mig_res['error']}", flush=True)
-        except Exception as exc:
-            print(f"[!] PG migration runner warning: {type(exc).__name__}: {exc}", flush=True)
+        else:
+            try:
+                from migrations.pg_runner import apply_pending_migrations
+                _deadline_raw = (os.environ.get("ZONATA_STARTUP_MIGRATION_TIMEOUT_SEC") or "30").strip()
+                try:
+                    _mig_deadline = float(_deadline_raw) if float(_deadline_raw) > 0 else 30.0
+                except ValueError:
+                    _mig_deadline = 30.0
+                _mig_res = apply_pending_migrations(deadline_sec=_mig_deadline)
+                print(
+                    f"[*] PG migrations: status={_mig_res.get('status')} "
+                    f"applied={_mig_res.get('applied_count')}/{_mig_res.get('total_count')} "
+                    f"newly_applied={len(_mig_res.get('newly_applied') or [])} "
+                    f"pending={len(_mig_res.get('pending') or [])}",
+                    flush=True,
+                )
+                if _mig_res.get("error"):
+                    print(f"[!] PG migration warning: {_mig_res['error']}", flush=True)
+            except Exception as exc:
+                print(f"[!] PG migration runner warning: {type(exc).__name__}: {exc}", flush=True)
     try:
         db._init_db()
     except Exception as exc:
@@ -12705,6 +13284,17 @@ def run_server(port=8080):
     except Exception:
         pass
 
+    # Start durable mission auto-resume / crash-recovery worker & DBOS (when PG16 + dbos configured)
+    try:
+        from core.work.mission_runner import durable_mission_runner
+        from core.work.dbos_engine import dbos_workflow_engine
+        if dbos_workflow_engine.is_live_pg_ready():
+            dbos_workflow_engine._ensure_launched()
+        durable_mission_runner.start_background_worker(interval_seconds=0.5)
+        print("[*] Durable Mission auto-resume worker ACTIVE", flush=True)
+    except Exception as _msn_exc:
+        print(f"[!] Durable Mission worker startup warning: {_msn_exc}", flush=True)
+
     try:
         with ThreadedHTTPServer(("", port), RoboAssistantRequestHandler) as httpd:
             if use_tls and ssl_context:
@@ -12713,6 +13303,11 @@ def run_server(port=8080):
             print(f"[*] Company OS 1.0 ready at {proto_name}://localhost:{port} (Threaded Concurrency Enabled)", flush=True)
             httpd.serve_forever()
     finally:
+        try:
+            from core.work.mission_runner import durable_mission_runner
+            durable_mission_runner.stop_background_worker()
+        except Exception:
+            pass
         universal_automation_fabric.stop_background_worker()
         try:
             from core.coworker.runtime_supervisor import shutdown_all_supervisors

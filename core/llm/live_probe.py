@@ -97,64 +97,27 @@ def _http_infer(
     timeout: float,
     env: Dict[str, str],
 ) -> str:
-    base = _local_base(provider, env)
+    """Route live model probe strictly through ``llm_gateway.dispatch_http_completion``."""
+    from core.ports.llm import llm_gateway
+
+    base = _local_base(provider, env) or ""
+    if provider not in ("anthropic", "google", "gemini") and not base:
+        raise LiveProbeError(f"no endpoint configured for provider '{provider}'")
     try:
-        if provider == "anthropic":
-            payload = _post_json(
-                "https://api.anthropic.com/v1/messages",
-                {"x-api-key": key or "", "anthropic-version": "2023-06-01"},
-                {
-                    "model": model,
-                    "max_tokens": 8,
-                    "temperature": 0,
-                    "messages": [{"role": "user", "content": PROBE_PROMPT}],
-                },
-                timeout,
-            )
-        elif provider in ("google", "gemini"):
-            url = (
-                "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{model}:generateContent?key={key}"
-            )
-            payload = _post_json(
-                url,
-                {},
-                {
-                    "contents": [{"parts": [{"text": PROBE_PROMPT}]}],
-                    "generationConfig": {"maxOutputTokens": 8, "temperature": 0},
-                },
-                timeout,
-            )
-        else:
-            if not base:
-                raise LiveProbeError(f"no endpoint configured for provider '{provider}'")
-            root = base.rstrip("/")
-            if not root.endswith("/v1"):
-                root += "/v1"
-            headers = {"Authorization": f"Bearer {key}"} if key else {}
-            payload = _post_json(
-                f"{root}/chat/completions",
-                headers,
-                {
-                    "model": model,
-                    "max_tokens": 8,
-                    "temperature": 0,
-                    "messages": [{"role": "user", "content": PROBE_PROMPT}],
-                },
-                timeout,
-            )
-    except urllib.error.HTTPError as exc:
-        detail = ""
-        try:
-            detail = exc.read().decode("utf-8", errors="replace")
-        except Exception:
-            detail = str(exc)
-        raise LiveProbeError(f"HTTP {exc.code}: {_sanitize(detail, key)}") from None
-    except urllib.error.URLError as exc:
-        raise LiveProbeError(f"network error: {_sanitize(str(exc.reason), key)}") from None
-    except TimeoutError:
-        raise LiveProbeError("timeout") from None
-    return _extract_text(provider, payload)
+        text, _usage = llm_gateway.dispatch_http_completion(
+            provider=provider,
+            model=model,
+            messages=[{"role": "user", "content": PROBE_PROMPT}],
+            api_key=key or "",
+            base_url=base,
+            max_tokens=8,
+            temperature=0.0,
+            timeout=timeout,
+            max_429_retries=0,
+        )
+        return str(text or "").strip()
+    except Exception as exc:
+        raise LiveProbeError(_sanitize(str(exc), key)) from None
 
 
 def run_live_probe(

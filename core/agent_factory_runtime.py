@@ -12,6 +12,9 @@ Constitutional Invariants:
 - TASK_SUCCESS != BUSINESS_OUTCOME
 """
 
+
+__deprecated__ = True
+__canonical_replacement__ = "agent_factory"
 import time
 import json
 import uuid

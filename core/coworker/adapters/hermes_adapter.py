@@ -59,12 +59,44 @@ class HermesComputerUseAdapter:
         messages: List[Dict[str, Any]],
         model: str = "hermes-3-llama-3.1-8b",
         tools: Optional[List[Dict[str, Any]]] = None,
-        timeout: float = 10.0
+        timeout: float = 10.0,
+        *,
+        tenant_id: str = "",
+        company_id: str = "",
     ) -> Dict[str, Any]:
-        """
-        Invokes Hermes chat completions endpoint with optional computer_use function definition.
-        Returns the parsed message or honest dependency block if endpoint is offline.
-        """
+        """Route Hermes inference strictly through ``llm_gateway`` (blocked in prod without explicit opt-in)."""
+        env_name = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
+        is_prod = env_name in ("staging", "production", "prod") or os.environ.get("ZONATA_PRODUCTION") == "1"
+        if is_prod and os.environ.get("ZONATA_ALLOW_LEGACY_HERMES_ADAPTER") != "1":
+            return {
+                "status": "BLOCKED_IN_PRODUCTION",
+                "connected": False,
+                "reason": "Legacy hermes_adapter is disabled in staging/production; use llm_gateway.",
+                "content": None,
+                "tool_calls": [],
+            }
+        from core.ports.llm import DataPolicyViolationError, llm_gateway
+
+        try:
+            dc = llm_gateway.resolve_company_data_class(tenant_id, company_id)
+            llm_gateway.enforce_data_class_firewall(
+                tenant_id=tenant_id,
+                company_id=company_id,
+                provider="openai_compatible",
+                model=model,
+                data_class=dc,
+            )
+            llm_gateway.validate_endpoint_policy(self.endpoint)
+        except DataPolicyViolationError as e:
+            return {
+                "status": "DATA_CLASS_POLICY_BLOCKED",
+                "code": "DATA_CLASS_POLICY_BLOCKED",
+                "connected": False,
+                "reason": str(e),
+                "content": None,
+                "tool_calls": [],
+            }
+
         conn = self.check_connection(timeout=min(timeout, 3.0))
         if not conn["connected"]:
             return {
@@ -73,42 +105,36 @@ class HermesComputerUseAdapter:
                 "endpoint": self.endpoint or "UNSET",
                 "reason": conn["reason"],
                 "content": None,
-                "tool_calls": []
+                "tool_calls": [],
             }
 
-        url = f"{self.endpoint}/v1/chat/completions"
-        payload: Dict[str, Any] = {
-            "model": model,
-            "messages": messages,
-            "temperature": 0.2
-        }
-        if tools is not None:
-            payload["tools"] = tools
-        elif True:
-            payload["tools"] = [self.get_tool_schema()]
-
         try:
-            req_data = json.dumps(payload).encode("utf-8")
-            headers = {"Content-Type": "application/json"}
-            if self.api_key:
-                headers["Authorization"] = f"Bearer {self.api_key}"
-            req = urllib.request.Request(url, data=req_data, headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                resp_data = json.loads(resp.read().decode())
-                choice = resp_data.get("choices", [{}])[0].get("message", {})
-                return {
-                    "status": "SUCCESS",
-                    "connected": True,
-                    "content": choice.get("content"),
-                    "tool_calls": choice.get("tool_calls", []),
-                    "raw": resp_data
-                }
+            ep_v1 = self.endpoint.rstrip("/")
+            if not ep_v1.endswith("/v1"):
+                ep_v1 = f"{ep_v1}/v1"
+            content, usage = llm_gateway.dispatch_http_completion(
+                provider="openai_compatible",
+                model=model,
+                messages=messages,
+                api_key=self.api_key,
+                base_url=ep_v1,
+                max_tokens=1024,
+                temperature=0.2,
+                timeout=timeout,
+            )
+            return {
+                "status": "SUCCESS",
+                "connected": True,
+                "content": content,
+                "tool_calls": [],
+                "usage": usage,
+            }
         except Exception as e:
             return {
                 "status": "ERROR",
                 "connected": True,
                 "reason": f"Inference call error: {str(e)}",
-                "tool_calls": []
+                "tool_calls": [],
             }
 
     def get_tool_schema(self) -> Dict[str, Any]:

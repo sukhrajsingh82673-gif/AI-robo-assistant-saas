@@ -188,6 +188,14 @@ def handle_user_post(
         )
 
     if path == "/api/coworker/nodes/github/pr":
+        from core.action_gateway import ActionGatewayRejection
+        ptype_raw = str((auth_context or {}).get("principal_type") or "").upper()
+        if ptype_raw in ("AGENT", "AI_EMPLOYEE", "MODEL") or role in ("AGENT", "AI_EMPLOYEE", "MODEL"):
+            gh_ptype = ptype_raw if ptype_raw in ("AGENT", "AI_EMPLOYEE", "MODEL") else role
+        elif role == "OWNER":
+            gh_ptype = "OWNER"
+        else:
+            gh_ptype = "HUMAN"
         try:
             res = create_branch_commit_and_pr(
                 tenant_id=tenant_id,
@@ -198,8 +206,14 @@ def handle_user_post(
                 body=str(req_data.get("body") or ""),
                 files=list(req_data.get("files") or []),
                 base_branch=str(req_data.get("base_branch") or "main"),
+                principal_id=actor,
+                principal_type=gh_ptype,
+                approval_id=req_data.get("approval_id"),
+                grant_id=req_data.get("grant_id"),
             )
             return (res, 201 if res.get("success") else (200 if res.get("status") == "NOT_CONFIGURED" else 422))
+        except ActionGatewayRejection as exc:
+            return ({"success": False, "code": f"GATEWAY_DENIED:{exc.rule}", "rule": exc.rule, "error": exc.message}, 403)
         except GitHubPolicyError as exc:
             return ({"success": False, "code": "GITHUB_POLICY_FORBIDDEN", "error": str(exc)}, 403)
 

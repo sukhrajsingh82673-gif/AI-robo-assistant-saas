@@ -280,6 +280,7 @@ class TestPrompt03SettingsControlCentreHTTP(unittest.TestCase):
     def test_c4_summarising_max_output_tokens_and_provider_test(self):
         _MockOpenAIHandler.recorded_requests.clear()
         code_b, res_b = self._bulk_v2([
+            {"key": "ai_tenant_data_class", "value": "TEST", "scope_type": "company"},
             {"key": "llm_provider", "value": "openai_compatible", "scope_type": "organization"},
             {"key": "llm_base_url", "value": self.mock_llm_url, "scope_type": "organization"},
             {"key": "ai_model_summarising", "value": "gpt-free-mini", "scope_type": "company"},

@@ -16,11 +16,11 @@ class SAPS4HANAConnector(BaseEnterpriseConnector):
         if self.replay_mode:
             return self.get_replay_fixture("get_gl_account")
         self.verify_live_configured()
-        return {}
+        raise NotImplementedError(f"NOT_IMPLEMENTED: Connector '{self.CONNECTOR_NAME}' live call is not implemented.")
 
     def post_journal_entry(self, entry_payload: Dict[str, Any]) -> Dict[str, Any]:
         """Posts financial journal entry to SAP General Ledger."""
         if self.replay_mode:
             return self.get_replay_fixture("post_journal_entry")
         self.verify_live_configured()
-        return {}
+        raise NotImplementedError(f"NOT_IMPLEMENTED: Connector '{self.CONNECTOR_NAME}' live call is not implemented.")

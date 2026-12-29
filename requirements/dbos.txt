@@ -1,0 +1,12 @@
+# ZONATA Step 4 PR 1 (PR #97): Pinned DBOS Transact library (MIT, zero orjson dependency)
+# Verified against PyPI JSON API (2026-12-27):
+#   Package: dbos 3.9.0 (uploaded 2026-12-18T16:52:47Z)
+#   License: MIT
+#   Python: >=3.10
+#   Running cost: $0 incremental (runs inside existing PostgreSQL 16; no separate server/cluster)
+#   Core deps: pyyaml, python-dateutil, croniter, psycopg[binary], click, sqlalchemy[asyncio], typing-extensions
+#   Security note: NO dependency on orjson (requirements/agents.txt remains excluded from production images).
+
+dbos==3.9.0 \
+    --hash=sha256:484b3865805372085fa4ad09f7816d88287b9de1817088e219c6337a7e7ee77e \
+    --hash=sha256:134f6fceb7313a5a05c069451461613e6c0fde864307e45c6d401baefd419062

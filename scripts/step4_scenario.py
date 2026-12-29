@@ -323,6 +323,7 @@ def run_milestone_7_governed_mcp() -> bool:
         tool_name="calculator",
         schema=schema,
         verified_description="Deterministic corporate arithmetic calculator",
+        required_action_class="READ_INTERNAL",
         is_approved=True,
     )
     if len(pinned_hash) != 64:

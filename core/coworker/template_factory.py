@@ -4,6 +4,9 @@ Compiles high-level owner specifications into fully-configured CoworkerProfile o
 equipped with scoped capabilities, policies, approval gates, and working hours.
 """
 
+
+__deprecated__ = True
+__canonical_replacement__ = "agent_factory"
 from typing import Dict, List, Optional, Any
 import time
 import uuid

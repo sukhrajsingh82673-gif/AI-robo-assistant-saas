@@ -373,7 +373,7 @@ class LLMRuntime:
             "timeout": float(os.environ.get("ZONATA_LLM_TIMEOUT", "45")),
             "retries": 2,
             "cost_mode": "free_only",
-            "data_class": "TEST",
+            "data_class": "CONFIDENTIAL",
             "enabled": True,
             "provider_enabled": {},
             "provider_secrets": {},
@@ -399,14 +399,16 @@ class LLMRuntime:
                     raw_llm_prov = str(eff("llm_provider", "") or "").strip()
                     raw_primary_prov = str(eff("ai_primary_provider", "") or "").strip()
                     mapped_primary = _PRIMARY_PROVIDER_ALIASES.get(raw_primary_prov.lower(), raw_primary_prov)
-                    explicit_data_class = str(eff("ai_tenant_data_class", "TEST") or "TEST").strip().upper()
+                    explicit_data_class = str(eff("ai_tenant_data_class", "CONFIDENTIAL") or "CONFIDENTIAL").strip().upper()
                     llm_prov_explicit = False
                     if shared_conn is not None and raw_llm_prov == "embedded_free":
                         try:
                             _row = shared_conn.execute(
                                 "SELECT value_json FROM settings_values "
-                                "WHERE tenant_id = ? AND setting_key = 'llm_provider' LIMIT 1",
-                                (tenant_id or "tnt_primary",),
+                                "WHERE tenant_id = ? AND setting_key = 'llm_provider' "
+                                "AND ((scope_type = 'company' AND scope_id = ?) "
+                                "OR (scope_type = 'organization' AND scope_id = ?)) LIMIT 1",
+                                (tenant_id or "tnt_primary", company_id or "", tenant_id or "tnt_primary"),
                             ).fetchone()
                             llm_prov_explicit = bool(_row)
                         except Exception:
@@ -436,7 +438,7 @@ class LLMRuntime:
                     cfg["timeout"] = float(eff("llm_timeout_seconds", eff("ai_request_timeout_seconds", cfg["timeout"])))
                     cfg["retries"] = int(eff("llm_provider_retries", eff("ai_circuit_breaker_retries", cfg["retries"])))
                     cfg["cost_mode"] = str(eff("ai_model_cost_mode", "free_only") or "free_only").strip().lower()
-                    cfg["data_class"] = str(eff("ai_tenant_data_class", "TEST") or "TEST").strip().upper()
+                    cfg["data_class"] = str(eff("ai_tenant_data_class", "CONFIDENTIAL") or "CONFIDENTIAL").strip().upper()
                     cfg["zero_retention"] = bool(eff("priv_ai_training_zero_retention", False))
                     cfg["prompt_injection_guard"] = bool(eff("ai_prompt_injection_guard", True))
                     cfg["cost_cap_per_turn_usd"] = float(eff("ai_cost_cap_per_turn_usd", 2.5) or 2.5)
@@ -917,31 +919,18 @@ class LLMRuntime:
 
     def _call_gemini(self, api_key: str, model: str, msgs: List[Dict[str, str]],
                      max_tokens: int, temperature: float, timeout: float) -> Tuple[str, Dict[str, Any]]:
-        system_parts = [m["content"] for m in msgs if m["role"] == "system"]
-        contents = [
-            {"role": "model" if m["role"] == "assistant" else "user",
-             "parts": [{"text": m["content"]}]}
-            for m in msgs if m["role"] != "system"
-        ]
-        payload: Dict[str, Any] = {
-            "contents": contents,
-            "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens},
-        }
-        if system_parts:
-            payload["systemInstruction"] = {"parts": [{"text": "\n".join(system_parts)}]}
-        url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
-               f"{model}:generateContent?key={urllib.parse.quote(api_key)}")
-        data = _post_json(url, payload, timeout=timeout)
-        candidates = data.get("candidates") or []
-        if not candidates:
-            raise RuntimeError("Gemini returned no candidates")
-        parts = (candidates[0].get("content") or {}).get("parts") or []
-        content = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
-        usage = data.get("usageMetadata") or {}
-        return content.strip(), {
-            "prompt_tokens": int(usage.get("promptTokenCount", 0) or 0),
-            "completion_tokens": int(usage.get("candidatesTokenCount", 0) or 0),
-        }
+        """Legacy helper routed through the single authoritative ``llm_gateway`` dispatcher."""
+        from core.ports.llm import llm_gateway
+        content, usage = llm_gateway.dispatch_http_completion(
+            provider="google",
+            model=model,
+            messages=msgs,
+            api_key=api_key,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            timeout=timeout,
+        )
+        return content.strip(), usage
 
     def _ordered_attempts(self, cfg: Dict[str, Any]) -> List[Tuple[str, str]]:
         """Return [(provider, model)] in the order we should try them."""
@@ -970,14 +959,14 @@ class LLMRuntime:
             if not fb_low:
                 continue
             if fb_low in ("embedded_free", "ollama", "gemini_free", "groq_free", "openrouter_free", "openai_compatible", "anthropic"):
-                if fb_low == "embedded_free" and (is_strict_env or str(cfg.get("data_class", "TEST")).upper() == "REAL"):
+                if fb_low == "embedded_free" and (is_strict_env or str(cfg.get("data_class", "CONFIDENTIAL")).upper() != "TEST"):
                     continue
                 attempts.append((fb_low, cfg["model"] or self._default_model(fb_low)))
             else:
                 attempts.append((p if p != "NOT_CONFIGURED" else "openai_compatible", fb.strip()))
 
         # Embedded free provider runs ONLY when the owner explicitly chose it in Settings (TEST data only).
-        allow_public_free = (not is_strict_env) and str(cfg.get("data_class", "TEST")).upper() != "REAL"
+        allow_public_free = (not is_strict_env) and str(cfg.get("data_class", "CONFIDENTIAL")).upper() == "TEST"
         if p == "embedded_free" and allow_public_free:
             if self._ollama_healthy(DEFAULT_OLLAMA_BASE)[0]:
                 attempts.append(("ollama", cfg["model"] if cfg["provider"] == "ollama" else DEFAULT_OLLAMA_MODEL))
@@ -1023,32 +1012,18 @@ class LLMRuntime:
 
     def _call_anthropic(self, api_key: str, model: str, msgs: List[Dict[str, str]],
                         max_tokens: int, temperature: float, timeout: float) -> Tuple[str, Dict[str, Any]]:
-        system_parts = [m["content"] for m in msgs if m["role"] == "system"]
-        user_msgs = [{"role": m["role"], "content": m["content"]} for m in msgs if m["role"] != "system"]
-        payload: Dict[str, Any] = {
-            "model": model,
-            "max_tokens": max_tokens,
-            "temperature": temperature,
-            "messages": user_msgs,
-        }
-        if system_parts:
-            payload["system"] = "\n".join(system_parts)
-        data, resp_headers = _post_json_meta(
-            "https://api.anthropic.com/v1/messages",
-            payload,
-            headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+        """Legacy helper routed through the single authoritative ``llm_gateway`` dispatcher."""
+        from core.ports.llm import llm_gateway
+        content, usage = llm_gateway.dispatch_http_completion(
+            provider="anthropic",
+            model=model,
+            messages=msgs,
+            api_key=api_key,
+            max_tokens=max_tokens,
+            temperature=temperature,
             timeout=timeout,
         )
-        blocks = data.get("content") or []
-        content = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict))
-        usage = data.get("usage") or {}
-        quota = {k: resp_headers[k] for k in ("anthropic-ratelimit-tokens-remaining", "anthropic-ratelimit-requests-remaining") if k in resp_headers}
-        return content.strip(), {
-            "prompt_tokens": int(usage.get("input_tokens", 0) or 0),
-            "completion_tokens": int(usage.get("output_tokens", 0) or 0),
-            "finish_reason": data.get("stop_reason"),
-            "remaining_quota": quota or None,
-        }
+        return content.strip(), usage
 
     def chat(
         self,
@@ -1147,7 +1122,7 @@ class LLMRuntime:
                     company_id=company_id,
                     provider=cfg["provider"],
                     model=cfg["model"],
-                    data_class=cfg.get("data_class", "TEST"),
+                    data_class=cfg.get("data_class", "CONFIDENTIAL"),
                     zero_retention=bool(cfg.get("zero_retention", False)),
                 )
         except Exception as fw_exc:
@@ -1180,7 +1155,7 @@ class LLMRuntime:
 
         # Enforce free-only vs paid-allowed policy (both general models and OpenRouter non-:free slugs)
         from core.settings.presets import CHEAP_FALLBACK_MODEL_BY_PROVIDER, is_paid_model
-        if cfg.get("cost_mode") == "free_only":
+        if cfg["provider"] != "NOT_CONFIGURED" and cfg.get("cost_mode") == "free_only":
             paid_openrouter = cfg["provider"].startswith("openrouter") and bool(cfg["model"]) and (cfg["model"] != "none") and not is_openrouter_free_model_id(cfg["model"])
             if is_paid_model(cfg["provider"], cfg["model"]) or paid_openrouter:
                 return LLMResult(
@@ -1298,16 +1273,19 @@ class LLMRuntime:
         for provider, model in self._ordered_attempts(cfg):
             t0 = time.perf_counter()
             try:
+                # Only inherit cfg["base_url"] when calling the configured primary provider;
+                # never leak a custom base_url or OPENAI_API_KEY across fallback providers.
+                prov_base = (cfg.get("base_url") or "") if provider == cfg.get("provider") else ""
                 llm_gateway.enforce_data_class_firewall(
                     tenant_id=tenant_id,
                     company_id=company_id,
                     provider=provider,
                     model=model,
-                    data_class=cfg.get("data_class", "TEST"),
+                    data_class=cfg.get("data_class", "CONFIDENTIAL"),
                     zero_retention=bool(cfg.get("zero_retention", False)),
+                    base_url=prov_base,
                 )
-                prov_key = cfg["api_key"]
-                prov_base = cfg.get("base_url") or ""
+                prov_key = cfg["api_key"] if provider == cfg.get("provider") else ""
                 if provider == "gemini_free" and not _is_real_secret(prov_key):
                     prov_key = (cfg.get("provider_secrets") or {}).get("ai_gemini_api_token") or os.environ.get("GEMINI_API_KEY", "") or os.environ.get("GOOGLE_API_KEY", "")
                 elif provider == "anthropic" and not _is_real_secret(prov_key):
@@ -1315,7 +1293,7 @@ class LLMRuntime:
                 elif provider == "openrouter_free" and not _is_real_secret(prov_key):
                     prov_key = (cfg.get("provider_secrets") or {}).get("ai_openrouter_api_key") or os.environ.get("OPENROUTER_API_KEY", "")
                 elif provider == "openai_compatible" and not _is_real_secret(prov_key):
-                    prov_key = (cfg.get("provider_secrets") or {}).get("ai_openai_compatible_api_key") or os.environ.get("OPENAI_API_KEY", "")
+                    prov_key = (cfg.get("provider_secrets") or {}).get("ai_openai_compatible_api_key") or os.environ.get("ZONATA_OPENAI_COMPAT_API_KEY", "")
 
                 # Per-API-key rate limiter for keyed OpenRouter / free tiers (D5)
                 if provider == "openrouter_free" and _is_real_secret(prov_key) and intent not in ("health",):
