@@ -771,7 +771,7 @@ def test_recovery_sweep_not_starved_by_100_waiting_missions() -> None:
             "name": "Owner",
             "company_name": "Starve Co",
         })
-        assert st == 201
+        assert st == 201, (st, reg)
         owner_tok = reg["token"]
         tid, cid = reg["user"]["tenant_id"], reg["user"]["company_id"]
         agent_tok = _mint_agent_token(secret, tid, cid)
