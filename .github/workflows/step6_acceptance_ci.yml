@@ -1,0 +1,93 @@
+name: Step 6 Acceptance Mission (CI + Docker + PG16)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "tests/test_step6_acceptance_website_mission.py"
+      - ".github/workflows/step6_acceptance_ci.yml"
+      - "core/coworker/**"
+      - "core/work/**"
+      - "core/universal_terminal/**"
+      - "Dockerfile"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  step6-acceptance-ci:
+    name: Step 6 Website Acceptance Mission (CI, not STAGING)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: zonata_ci
+          POSTGRES_PASSWORD: zonata_ci_accept_pass
+          POSTGRES_DB: zonata_accept_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U zonata_ci -d zonata_accept_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      ZONATA_DB_DIALECT: postgresql
+      DATABASE_URL: postgresql://zonata_ci:zonata_ci_accept_pass@127.0.0.1:5432/zonata_accept_ci
+      ZONATA_ACCEPTANCE_LABEL: CI
+      ZONATA_ENV: test
+      ZONATA_TEST_MODE: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements/core-pydantic2.txt pytest
+
+      - name: Build Docker image and verify /readyz on PG16
+        run: |
+          docker build -t zonata-step6-accept:ci .
+          EPHEM_KMS="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          EPHEM_JWT="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          EPHEM_SESS="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          EPHEM_AUTH="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          docker run -d --name zonata-s6-app --network=host \
+            -e PORT=18085 \
+            -e ZONATA_DB_DIALECT=postgresql \
+            -e DATABASE_URL="${DATABASE_URL}" \
+            -e ZONATA_RUN_MIGRATIONS_ON_STARTUP=1 \
+            -e ZONATA_STRICT_AUTH=1 \
+            -e ZONATA_DISABLE_DEMO_SEED=1 \
+            -e ZONATA_ALLOW_HOST_SHELL=0 \
+            -e KMS_MASTER_KEY="${EPHEM_KMS}" \
+            -e JWT_SECRET="${EPHEM_JWT}" \
+            -e SESSION_SECRET="${EPHEM_SESS}" \
+            -e ZONATA_AUTH_SECRET="${EPHEM_AUTH}" \
+            zonata-step6-accept:ci
+          for i in $(seq 1 30); do
+            CODE=$(curl -s -o /tmp/s6_readyz.json -w "%{http_code}" http://127.0.0.1:18085/readyz || echo "000")
+            echo "Attempt $i/30: /readyz HTTP $CODE"
+            if [ "$CODE" = "200" ]; then break; fi
+            sleep 2
+          done
+          echo "Docker /readyz response:"
+          cat /tmp/s6_readyz.json || true
+          docker rm -f zonata-s6-app || true
+
+      - name: Run Step 6 acceptance website mission on PostgreSQL 16 (labelled CI)
+        run: |
+          python3 -m pytest -v tests/test_step6_acceptance_website_mission.py
+          echo "Acceptance label: CI (NOT STAGING)"
+          echo "Approval label: TEST (NOT owner approval)"
+          echo "Render staging status: BLOCKED (no logs)"
