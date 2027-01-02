@@ -667,6 +667,9 @@ remediated_step5_paths:
 - scripts/check_direct_model_calls.py
 - tests/test_phase_a_model_governance.py
 - tests/test_coworker_v2_enterprise_qualification.py
+- .github/workflows/step6_acceptance_ci.yml
+- security/fix_requests/TRACKER.md
+- tests/test_step6_acceptance_website_mission.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true
