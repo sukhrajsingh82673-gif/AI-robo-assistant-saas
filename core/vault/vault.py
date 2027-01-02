@@ -417,7 +417,7 @@ class OriginBoundSecretVault:
                     if not ok_a:
                         fail_reason = f"{code_a}: {msg_a}"
                 except Exception as exc:
-                    logger.warning("Vault approval verification failed for '%s': %s", name, type(exc).__name__)
+                    logger.warning("Vault approval verification failed: %s", type(exc).__name__)
                     verified_approval = False
                     fail_reason = f"APPROVAL_VERIFICATION_ERROR: {type(exc).__name__}"
             elif grant_id:
@@ -435,7 +435,7 @@ class OriginBoundSecretVault:
                     if not ok_g:
                         fail_reason = f"GRANT_REJECTED: {code_g}"
                 except Exception as exc:
-                    logger.warning("Vault grant verification failed for '%s': %s", name, type(exc).__name__)
+                    logger.warning("Vault grant verification failed: %s", type(exc).__name__)
                     verified_approval = False
                     fail_reason = f"GRANT_VERIFICATION_ERROR: {type(exc).__name__}"
             else:

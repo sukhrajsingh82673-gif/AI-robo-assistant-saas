@@ -986,6 +986,7 @@ class DurableMissionRunner:
                     grant_id=grant_id,
                     crash_after_point=crash_after_point,
                 ),
+                reclaim_stale_running=True,
             )
             if str(s_res.get("status") or "").upper() == "UNKNOWN_OUTCOME":
                 rec = self.coord.update_mission(

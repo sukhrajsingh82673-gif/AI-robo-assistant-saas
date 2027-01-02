@@ -3452,8 +3452,8 @@
     },
     "core/vault/vault.py": {
       "is_symlink": false,
-      "sha256": "39c1138a47de332e811dfc00ec29bce22ba79359a0fce975a91beb0e65104c9b",
-      "size": 24166
+      "sha256": "d8ef8f0a843238c7ac5ea78ea185e800c0f245c78baff133c0f8df264ec99934",
+      "size": 24136
     },
     "core/vault_client.py": {
       "is_symlink": false,
@@ -8912,8 +8912,8 @@
     },
     "tests/test_step3_credential_vault.py": {
       "is_symlink": false,
-      "sha256": "bb1af5fc7778b073e93a776f0da0414e86bb001917d23fda1facba848fa4c8ba",
-      "size": 11362
+      "sha256": "5a22c870a679aae88d8ffa34d02eecb14dde90cd19c8c89e52b0f9090670d9d6",
+      "size": 12768
     },
     "tests/test_step3_desktop_control.py": {
       "is_symlink": false,
@@ -9597,8 +9597,8 @@
     },
     "web/ura_settings.js": {
       "is_symlink": false,
-      "sha256": "3d9358911278e05745cdc98f739a60b8ab3d87827eb21051e1c1a3d30f6ecfa3",
-      "size": 84954
+      "sha256": "db57838753475df6fde5e518a0b31f1cf96faff2e9f323328bd6821ed3ba5d50",
+      "size": 84968
     },
     "web/ura_shell.js": {
       "is_symlink": false,

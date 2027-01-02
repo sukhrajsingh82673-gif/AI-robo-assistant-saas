@@ -535,6 +535,7 @@ class DurableMissionCoordinator:
         idempotency_key: str,
         effect_fn: Callable[[], Dict[str, Any]],
         company_id: str = "",
+        reclaim_stale_running: bool = False,
     ) -> Tuple[Dict[str, Any], bool]:
         """Executes ``effect_fn`` at most once per ``(tenant_id, company_id, idempotency_key)``.
 
@@ -600,21 +601,32 @@ class DurableMissionCoordinator:
                             f"CORRUPT_COMPLETED_STEP: step '{step_key}' ({idempotency_key}) is COMPLETED with NULL result."
                         )
                     return json.loads(ex_result), False
-                if ex_status == "RUNNING" and (now - ex_started) < lease_stale_sec:
+                if ex_status == "RUNNING" and not reclaim_stale_running and (now - ex_started) < lease_stale_sec:
                     raise RuntimeError(
                         f"STEP_ALREADY_RUNNING: step '{step_key}' ({idempotency_key}) is actively held by another worker."
                     )
                 claim_attempt = ex_attempt + 1
-                upd = conn.execute(
-                    """
-                    UPDATE durable_mission_steps
-                    SET status = 'RUNNING', started_at = ?, attempt_count = ?
-                    WHERE tenant_id = ? AND company_id = ? AND mission_id = ? AND idempotency_key = ?
-                      AND status <> 'COMPLETED' AND attempt_count = ?
-                      AND (status <> 'RUNNING' OR started_at <= ?)
-                    """,
-                    (now, claim_attempt, tenant_id, cid, mission_id, idempotency_key, ex_attempt, now - lease_stale_sec),
-                )
+                if ex_status == "RUNNING" and reclaim_stale_running:
+                    upd = conn.execute(
+                        """
+                        UPDATE durable_mission_steps
+                        SET status = 'RUNNING', started_at = ?, attempt_count = ?
+                        WHERE tenant_id = ? AND company_id = ? AND mission_id = ? AND idempotency_key = ?
+                          AND status = 'RUNNING' AND attempt_count = ?
+                        """,
+                        (now, claim_attempt, tenant_id, cid, mission_id, idempotency_key, ex_attempt),
+                    )
+                else:
+                    upd = conn.execute(
+                        """
+                        UPDATE durable_mission_steps
+                        SET status = 'RUNNING', started_at = ?, attempt_count = ?
+                        WHERE tenant_id = ? AND company_id = ? AND mission_id = ? AND idempotency_key = ?
+                          AND status <> 'COMPLETED' AND attempt_count = ?
+                          AND (status <> 'RUNNING' OR started_at <= ?)
+                        """,
+                        (now, claim_attempt, tenant_id, cid, mission_id, idempotency_key, ex_attempt, now - lease_stale_sec),
+                    )
                 conn.commit()
                 if getattr(upd, "rowcount", None) != 1:
                     raise RuntimeError(

@@ -660,3 +660,4 @@ remediated_step10_paths:
 - core/vault/injector.py
 - security/fix_requests/TRACKER.md
 - tests/test_step345_coworker_prereqs.py
+- tests/test_step3_credential_vault.py

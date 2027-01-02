@@ -770,7 +770,7 @@
         '<b>Model setup:</b> Default data class is <b>CONFIDENTIAL</b> (fail-closed). ' +
         '<b>Local (Private):</b> point Ollama / vLLM / llama.cpp at a loopback or private address for $0 private inference. ' +
         '<b>Paid Private:</b> configure Anthropic / OpenAI with zero-retention terms. ' +
-        'Free hosted models are allowed <b>only</b> when the company is explicitly marked <b>TEST</b>.' +
+        'Free models are for testing only — allowed <b>only</b> when the company is explicitly marked <b>TEST</b>.' +
       '</div>' +
       policyBannerHtml +
       (cc.catalogueMsg ? '<div style="margin-top:4px;font-size:12px;color:var(--ura-blue);">' + esc(cc.catalogueMsg) + '</div>' : '') +
