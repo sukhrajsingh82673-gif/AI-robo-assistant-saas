@@ -183,6 +183,17 @@ class CapabilityDefinition:
     license: str = "Apache-2.0"
     security_status: str = "VERIFIED_SAFE"
     success_rate: float = 1.0
+    data_access: str = "TENANT_SCOPED"
+    environment: str = "SANDBOX"
+    recovery_policy: Dict[str, Any] = field(
+        default_factory=lambda: {
+            "ladder": ["bounded_retry", "repair", "next_allowed_method", "replan", "escalate"],
+            "denial_is_final": True,
+        }
+    )
+    audit_events: List[str] = field(
+        default_factory=lambda: ["capability.requested", "capability.authorized", "capability.executed", "capability.verified"]
+    )
 
     @property
     def health(self) -> str:
@@ -197,7 +208,7 @@ class CapabilityDefinition:
         return self.latency_class.value if hasattr(self.latency_class, 'value') else str(self.latency_class)
 
     def to_canonical_dict(self) -> Dict[str, Any]:
-        """Exports all 20 canonical fields specified in ZONATA Universal Capability Specification."""
+        """Exports all canonical fields specified in ZONATA Universal Capability Specification (incl. Step 6)."""
         return {
             "capability_id": self.capability_id,
             "name": self.name,
@@ -219,7 +230,15 @@ class CapabilityDefinition:
             "cost": self.cost,
             "latency": self.latency,
             "success_rate": self.success_rate,
-            "evidence_requirements": self.evidence_requirements
+            "evidence_requirements": self.evidence_requirements,
+            "required_permissions": self.required_permissions,
+            "data_access": self.data_access,
+            "environment": self.environment,
+            "timeout_sec": self.timeout_sec,
+            "retry_policy": self.retry_policy,
+            "verification_methods": self.verification_methods,
+            "recovery_policy": self.recovery_policy,
+            "audit_events": self.audit_events,
         }
 
     def __post_init__(self):

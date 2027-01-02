@@ -1079,6 +1079,53 @@ class CapabilityRegistry:
                 qualification_status=QualificationStatus.REAL_PRODUCTION_QUALIFIED
             ))
 
+        # Step 6 canonical coverage for research, coding, communication, monitoring, reporting
+        _step6_defs = [
+            ("research.web_and_market", "Research & Opportunity Analysis", CapabilityCategory.DISCOVERY,
+             ["provider_api_mcp", "provider_playwright"], "provider_api_mcp", RiskLevel.LOW, False, "PUBLIC_OR_TENANT", "SANDBOX",
+             QualificationStatus.PARTIALLY_QUALIFIED, ["research:read"], ["source_citation_check", "independent_readback"]),
+            ("coding.isolated_build_and_test", "Isolated Coding Build & Test", CapabilityCategory.ENGINEERING,
+             ["provider_openhands", "provider_terminal"], "provider_openhands", RiskLevel.MEDIUM, True, "WORKSPACE_BOUNDED", "CONTAINER_SANDBOX",
+             QualificationStatus.PARTIALLY_QUALIFIED, ["coding:execute"], ["unit_test_pass", "sha256_artifact_check"]),
+            ("communication.email_oauth", "OAuth Business Email (Gmail / M365)", CapabilityCategory.API,
+             ["provider_api_mcp"], "provider_api_mcp", RiskLevel.HIGH, True, "TENANT_CONFIDENTIAL", "OAUTH_API",
+             QualificationStatus.BLOCKED_EXTERNAL_DEPENDENCY, ["comms:send_email"], ["delivery_status_readback"]),
+            ("monitoring.health_and_sla", "System Health & SLA Monitoring", CapabilityCategory.SYSTEM,
+             ["provider_api_mcp"], "provider_api_mcp", RiskLevel.LOW, False, "TENANT_METRICS", "CONTROL_PLANE",
+             QualificationStatus.PARTIALLY_QUALIFIED, ["monitoring:read"], ["http_readyz_probe", "sla_threshold_check"]),
+            ("reporting.evidence_brief", "Evidence-Backed Executive Reporting", CapabilityCategory.REASONING,
+             ["provider_api_mcp"], "provider_api_mcp", RiskLevel.LOW, False, "TENANT_SCOPED", "CONTROL_PLANE",
+             QualificationStatus.PARTIALLY_QUALIFIED, ["reporting:generate"], ["ledger_traceability_check"]),
+        ]
+        for cid, cname, ccat, cprovs, cpref, crisk, cappr, cdata, cenv, cqual, cperms, cverifs in _step6_defs:
+            if cid not in self._registry:
+                _is_blocked = cqual == QualificationStatus.BLOCKED_EXTERNAL_DEPENDENCY
+                self.register(CapabilityDefinition(
+                    capability_id=cid,
+                    name=cname,
+                    description=f"Step 6 canonical capability: {cname}",
+                    category=ccat,
+                    providers=cprovs,
+                    preferred_provider=cpref,
+                    risk_level=crisk,
+                    requires_authorization=True,
+                    requires_human_approval=cappr,
+                    requires_verification=True,
+                    data_access=cdata,
+                    environment=cenv,
+                    required_permissions=cperms,
+                    verification_methods=cverifs,
+                    qualification_status=cqual,
+                    health_status=ProviderHealthStatus.UNAVAILABLE if _is_blocked else ProviderHealthStatus.AVAILABLE,
+                    availability_status="NOT_CONFIGURED" if _is_blocked else "AVAILABLE",
+                    installation_status="NOT_INSTALLED" if _is_blocked else "INSTALLED",
+                    runtime_status="NOT_CONFIGURED" if _is_blocked else "PARTIAL",
+                    security_status="PENDING_REVIEW",
+                    success_rate=0.0 if _is_blocked else 0.0,
+                    input_schema={"type": "object", "properties": {"objective": {"type": "string"}}},
+                    output_schema={"type": "object", "properties": {"status": {"type": "string"}, "evidence_id": {"type": "string"}}},
+                ))
+
     def register(self, definition: CapabilityDefinition):
 
         self._registry[definition.capability_id] = definition

@@ -732,8 +732,8 @@
     },
     "core/browser/engine.py": {
       "is_symlink": false,
-      "sha256": "c6d19003287218bfeed78192c9a18c316fa80a728b3cab46ea288df3c46eb4c3",
-      "size": 14854
+      "sha256": "c5616572fed789793dd5695ee1165a04f9b6999b3e33d0031d52305afc35de34",
+      "size": 16385
     },
     "core/browser/rate_limiter.py": {
       "is_symlink": false,
@@ -1092,8 +1092,8 @@
     },
     "core/coworker/capability_registry.py": {
       "is_symlink": false,
-      "sha256": "8b3ebb62132585e237e1a5edfdba5f32b8cf635481be9e0a335ef4cc69ed286e",
-      "size": 59444
+      "sha256": "30f6b9cab53551842ae09f6f13fe4beb5a08200d85ef661b5611ad9b1cf0093c",
+      "size": 63031
     },
     "core/coworker/capability_registry_v3.py": {
       "is_symlink": false,
@@ -1112,8 +1112,8 @@
     },
     "core/coworker/contracts.py": {
       "is_symlink": false,
-      "sha256": "bfc8027c8c25f934dd2d68027644ada26f6e442cf341ae960bf1e39e52afa070",
-      "size": 11342
+      "sha256": "5a637851ed6564bb03444a5179905f455ddad2bd2ae4bd8308ea916241f3cb70",
+      "size": 12234
     },
     "core/coworker/contracts_v2.py": {
       "is_symlink": false,
@@ -1232,8 +1232,8 @@
     },
     "core/coworker/engine.py": {
       "is_symlink": false,
-      "sha256": "707101ddbbde2d7af2231829de4e193f2fb2cf9bbacec670a5671e15737106cc",
-      "size": 21698
+      "sha256": "a11a3e05cf0e8b76d87c987e17bfbf09ee5fec01a74bdfe375459156a12fead7",
+      "size": 24860
     },
     "core/coworker/escalation_router.py": {
       "is_symlink": false,
@@ -1322,8 +1322,8 @@
     },
     "core/coworker/human_takeover.py": {
       "is_symlink": false,
-      "sha256": "a9b6e9157ab035fe30ca4fa27d41546c73df12be9f88b309002dec31010a910b",
-      "size": 3768
+      "sha256": "dc1714ffc5325834d828211bb051fff5048ea379d0dcf3da78590f5b0e55597e",
+      "size": 7314
     },
     "core/coworker/local_inference_adapter.py": {
       "is_symlink": false,
@@ -2692,8 +2692,8 @@
     },
     "core/ports/browser.py": {
       "is_symlink": false,
-      "sha256": "c6c72126dca74f349779e9776b1e3ba404920743459f9bcf6124e82cc691bda0",
-      "size": 35874
+      "sha256": "656caf121536705c1bc2f80f343ac37dbc663530b3d5357418ee4b997c7980ea",
+      "size": 39598
     },
     "core/ports/email.py": {
       "is_symlink": false,
@@ -9592,8 +9592,8 @@
     },
     "web/ura_screens.js": {
       "is_symlink": false,
-      "sha256": "2caaac6bd102f6e4a7991644e2d52f66fa5769a718621e21dea3a60e5b792a0c",
-      "size": 82115
+      "sha256": "8503d18f370b07432b81dd604bfe0952de2356ea61bb01887e21f365a132759e",
+      "size": 84521
     },
     "web/ura_settings.js": {
       "is_symlink": false,
