@@ -667,6 +667,12 @@ remediated_step5_paths:
 - scripts/check_direct_model_calls.py
 - tests/test_phase_a_model_governance.py
 - tests/test_coworker_v2_enterprise_qualification.py
+- .github/workflows/docker_render_readyz.yml
+- core/capability_probe.py
+- migrations/pg/0055_missing_runtime_tables.down.sql
+- migrations/pg/0055_missing_runtime_tables.sql
+- tests/test_docker_render_readyz_regression.py
+- security/fix_requests/TRACKER.md
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true

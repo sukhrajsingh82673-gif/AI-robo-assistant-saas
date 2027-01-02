@@ -26,13 +26,17 @@ services:
       - key: ZONATA_SKIP_STARTUP_MIGRATIONS
         value: "0" # Set to "1" when running release step: python3 -m migrations.pg_runner
       - key: ZONATA_STARTUP_MIGRATION_TIMEOUT_SEC
-        value: "30" # Bounds synchronous startup migrations so port binding cannot hang
+        value: "60" # Bounds synchronous startup migrations so port binding cannot hang
       - key: PG_MIGRATION_CONNECT_TIMEOUT_SEC
         value: "10"
       - key: PG_MIGRATION_LOCK_TIMEOUT_MS
         value: "15000"
       - key: PG_MIGRATION_STATEMENT_TIMEOUT_MS
         value: "60000"
+      - key: ZONATA_FABRIC_POLL_SEC
+        value: "5"
+      - key: ZONATA_MISSION_SWEEP_SEC
+        value: "5"
       - key: ZONATA_STRICT_AUTH
         value: "1"
       - key: ZONATA_DISABLE_DEMO_SEED
@@ -51,6 +55,10 @@ services:
         value: "8"
       - key: DATABASE_URL
         sync: false # Injected by operator from Neon Serverless PostgreSQL 16 Free Tier
+      - key: DATABASE_URL_UNPOOLED
+        sync: false # Optional direct (non-PgBouncer) Neon URL used by pg_runner and DBOS
+      - key: KMS_MASTER_KEY
+        generateValue: true
       - key: JWT_SECRET
         generateValue: true
       - key: SESSION_SECRET

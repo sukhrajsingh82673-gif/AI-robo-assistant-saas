@@ -65,22 +65,26 @@ def probe_database() -> ProviderResult:
     t0 = time.perf_counter()
     try:
         from core.db import db
-        conn = db.get_connection()
-        cur = conn.cursor()
-        cur.execute("SELECT 1;")
-        cur.fetchone()
-        latency_ms = (time.perf_counter() - t0) * 1000.0
+        with db.get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT 1;")
+            cur.fetchone()
+            latency_ms = (time.perf_counter() - t0) * 1000.0
 
-        dialect = db.get_dialect()
-        rls_active = False
+            dialect = db.get_dialect()
+            rls_active = False
 
-        if dialect == "postgresql":
-            try:
-                cur.execute("SELECT count(*) FROM pg_tables WHERE rowsecurity = true;")
-                row = cur.fetchone()
-                rls_active = (row[0] > 0) if row else False
-            except Exception:
-                rls_active = False
+            if dialect == "postgresql":
+                try:
+                    cur.execute("SELECT count(*) FROM pg_tables WHERE rowsecurity = true;")
+                    row = cur.fetchone()
+                    rls_active = (row[0] > 0) if row else False
+                except Exception:
+                    rls_active = False
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
 
         is_production = os.environ.get("APP_ENV") == "production"
         allow_degraded = os.environ.get("ZONATA_ALLOW_DEGRADED") == "1"
@@ -476,9 +480,9 @@ def probe_workflow_engine() -> ProviderResult:
         from core.outbox import TransactionalOutbox
         from core.db import db
         TransactionalOutbox()
-        conn = db.get_connection()
-        row = conn.execute("SELECT COUNT(*) FROM af_outbox").fetchone()
-        count = int(row[0]) if row else 0
+        with db.get_connection() as conn:
+            row = conn.execute("SELECT COUNT(*) FROM af_outbox").fetchone()
+            count = int(row[0]) if row else 0
         latency_ms = (time.perf_counter() - t0) * 1000.0
         return ProviderResult(
             status=PortStatus.OK,
@@ -507,9 +511,9 @@ def probe_mcp() -> ProviderResult:
     t0 = time.perf_counter()
     try:
         from core.db import db
-        conn = db.get_connection()
-        row = conn.execute("SELECT COUNT(*) FROM mcp_servers").fetchone()
-        count = int(row[0]) if row else 0
+        with db.get_connection() as conn:
+            row = conn.execute("SELECT COUNT(*) FROM mcp_servers").fetchone()
+            count = int(row[0]) if row else 0
         latency_ms = (time.perf_counter() - t0) * 1000.0
         if count > 0:
             return ProviderResult(

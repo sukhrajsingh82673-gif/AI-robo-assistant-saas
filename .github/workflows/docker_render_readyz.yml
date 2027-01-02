@@ -1,0 +1,251 @@
+name: Docker Render /readyz Smoke (PostgreSQL 16)
+
+on:
+  push:
+    branches: [ main, "fix/*", "feat/*" ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-render-readyz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docker_render_readyz:
+    name: "Dockerfile + Render Env + PG16 /readyz Smoke"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build production Dockerfile
+        run: |
+          docker build -t zonata-render-smoke:ci -f ./Dockerfile .
+
+      - name: Start PostgreSQL 16 container on isolated CI network
+        run: |
+          docker network create zonata-render-net
+          docker run -d \
+            --name zonata-render-pg16 \
+            --network zonata-render-net \
+            -e POSTGRES_USER=zonata_ci \
+            -e POSTGRES_PASSWORD=zonata_ci_ephemeral_pass_not_real \
+            -e POSTGRES_DB=zonata_render_ci \
+            postgres:16-alpine
+          for i in $(seq 1 30); do
+            if docker exec zonata-render-pg16 pg_isready -h 127.0.0.1 -U zonata_ci -d zonata_render_ci \
+               && docker exec zonata-render-pg16 psql -h 127.0.0.1 -U zonata_ci -d zonata_render_ci -c "SELECT 1" >/dev/null 2>&1; then
+              echo "PostgreSQL 16 ready over TCP (attempt $i)"
+              break
+            fi
+            sleep 1
+          done
+          docker exec zonata-render-pg16 psql -h 127.0.0.1 -U zonata_ci -d zonata_render_ci -c "SELECT 1"
+          docker exec zonata-render-pg16 psql -h 127.0.0.1 -U zonata_ci -d zonata_render_ci -c "CREATE DATABASE zonata_render_release_ci;"
+
+      - name: Boot Docker app with exact render.yaml env names (startup migrations + uncached pool-leak probe)
+        run: |
+          set -euo pipefail
+          # Synthetic CI values only; exact env var names from render.yaml.
+          # PG_MIGRATION_STATUS_CACHE_SEC=0 forces every /readyz probe to query PG16 directly.
+          EPHEM_KMS="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          EPHEM_JWT="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          EPHEM_SESS="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          EPHEM_AUTH="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          EPHEM_METRICS="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+          docker run -d \
+            --name zonata-render-app \
+            --network zonata-render-net \
+            -p 18080:8080 \
+            -e PORT=8080 \
+            -e APP_ENV=staging \
+            -e ENVIRONMENT=staging \
+            -e ZONATA_SKIP_STARTUP_MIGRATIONS=0 \
+            -e ZONATA_STARTUP_MIGRATION_TIMEOUT_SEC=60 \
+            -e PG_MIGRATION_CONNECT_TIMEOUT_SEC=10 \
+            -e PG_MIGRATION_LOCK_TIMEOUT_MS=15000 \
+            -e PG_MIGRATION_STATEMENT_TIMEOUT_MS=60000 \
+            -e PG_MIGRATION_STATUS_CACHE_SEC=0 \
+            -e ZONATA_FABRIC_POLL_SEC=5 \
+            -e ZONATA_MISSION_SWEEP_SEC=5 \
+            -e ZONATA_STRICT_AUTH=1 \
+            -e ZONATA_DISABLE_DEMO_SEED=1 \
+            -e ZONATA_CLEAN_STARTUP=1 \
+            -e ZONATA_ALLOW_HOST_SHELL=0 \
+            -e ZONATA_EMBEDDED_WORKER=1 \
+            -e ZONATA_PROTECT_METRICS=1 \
+            -e DATABASE_MIN_POOL_SIZE=1 \
+            -e DATABASE_MAX_POOL_SIZE=8 \
+            -e DATABASE_URL=postgresql://zonata_ci:zonata_ci_ephemeral_pass_not_real@zonata-render-pg16:5432/zonata_render_ci \
+            -e DATABASE_URL_UNPOOLED=postgresql://zonata_ci:zonata_ci_ephemeral_pass_not_real@zonata-render-pg16:5432/zonata_render_ci \
+            -e KMS_MASTER_KEY="${EPHEM_KMS}" \
+            -e JWT_SECRET="${EPHEM_JWT}" \
+            -e SESSION_SECRET="${EPHEM_SESS}" \
+            -e ZONATA_AUTH_SECRET="${EPHEM_AUTH}" \
+            -e METRICS_AUTH_TOKEN="${EPHEM_METRICS}" \
+            zonata-render-smoke:ci
+
+          READY=0
+          for i in $(seq 1 45); do
+            STATUS=$(curl -s -o /tmp/readyz.json -w "%{http_code}" http://127.0.0.1:18080/readyz || echo "000")
+            echo "Attempt $i/45: /readyz HTTP $STATUS"
+            if [ "$STATUS" = "200" ]; then
+              READY=1
+              break
+            fi
+            if ! docker ps -q -f name=zonata-render-app | grep -q .; then
+              echo "FATAL: zonata-render-app exited prematurely!"
+              break
+            fi
+            sleep 2
+          done
+
+          echo "=== /readyz body ==="
+          cat /tmp/readyz.json || true
+          echo ""
+          if [ "$READY" != "1" ]; then
+            echo "=== STARTUP LOGS (FAILURE) ==="
+            docker logs zonata-render-app || true
+            exit 1
+          fi
+
+          # Assert JSON readiness payload fields strictly.
+          python3 -c "
+          import json
+          d = json.load(open('/tmp/readyz.json'))
+          assert d.get('status') in ('READY', 'OK'), d
+          assert d['checks']['database']['status'] == 'OK', d
+          assert d['checks']['migrations']['status'] == 'OK', d
+          assert len(d['checks']['migrations'].get('pending') or []) == 0, d
+          print('Startup /readyz JSON verified:', d['checks']['migrations']['applied_count'], 'migrations applied')
+          "
+
+          # Verify /healthz and survive 15 uncached consecutive /readyz hits (> DATABASE_MAX_POOL_SIZE=8).
+          curl -fsS http://127.0.0.1:18080/healthz | python3 -m json.tool
+          for i in $(seq 1 15); do
+            CODE=$(curl -s -o /tmp/readyz_repeat.json -w "%{http_code}" http://127.0.0.1:18080/readyz)
+            if [ "$CODE" != "200" ]; then
+              echo "FATAL: /readyz degraded to HTTP $CODE on uncached probe #$i (possible pool leak)!"
+              cat /tmp/readyz_repeat.json || true
+              docker logs zonata-render-app || true
+              exit 1
+            fi
+          done
+          echo "Repeated uncached /readyz probe check (15/15 HTTP 200, pool max=8): PASS"
+
+          # Confirm DBOS actually launched inside the running app (not merely importable).
+          docker logs zonata-render-app > /tmp/app_startup.log 2>&1
+          if grep -q "DBOS launch unavailable" /tmp/app_startup.log; then
+            echo "FATAL: DBOS failed to launch in container!"
+            cat /tmp/app_startup.log
+            exit 1
+          fi
+          docker exec zonata-render-app python3 -c "import importlib.metadata; print('CONTAINER_DBOS_PKG_OK', importlib.metadata.version('dbos'))"
+
+      - name: Verify fresh-DB release-step mode (pg_runner then ZONATA_SKIP_STARTUP_MIGRATIONS=1)
+        run: |
+          set -euo pipefail
+          docker rm -f zonata-render-app
+          # 1. Run standalone release-step migrations against a brand-new empty PG16 DB.
+          docker run --rm \
+            --network zonata-render-net \
+            -e DATABASE_URL=postgresql://zonata_ci:zonata_ci_ephemeral_pass_not_real@zonata-render-pg16:5432/zonata_render_release_ci \
+            -e DATABASE_URL_UNPOOLED=postgresql://zonata_ci:zonata_ci_ephemeral_pass_not_real@zonata-render-pg16:5432/zonata_render_release_ci \
+            -e PG_MIGRATION_CONNECT_TIMEOUT_SEC=10 \
+            -e PG_MIGRATION_LOCK_TIMEOUT_MS=15000 \
+            -e PG_MIGRATION_STATEMENT_TIMEOUT_MS=60000 \
+            --entrypoint python3 \
+            zonata-render-smoke:ci -m migrations.pg_runner
+
+          # 2. Boot app with ZONATA_SKIP_STARTUP_MIGRATIONS=1 and ALL render.yaml env vars.
+          EPHEM_KMS="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          EPHEM_JWT="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          EPHEM_SESS="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          EPHEM_AUTH="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          EPHEM_METRICS="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+          docker run -d \
+            --name zonata-render-app \
+            --network zonata-render-net \
+            -p 18080:8080 \
+            -e PORT=8080 \
+            -e APP_ENV=staging \
+            -e ENVIRONMENT=staging \
+            -e ZONATA_SKIP_STARTUP_MIGRATIONS=1 \
+            -e ZONATA_STARTUP_MIGRATION_TIMEOUT_SEC=60 \
+            -e PG_MIGRATION_CONNECT_TIMEOUT_SEC=10 \
+            -e PG_MIGRATION_LOCK_TIMEOUT_MS=15000 \
+            -e PG_MIGRATION_STATEMENT_TIMEOUT_MS=60000 \
+            -e ZONATA_FABRIC_POLL_SEC=5 \
+            -e ZONATA_MISSION_SWEEP_SEC=5 \
+            -e ZONATA_STRICT_AUTH=1 \
+            -e ZONATA_DISABLE_DEMO_SEED=1 \
+            -e ZONATA_CLEAN_STARTUP=1 \
+            -e ZONATA_ALLOW_HOST_SHELL=0 \
+            -e ZONATA_EMBEDDED_WORKER=1 \
+            -e ZONATA_PROTECT_METRICS=1 \
+            -e DATABASE_MIN_POOL_SIZE=1 \
+            -e DATABASE_MAX_POOL_SIZE=8 \
+            -e DATABASE_URL=postgresql://zonata_ci:zonata_ci_ephemeral_pass_not_real@zonata-render-pg16:5432/zonata_render_release_ci \
+            -e DATABASE_URL_UNPOOLED=postgresql://zonata_ci:zonata_ci_ephemeral_pass_not_real@zonata-render-pg16:5432/zonata_render_release_ci \
+            -e KMS_MASTER_KEY="${EPHEM_KMS}" \
+            -e JWT_SECRET="${EPHEM_JWT}" \
+            -e SESSION_SECRET="${EPHEM_SESS}" \
+            -e ZONATA_AUTH_SECRET="${EPHEM_AUTH}" \
+            -e METRICS_AUTH_TOKEN="${EPHEM_METRICS}" \
+            zonata-render-smoke:ci
+
+          READY=0
+          for i in $(seq 1 30); do
+            STATUS=$(curl -s -o /tmp/readyz_skip.json -w "%{http_code}" http://127.0.0.1:18080/readyz || echo "000")
+            echo "Release-step attempt $i/30: /readyz HTTP $STATUS"
+            if [ "$STATUS" = "200" ]; then
+              READY=1
+              break
+            fi
+            if ! docker ps -q -f name=zonata-render-app | grep -q .; then
+              echo "FATAL: zonata-render-app exited prematurely in release-step mode!"
+              break
+            fi
+            sleep 2
+          done
+          cat /tmp/readyz_skip.json || true
+          echo ""
+          if [ "$READY" != "1" ]; then
+            docker logs zonata-render-app || true
+            exit 1
+          fi
+          python3 -c "
+          import json
+          d = json.load(open('/tmp/readyz_skip.json'))
+          assert d.get('status') in ('READY', 'OK'), d
+          assert d['checks']['migrations']['status'] == 'OK', d
+          assert len(d['checks']['migrations'].get('pending') or []) == 0, d
+          "
+          # Verify critical tables from 0055_missing_runtime_tables.sql exist on the fresh release-step DB.
+          docker exec zonata-render-pg16 psql -U zonata_ci -d zonata_render_release_ci -v ON_ERROR_STOP=1 -c "
+            SELECT 1 FROM pilot_organizations LIMIT 0;
+            SELECT 1 FROM corporate_employees LIMIT 0;
+            SELECT 1 FROM agent_leases LIMIT 0;
+            SELECT 1 FROM assistant_messages LIMIT 0;
+          "
+          echo "Fresh-DB release-step + 0055 tables /readyz check: PASS"
+
+      - name: Print diagnostics on failure
+        if: failure()
+        run: |
+          echo "=== APP CONTAINER LOGS ==="
+          docker logs zonata-render-app || true
+          echo "=== PG16 CONTAINER LOGS ==="
+          docker logs zonata-render-pg16 || true
+
+      - name: Cleanup containers and network
+        if: always()
+        run: |
+          docker rm -f zonata-render-app zonata-render-pg16 || true
+          docker network rm zonata-render-net || true

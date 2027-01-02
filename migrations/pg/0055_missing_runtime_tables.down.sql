@@ -1,0 +1,33 @@
+-- Rollback for 0055_missing_runtime_tables.sql (drops only if explicitly rolled back).
+-- Note: legacy tables may hold live data; run only on disposable/backup-verified DBs.
+DROP TABLE IF EXISTS meeting_integrations CASCADE;
+DROP TABLE IF EXISTS coworker_background_missions CASCADE;
+DROP TABLE IF EXISTS assistant_generated_documents CASCADE;
+DROP TABLE IF EXISTS assistant_messages CASCADE;
+DROP TABLE IF EXISTS assistant_jobs CASCADE;
+DROP TABLE IF EXISTS pilot_organizations CASCADE;
+DROP TABLE IF EXISTS workforce_requisitions CASCADE;
+DROP TABLE IF EXISTS kpi_measurements CASCADE;
+DROP TABLE IF EXISTS employee_tasks CASCADE;
+DROP TABLE IF EXISTS employee_sop_assignments CASCADE;
+DROP TABLE IF EXISTS employee_reporting_relationships CASCADE;
+DROP TABLE IF EXISTS employee_performance_reviews CASCADE;
+DROP TABLE IF EXISTS employee_knowledge_profiles CASCADE;
+DROP TABLE IF EXISTS employee_authority_profiles CASCADE;
+DROP TABLE IF EXISTS cross_department_collaborations CASCADE;
+DROP TABLE IF EXISTS corporate_missions CASCADE;
+DROP TABLE IF EXISTS corporate_knowledge_assets CASCADE;
+DROP TABLE IF EXISTS agent_execution_sessions CASCADE;
+DROP TABLE IF EXISTS agent_leases CASCADE;
+DROP TABLE IF EXISTS agent_instances CASCADE;
+DROP TABLE IF EXISTS agent_capabilities CASCADE;
+DROP TABLE IF EXISTS agent_template_versions CASCADE;
+DROP TABLE IF EXISTS agent_templates CASCADE;
+DROP TABLE IF EXISTS kpi_definitions CASCADE;
+DROP TABLE IF EXISTS employee_kras CASCADE;
+DROP TABLE IF EXISTS sop_versions CASCADE;
+DROP TABLE IF EXISTS sop_definitions CASCADE;
+DROP TABLE IF EXISTS corporate_employees CASCADE;
+DROP TABLE IF EXISTS corporate_positions CASCADE;
+DROP TABLE IF EXISTS corporate_departments CASCADE;
+DROP TABLE IF EXISTS organizations CASCADE;

@@ -13164,10 +13164,13 @@ def run_server(port=8080):
                     print(f"[!] PG migration warning: {_mig_res['error']}", flush=True)
             except Exception as exc:
                 print(f"[!] PG migration runner warning: {type(exc).__name__}: {exc}", flush=True)
-    try:
-        db._init_db()
-    except Exception as exc:
-        print(f"[!] Core schema init skipped/warning: {type(exc).__name__}: {exc}", flush=True)
+    if db.dialect != DatabaseDialect.POSTGRESQL:
+        try:
+            db._init_db()
+        except Exception as exc:
+            print(f"[!] Core schema init skipped/warning: {type(exc).__name__}: {exc}", flush=True)
+    else:
+        print("[*] Core SQLite schema bootstrap skipped on PostgreSQL (owned by migrations.pg_runner)", flush=True)
     try:
         from core.company_setup.schema import ensure_schema as ensure_company_schema
         ensure_company_schema()
@@ -13236,8 +13239,22 @@ def run_server(port=8080):
 
     proto_name = "https" if use_tls else "http"
     print(f"[*] Starting RoboAssistant Company OS 1.0 Server on port {port} ({proto_name.upper()} Multi-Threaded Engine)...", flush=True)
-    universal_automation_fabric.start_background_worker(poll_interval=0.5)
-    print("[*] Universal Automation Fabric Background Worker ACTIVE", flush=True)
+    import math as _math
+    def _parse_poll_sec(env_key: str, default_val: float) -> float:
+        raw = (os.environ.get(env_key) or "").strip()
+        if not raw:
+            return default_val
+        try:
+            v = float(raw)
+        except ValueError:
+            return default_val
+        if not _math.isfinite(v) or v <= 0:
+            return default_val
+        return max(0.25, min(v, 300.0))
+    _default_poll = 5.0 if (is_prod or app_env == "staging") else 0.5
+    _fabric_poll = _parse_poll_sec("ZONATA_FABRIC_POLL_SEC", _default_poll)
+    universal_automation_fabric.start_background_worker(poll_interval=_fabric_poll)
+    print(f"[*] Universal Automation Fabric Background Worker ACTIVE (poll={_fabric_poll}s)", flush=True)
 
     # Start tenant-scoped co-worker schedulers for companies that already
     # exist. This is asynchronous and skipped in test mode.
@@ -13290,8 +13307,9 @@ def run_server(port=8080):
         from core.work.dbos_engine import dbos_workflow_engine
         if dbos_workflow_engine.is_live_pg_ready():
             dbos_workflow_engine._ensure_launched()
-        durable_mission_runner.start_background_worker(interval_seconds=0.5)
-        print("[*] Durable Mission auto-resume worker ACTIVE", flush=True)
+        _msn_poll = _parse_poll_sec("ZONATA_MISSION_SWEEP_SEC", _default_poll)
+        durable_mission_runner.start_background_worker(interval_seconds=_msn_poll)
+        print(f"[*] Durable Mission auto-resume worker ACTIVE (poll={_msn_poll}s)", flush=True)
     except Exception as _msn_exc:
         print(f"[!] Durable Mission worker startup warning: {_msn_exc}", flush=True)
 
