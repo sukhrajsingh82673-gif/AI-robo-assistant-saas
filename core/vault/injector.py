@@ -36,6 +36,8 @@ class CredentialInjector:
         actor_id: str = "agent_executor",
         actor_role: str = "WORKER",
         is_human_approved: bool = False,
+        approval_id: Optional[str] = None,
+        grant_id: Optional[str] = None,
     ) -> Tuple[str, List[str]]:
         """
         Scans string for {{CREDENTIAL:name}} or {{SECRET:name}}.
@@ -60,6 +62,8 @@ class CredentialInjector:
                 actor_id=actor_id,
                 actor_role=actor_role,
                 is_human_approved=is_human_approved,
+                approval_id=approval_id,
+                grant_id=grant_id,
             )
 
             # Substitute placeholder with real secret

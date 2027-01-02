@@ -566,33 +566,110 @@ class DurableMissionCoordinator:
         if cached is not None:
             return cached, False
 
+        import math as _math
+        import os as _os
         now = time.time()
-        with self._lock, db.get_connection() as conn:
-            conn.execute(
-                """
-                INSERT INTO durable_mission_steps (
-                    tenant_id, company_id, idempotency_key, mission_id, step_key, status, attempt_count, started_at
-                ) VALUES (?, ?, ?, ?, ?, 'RUNNING', 1, ?)
-                ON CONFLICT (tenant_id, company_id, idempotency_key) DO UPDATE SET
-                    attempt_count = durable_mission_steps.attempt_count + 1,
-                    status = CASE WHEN durable_mission_steps.status = 'COMPLETED' THEN 'COMPLETED' ELSE 'RUNNING' END
-                """,
-                (tenant_id, cid, idempotency_key, mission_id, step_key, now),
-            )
-            conn.commit()
+        try:
+            _raw_ttl = float((_os.environ.get("ZONATA_STEP_RUNNING_TTL_SEC") or "120.0").strip())
+            lease_stale_sec = _raw_ttl if (_math.isfinite(_raw_ttl) and _raw_ttl > 0) else 120.0
+        except ValueError:
+            lease_stale_sec = 120.0
+        lease_stale_sec = max(5.0, min(lease_stale_sec, 3600.0))
 
-        result = effect_fn()
+        claim_attempt = 1
+        with self._lock, db.get_connection() as conn:
+            existing = conn.execute(
+                """
+                SELECT mission_id, status, result_json, started_at, attempt_count
+                FROM durable_mission_steps
+                WHERE tenant_id = ? AND company_id = ? AND idempotency_key = ?
+                """,
+                (tenant_id, cid, idempotency_key),
+            ).fetchone()
+            if existing:
+                ex_mid, ex_status, ex_result, ex_started, ex_attempt = (
+                    str(existing[0]), str(existing[1]), existing[2], float(existing[3] or 0.0), int(existing[4] or 0)
+                )
+                if ex_mid != mission_id:
+                    raise RuntimeError(
+                        f"IDEMPOTENCY_KEY_MISSION_MISMATCH: key '{idempotency_key}' belongs to mission '{ex_mid}', not '{mission_id}'."
+                    )
+                if ex_status == "COMPLETED":
+                    if ex_result is None:
+                        raise RuntimeError(
+                            f"CORRUPT_COMPLETED_STEP: step '{step_key}' ({idempotency_key}) is COMPLETED with NULL result."
+                        )
+                    return json.loads(ex_result), False
+                if ex_status == "RUNNING" and (now - ex_started) < lease_stale_sec:
+                    raise RuntimeError(
+                        f"STEP_ALREADY_RUNNING: step '{step_key}' ({idempotency_key}) is actively held by another worker."
+                    )
+                claim_attempt = ex_attempt + 1
+                upd = conn.execute(
+                    """
+                    UPDATE durable_mission_steps
+                    SET status = 'RUNNING', started_at = ?, attempt_count = ?
+                    WHERE tenant_id = ? AND company_id = ? AND mission_id = ? AND idempotency_key = ?
+                      AND status <> 'COMPLETED' AND attempt_count = ?
+                      AND (status <> 'RUNNING' OR started_at <= ?)
+                    """,
+                    (now, claim_attempt, tenant_id, cid, mission_id, idempotency_key, ex_attempt, now - lease_stale_sec),
+                )
+                conn.commit()
+                if getattr(upd, "rowcount", None) != 1:
+                    raise RuntimeError(
+                        f"STEP_ALREADY_RUNNING: concurrent claim lost for step '{step_key}' ({idempotency_key})."
+                    )
+            else:
+                ins = conn.execute(
+                    """
+                    INSERT INTO durable_mission_steps (
+                        tenant_id, company_id, idempotency_key, mission_id, step_key, status, attempt_count, started_at
+                    ) VALUES (?, ?, ?, ?, ?, 'RUNNING', 1, ?)
+                    ON CONFLICT (tenant_id, company_id, idempotency_key) DO NOTHING
+                    """,
+                    (tenant_id, cid, idempotency_key, mission_id, step_key, now),
+                )
+                conn.commit()
+                if getattr(ins, "rowcount", None) != 1:
+                    raise RuntimeError(
+                        f"STEP_ALREADY_RUNNING: concurrent insert lost for step '{step_key}' ({idempotency_key})."
+                    )
+                claim_attempt = 1
+
+        try:
+            result = effect_fn()
+        except Exception:
+            # Release RUNNING claim ONLY if this exact attempt_count still owns the row (fences zombie workers).
+            with self._lock, db.get_connection() as conn:
+                conn.execute(
+                    """
+                    UPDATE durable_mission_steps
+                    SET status = 'FAILED'
+                    WHERE tenant_id = ? AND company_id = ? AND mission_id = ?
+                      AND idempotency_key = ? AND status = 'RUNNING' AND attempt_count = ?
+                    """,
+                    (tenant_id, cid, mission_id, idempotency_key, claim_attempt),
+                )
+                conn.commit()
+            raise
         ev_id = f"ev_{step_key}_{idempotency_key[:8]}"
         done_ts = time.time()
         with self._lock, db.get_connection() as conn:
-            conn.execute(
+            fin = conn.execute(
                 """
                 UPDATE durable_mission_steps
                 SET status = 'COMPLETED', result_json = ?, evidence_id = ?, completed_at = ?
-                WHERE tenant_id = ? AND company_id = ? AND idempotency_key = ? AND status <> 'COMPLETED'
+                WHERE tenant_id = ? AND company_id = ? AND mission_id = ?
+                  AND idempotency_key = ? AND status = 'RUNNING' AND attempt_count = ?
                 """,
-                (json.dumps(result), ev_id, done_ts, tenant_id, cid, idempotency_key),
+                (json.dumps(result), ev_id, done_ts, tenant_id, cid, mission_id, idempotency_key, claim_attempt),
             )
+            if getattr(fin, "rowcount", None) != 1:
+                conn.rollback()
+                raise RuntimeError(
+                    f"STEP_LEASE_LOST: step '{step_key}' ({idempotency_key}) was superseded before completion."
+                )
             cur_ev = conn.execute(
                 "SELECT evidence_ids_json FROM durable_missions WHERE mission_id = ? AND tenant_id = ?",
                 (mission_id, tenant_id),

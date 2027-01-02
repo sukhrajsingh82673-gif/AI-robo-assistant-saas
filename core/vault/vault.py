@@ -69,24 +69,37 @@ class OriginBoundSecretVault:
         """Derives per-tenant cryptographic subkey from root key."""
         return hmac.new(self._root_key, tenant_id.encode("utf-8"), hashlib.sha256).digest()
 
-    def _encrypt(self, plaintext: str, tenant_id: str) -> str:
-        """Authenticated AES-XOR-HMAC envelope encryption per tenant."""
+    def _encrypt(self, plaintext: str, tenant_id: str, context: str = "") -> str:
+        """Authenticated AES-256-GCM envelope encryption per tenant with full AAD binding."""
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
         tenant_key = self._derive_tenant_key(tenant_id)
-        iv = os.urandom(16)
-        stream_key = hashlib.sha256(tenant_key + iv).digest()
-        plain_bytes = plaintext.encode("utf-8")
-        cipher_bytes = bytes([b ^ stream_key[i % len(stream_key)] for i, b in enumerate(plain_bytes)])
-        mac = hmac.new(tenant_key, iv + cipher_bytes, hashlib.sha256).digest()
+        nonce = os.urandom(12)
+        aad = f"zonata-vault:{tenant_id}:{context}".encode("utf-8")
+        ct = AESGCM(tenant_key).encrypt(nonce, plaintext.encode("utf-8"), aad)
         envelope = {
-            "iv": base64.b64encode(iv).decode("ascii"),
-            "ct": base64.b64encode(cipher_bytes).decode("ascii"),
-            "mac": base64.b64encode(mac).decode("ascii"),
+            "alg": "AES-256-GCM",
+            "nonce": base64.b64encode(nonce).decode("ascii"),
+            "ct": base64.b64encode(ct).decode("ascii"),
         }
         return json.dumps(envelope)
 
-    def _decrypt(self, envelope_json: str, tenant_id: str) -> str:
+    def _decrypt(self, envelope_json: str, tenant_id: str, context: str = "") -> str:
         tenant_key = self._derive_tenant_key(tenant_id)
         envelope = json.loads(envelope_json)
+        if envelope.get("alg") == "AES-256-GCM":
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+            nonce = base64.b64decode(envelope["nonce"])
+            ct = base64.b64decode(envelope["ct"])
+            aad = f"zonata-vault:{tenant_id}:{context}".encode("utf-8")
+            plain_bytes = AESGCM(tenant_key).decrypt(nonce, ct, aad)
+            return plain_bytes.decode("utf-8")
+
+        # Legacy SHA256-XOR-HMAC fallback is restricted to explicit migration opt-in in prod/staging.
+        from core.runtime_env import is_staging_or_prod_environment
+        if is_staging_or_prod_environment() and os.environ.get("ZONATA_ALLOW_LEGACY_VAULT_ENVELOPE") != "1":
+            raise ValueError("Legacy XOR vault envelope rejected in staging/production; re-encrypt with AES-256-GCM.")
         iv = base64.b64decode(envelope["iv"])
         cipher_bytes = base64.b64decode(envelope["ct"])
         expected_mac = base64.b64decode(envelope["mac"])
@@ -213,8 +226,9 @@ class OriginBoundSecretVault:
         secret_id = f"sec_{uuid.uuid4().hex[:12]}"
         now = time.time()
 
-        enc_secret = self._encrypt(raw_secret, tenant_id)
-        enc_username = self._encrypt(username, tenant_id) if username else None
+        aad_ctx = f"{company_id}:{secret_id}:{name}:{normalized_origin}"
+        enc_secret = self._encrypt(raw_secret, tenant_id, context=aad_ctx)
+        enc_username = self._encrypt(username, tenant_id, context=aad_ctx) if username else None
 
         agents_json = json.dumps((allowed_agent_ids if allowed_agent_ids is not None else allowed_agents) or [])
         roles_json = json.dumps(allowed_roles or [])
@@ -296,6 +310,8 @@ class OriginBoundSecretVault:
         actor_id: str = "agent_executor",
         actor_role: str = "WORKER",
         is_human_approved: bool = False,
+        approval_id: Optional[str] = None,
+        grant_id: Optional[str] = None,
     ) -> Tuple[Optional[str], str]:
         """
         Validates origin, verifies privilege policy, decrypts credential,
@@ -379,28 +395,77 @@ class OriginBoundSecretVault:
                 f"Injection into target '{target_url}' was refused on the host."
             )
 
-        # 3. High-Privilege ActionGateway Approval Gate (Acceptance criterion e & Rule 27)
-        if priv_level == PrivilegeLevel.HIGH_PRIVILEGE and not is_human_approved:
-            evidence_service.record_event(
-                tenant_id=tenant_id,
-                company_id=company_id,
-                event_type="CREDENTIAL_INJECTION_APPROVAL_REQUIRED",
-                payload={
-                    "secret_id": secret_id,
-                    "name": name,
-                    "privilege_level": priv_level.value,
-                    "actor_id": actor_id,
-                    "reason": "HIGH_PRIVILEGE_REQUIRES_HUMAN_APPROVAL",
-                },
-            )
-            raise HighPrivilegeApprovalRequiredError(
-                f"HIGH PRIVILEGE GATE: Credential '{name}' carries {priv_level.value} privilege. "
-                "Explicit human ActionGateway confirmation is required before injection."
-            )
+        # 3. High-Privilege ActionGateway Approval Gate (single-use CAS, scope-bound, Rule 27)
+        if priv_level == PrivilegeLevel.HIGH_PRIVILEGE:
+            verified_approval = False
+            fail_reason = "HIGH_PRIVILEGE_REQUIRES_VERIFIED_APPROVAL_OR_GRANT"
+            inject_action_id = f"vault_inj_{uuid.uuid4().hex[:12]}"
+            expected_resource = f"{bound_origin}:{name}"
+            if approval_id:
+                try:
+                    from core.authority.approvals import approvals_manager
+                    ok_a, code_a, msg_a = approvals_manager.consume_approval(
+                        approval_id=approval_id,
+                        tenant_id=tenant_id,
+                        company_id=company_id,
+                        action_id=inject_action_id,
+                        current_payload={"name": name, "origin": bound_origin},
+                        current_action_class="CREDENTIAL_INJECT",
+                        principal_id=actor_id,
+                    )
+                    verified_approval = bool(ok_a)
+                    if not ok_a:
+                        fail_reason = f"{code_a}: {msg_a}"
+                except Exception as exc:
+                    logger.warning("Vault approval verification failed for '%s': %s", name, type(exc).__name__)
+                    verified_approval = False
+                    fail_reason = f"APPROVAL_VERIFICATION_ERROR: {type(exc).__name__}"
+            elif grant_id:
+                try:
+                    from core.authority.grants import authority_gateway
+                    ok_g, code_g = authority_gateway.consume_grant(
+                        grant_id,
+                        tenant_id=tenant_id,
+                        identity_id=actor_id,
+                        operation="CREDENTIAL_INJECT",
+                        resource=expected_resource,
+                        action_id=inject_action_id,
+                    )
+                    verified_approval = bool(ok_g)
+                    if not ok_g:
+                        fail_reason = f"GRANT_REJECTED: {code_g}"
+                except Exception as exc:
+                    logger.warning("Vault grant verification failed for '%s': %s", name, type(exc).__name__)
+                    verified_approval = False
+                    fail_reason = f"GRANT_VERIFICATION_ERROR: {type(exc).__name__}"
+            else:
+                # Bare boolean caller flag is trusted ONLY in explicit dev/test env without strict flags.
+                from core.runtime_env import is_dev_environment
+                _is_explicit_test = is_dev_environment() and os.environ.get("ZONATA_TEST_MODE") == "1"
+                verified_approval = bool(is_human_approved and _is_explicit_test)
 
-        # 4. Decrypt inside engine
-        plain_username = self._decrypt(enc_username, tenant_id) if enc_username else None
-        plain_secret = self._decrypt(enc_secret, tenant_id)
+            if not verified_approval:
+                evidence_service.record_event(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    event_type="CREDENTIAL_INJECTION_APPROVAL_REQUIRED",
+                    payload={
+                        "secret_id": secret_id,
+                        "name": name,
+                        "privilege_level": priv_level.value,
+                        "actor_id": actor_id,
+                        "reason": fail_reason,
+                    },
+                )
+                raise HighPrivilegeApprovalRequiredError(
+                    f"HIGH PRIVILEGE GATE: Credential '{name}' carries {priv_level.value} privilege. "
+                    f"Refused ({fail_reason}). A verified, single-use, tenant-scoped ActionGateway approval_id or grant_id is required."
+                )
+
+        # 4. Decrypt inside engine with full AAD context binding
+        aad_ctx = f"{company_id}:{secret_id}:{name}:{bound_origin}"
+        plain_username = self._decrypt(enc_username, tenant_id, context=aad_ctx) if enc_username else None
+        plain_secret = self._decrypt(enc_secret, tenant_id, context=aad_ctx)
 
         # Update last_used_at
         with db.get_connection() as conn:
