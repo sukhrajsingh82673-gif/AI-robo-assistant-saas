@@ -65,10 +65,29 @@ class Playbook:
 
 
 class CoworkerDecisionRouter:
-    """Policy-first execution router, fail-closed recovery ladder, and playbook store."""
+    """Policy-first execution router, fail-closed recovery ladder, and DB-backed playbook store."""
 
-    def __init__(self) -> None:
+    def __init__(self, persist: bool = True) -> None:
+        self._persist = persist
         self._playbooks: Dict[str, List[Playbook]] = {}
+
+    def _ensure_table(self, conn: Any) -> None:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS coworker_playbooks (
+                playbook_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                company_id TEXT NOT NULL DEFAULT '',
+                capability TEXT NOT NULL,
+                version INTEGER NOT NULL,
+                method TEXT NOT NULL,
+                steps_json TEXT NOT NULL,
+                verified INTEGER NOT NULL DEFAULT 0,
+                evidence_id TEXT,
+                created_at DOUBLE PRECISION NOT NULL
+            )
+            """
+        )
 
     def select_method(self, candidates: List[ExecutionCandidate]) -> Optional[ExecutionCandidate]:
         """Filters out policy-forbidden candidates FIRST, then ranks by preference/safety."""
@@ -126,19 +145,94 @@ class CoworkerDecisionRouter:
         method: str,
         steps: List[str],
         verified: bool,
+        company_id: str = "",
+        evidence_id: Optional[str] = None,
     ) -> Playbook:
         if not verified:
             raise ValueError("Only independently verified runs may be saved as Playbooks.")
-        key = f"{tenant_id}:{capability}"
+        if not tenant_id:
+            raise ValueError("tenant_id is mandatory for saving Playbooks.")
+        import json as _json
+        import logging as _logging
+        import uuid as _uuid
+        key = (tenant_id, company_id, capability)
+        next_ver = len(self._playbooks.get(key, [])) + 1
+        pb_id = f"pb_{_uuid.uuid4().hex}"
+        if self._persist:
+            from core.db import db
+            with db.get_connection() as conn:
+                self._ensure_table(conn)
+                row = conn.execute(
+                    "SELECT MAX(version) FROM coworker_playbooks WHERE tenant_id = ? AND company_id = ? AND capability = ?",
+                    (tenant_id, company_id, capability),
+                ).fetchone()
+                if row and row[0] is not None:
+                    next_ver = max(next_ver, int(row[0]) + 1)
+                now = time.time()
+                conn.execute(
+                    """
+                    INSERT INTO coworker_playbooks
+                    (playbook_id, tenant_id, company_id, capability, version, method, steps_json, verified, evidence_id, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                    """,
+                    (pb_id, tenant_id, company_id, capability, next_ver, method, _json.dumps(list(steps)), evidence_id, now),
+                )
+                conn.commit()
+                pb = Playbook(
+                    playbook_id=pb_id, tenant_id=tenant_id, capability=capability,
+                    version=next_ver, method=method, steps=list(steps), verified=True, created_at=now,
+                )
+                self._playbooks.setdefault(key, []).append(pb)
+                return pb
         versions = self._playbooks.setdefault(key, [])
         pb = Playbook(
-            playbook_id=f"pb_{capability}_v{len(versions) + 1}",
+            playbook_id=pb_id,
             tenant_id=tenant_id,
             capability=capability,
-            version=len(versions) + 1,
+            version=next_ver,
             method=method,
             steps=list(steps),
             verified=True,
         )
         versions.append(pb)
         return pb
+
+    def list_playbooks(self, tenant_id: str, capability: Optional[str] = None, company_id: str = "") -> List[Playbook]:
+        if not tenant_id:
+            return []
+        if self._persist:
+            import json as _json
+            from core.db import db
+            with db.get_connection() as conn:
+                self._ensure_table(conn)
+                if capability:
+                    rows = conn.execute(
+                        """SELECT playbook_id, tenant_id, capability, version, method, steps_json, verified, created_at
+                           FROM coworker_playbooks WHERE tenant_id = ? AND company_id = ? AND capability = ? ORDER BY version ASC""",
+                        (tenant_id, company_id, capability),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        """SELECT playbook_id, tenant_id, capability, version, method, steps_json, verified, created_at
+                           FROM coworker_playbooks WHERE tenant_id = ? AND company_id = ? ORDER BY capability, version ASC""",
+                        (tenant_id, company_id),
+                    ).fetchall()
+            return [
+                Playbook(
+                    playbook_id=str(r[0]), tenant_id=str(r[1]), capability=str(r[2]),
+                    version=int(r[3]), method=str(r[4]), steps=_json.loads(r[5] or "[]"),
+                    verified=bool(r[6]), created_at=float(r[7] or 0.0),
+                )
+                for r in rows
+            ]
+        if capability:
+            return list(self._playbooks.get((tenant_id, company_id, capability), []))
+        out: List[Playbook] = []
+        for (t, c, _cap), vals in self._playbooks.items():
+            if t == tenant_id and c == company_id:
+                out.extend(vals)
+        return out
+
+    def get_latest_playbook(self, tenant_id: str, capability: str, company_id: str = "") -> Optional[Playbook]:
+        pbs = self.list_playbooks(tenant_id, capability, company_id=company_id)
+        return pbs[-1] if pbs else None

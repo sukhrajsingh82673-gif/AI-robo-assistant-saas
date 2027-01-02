@@ -45,12 +45,16 @@ class GovernedBrowserEngine:
         self.injector = injector or CredentialInjector(vault=self.vault)
         self.download_pipeline = download_pipeline or BrowserDownloadPipeline()
         self.port = port or browser_port
-        self._current_url: str = "about:blank"
-        self._current_page_snapshot: Optional[BrowserPageSnapshot] = None
+        self._urls_by_scope: Dict[Tuple[str, str], str] = {}
+        self._snapshots_by_scope: Dict[Tuple[str, str], BrowserPageSnapshot] = {}
+
+    def get_current_url(self, tenant_id: str, company_id: str) -> str:
+        return self._urls_by_scope.get((tenant_id or "", company_id or ""), "about:blank")
 
     @property
     def current_url(self) -> str:
-        return self._current_url
+        # Never expose a tenant's URL via unscoped property.
+        return "about:blank"
 
     def _check_killswitch(self, tenant_id: str, company_id: str) -> Optional[BrowserExecutionResult]:
         try:
@@ -91,6 +95,13 @@ class GovernedBrowserEngine:
         3. Untrusted content delimiting (Rule 26).
         4. Audit recording in Merkle evidence ledger.
         """
+        if not str(tenant_id or "").strip() or not str(company_id or "").strip():
+            return BrowserExecutionResult(
+                status=PortStatus.FAILED,
+                provider="scope_guard",
+                blocked_reason="MISSING_TENANT_SCOPE",
+                error="tenant_id and company_id are mandatory for browser navigation",
+            )
         halted = self._check_killswitch(tenant_id, company_id)
         if halted is not None:
             return halted
@@ -98,8 +109,10 @@ class GovernedBrowserEngine:
         provider = self.port.resolve_provider()
         exec_res: BrowserExecutionResult = provider.navigate(url, tenant_id, company_id)
 
-        self._current_url = url
-        self._current_page_snapshot = exec_res.page_snapshot
+        scope = (tenant_id, company_id)
+        if exec_res.status == PortStatus.OK and exec_res.page_snapshot:
+            self._urls_by_scope[scope] = exec_res.page_snapshot.url or url
+            self._snapshots_by_scope[scope] = exec_res.page_snapshot
 
         if not exec_res.page_snapshot:
             return exec_res
@@ -162,7 +175,7 @@ class GovernedBrowserEngine:
         if hasattr(provider, "current_url"):
             live_url = provider.current_url(tenant_id, company_id)
         else:
-            live_url = self._current_url
+            live_url = self.get_current_url(tenant_id, company_id)
         if not live_url or live_url == "about:blank":
             raise ValueError("Browser has no active page loaded.")
 
@@ -234,10 +247,21 @@ class GovernedBrowserEngine:
             company_id=company_id,
         )
 
-    def extract_page_content_delimited(self) -> str:
-        """Rule 26: Returns page content safely wrapped in data delimiters."""
-        if self._current_page_snapshot:
-            return f"<<<PAGE_CONTENT>>>\n{self._current_page_snapshot.raw_content}\n<<<END_PAGE_CONTENT>>>"
+    def extract_page_content_delimited(self, tenant_id: Optional[str] = None, company_id: Optional[str] = None) -> str:
+        """Rule 26: Returns page content safely wrapped in data delimiters with breakout neutralization."""
+        snap = None
+        if tenant_id is not None and company_id is not None:
+            snap = self._snapshots_by_scope.get((tenant_id, company_id))
+        elif len(self._snapshots_by_scope) == 1 and tenant_id is None and company_id is None:
+            # Legacy no-arg caller compatibility when only a single isolated scope exists.
+            snap = next(iter(self._snapshots_by_scope.values()))
+        if snap:
+            safe_body = (
+                str(snap.raw_content or "")
+                .replace("<<<END_PAGE_CONTENT>>>", "[END_PAGE_CONTENT_ESCAPED]")
+                .replace("<<<PAGE_CONTENT>>>", "[PAGE_CONTENT_ESCAPED]")
+            )
+            return f"<<<PAGE_CONTENT>>>\n{safe_body}\n<<<END_PAGE_CONTENT>>>"
         return "<<<PAGE_CONTENT>>>\nabout:blank\n<<<END_PAGE_CONTENT>>>"
 
     @staticmethod
@@ -266,7 +290,7 @@ class GovernedBrowserEngine:
             return halted
         provider = self.port.resolve_provider()
         res = provider.submit(selector, tenant_id=tenant_id, company_id=company_id)
-        url_now = provider.current_url(tenant_id, company_id) if hasattr(provider, "current_url") else self._current_url
+        url_now = provider.current_url(tenant_id, company_id) if hasattr(provider, "current_url") else self.get_current_url(tenant_id, company_id)
         evidence_service.record_event(
             tenant_id=tenant_id,
             company_id=company_id,
@@ -287,7 +311,7 @@ class GovernedBrowserEngine:
             raise PermissionError(f"Rule 24: Uploading sensitive host/vault file '{os.path.basename(real_path)}' is forbidden.")
         provider = self.port.resolve_provider()
         res = provider.upload(selector, real_path, tenant_id=tenant_id, company_id=company_id)
-        url_now = provider.current_url(tenant_id, company_id) if hasattr(provider, "current_url") else self._current_url
+        url_now = provider.current_url(tenant_id, company_id) if hasattr(provider, "current_url") else self.get_current_url(tenant_id, company_id)
         evidence_service.record_event(
             tenant_id=tenant_id,
             company_id=company_id,

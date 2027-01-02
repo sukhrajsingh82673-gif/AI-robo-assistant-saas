@@ -115,10 +115,12 @@ class UniversalCoworkerEngine:
         self.qualification_harness = ProviderQualificationHarness(self.provider_reg)
 
         # 5. Governance, Safety & Authentication
+        from .decision_router import CoworkerDecisionRouter
         self.credential_authority = CredentialAuthority(tenant_id)
         self.policy_evaluator = CoworkerPolicyEvaluator(tenant_id)
         self.killswitch = KillSwitchMatrix(tenant_id)
-        self.takeover_mgr = HumanTakeoverManager()
+        self.takeover_mgr = HumanTakeoverManager(tenant_id=tenant_id)
+        self.decision_router = CoworkerDecisionRouter()
 
         # 6. Verification & Evidence
         self.verifier = IndependentVerificationEngine(tenant_id)
@@ -305,6 +307,33 @@ class UniversalCoworkerEngine:
             ver = VerificationResult(status=VerificationStatus.FAILED, verified_by="KillSwitchMatrix")
             return res, ver, ExecutionState.KILLSWITCH
 
+        # 1b. Human Takeover Enforcement (persisted per tenant/mission; fail closed on DB errors & all non-AI modes)
+        if task.mission_id:
+            try:
+                _sess = self.takeover_mgr._load_session(task.mission_id)
+            except Exception as _to_exc:
+                task.state = ExecutionState.PAUSED_TAKEOVER
+                res = ExecutionResult(
+                    provider_id="none",
+                    capability_id=task.capability_id,
+                    execution_id=f"takeover_err_{task.task_id}",
+                    status="PAUSED_HUMAN_TAKEOVER",
+                    error_message=f"Fail-closed takeover check error: {_to_exc}",
+                )
+                ver = VerificationResult(status=VerificationStatus.NOT_VERIFIED, verified_by="HumanTakeoverManager")
+                return res, ver, ExecutionState.PAUSED_TAKEOVER
+            if _sess is not None and _sess.get("mode") != SupervisedControlMode.AI_CONTROL:
+                task.state = ExecutionState.PAUSED_TAKEOVER
+                res = ExecutionResult(
+                    provider_id="none",
+                    capability_id=task.capability_id,
+                    execution_id=f"takeover_{task.task_id}",
+                    status="PAUSED_HUMAN_TAKEOVER",
+                    error_message=f"AI paused: session '{task.mission_id}' is in mode {_sess['mode'].value}",
+                )
+                ver = VerificationResult(status=VerificationStatus.NOT_VERIFIED, verified_by="HumanTakeoverManager")
+                return res, ver, ExecutionState.PAUSED_TAKEOVER
+
         # 2. Check capability
         task.state = ExecutionState.CHECK_CAPABILITIES
         cap = self.capability_reg.get_capability(task.capability_id)
@@ -406,14 +435,39 @@ class UniversalCoworkerEngine:
             task.result = exec_res
             task.verification = verification
 
-            # 10. Record Tamper-Evident Evidence
-            self.evidence_adapter.record_coworker_action(
+            # 10. Record Tamper-Evident Evidence & Versioned Verified Playbook
+            ev_digest = self.evidence_adapter.record_coworker_action(
                 task.mission_id,
                 task,
                 exec_res,
                 verification,
                 authorization_id=f"auth_{worker.worker_id[:8]}"
             )
+            if verification.status == VerificationStatus.VERIFIED:
+                try:
+                    _prov_id = str(task.selected_provider or "").lower()
+                    if "api" in _prov_id:
+                        _method = "official_api"
+                    elif "mcp" in _prov_id or "a2a" in _prov_id:
+                        _method = "mcp_a2a"
+                    elif "terminal" in _prov_id or "openhands" in _prov_id:
+                        _method = "cli"
+                    elif "playwright" in _prov_id or "browser" in _prov_id:
+                        _method = "browser"
+                    else:
+                        _method = "desktop_vision"
+                    self.decision_router.save_verified_playbook(
+                        tenant_id=self.tenant_id,
+                        company_id=self.company_id,
+                        capability=task.capability_id,
+                        method=_method,
+                        steps=[f"route:{task.selected_provider}", f"execute:{task.capability_id}", f"verify:{verification.verified_by}"],
+                        verified=True,
+                        evidence_id=str(ev_digest or ""),
+                    )
+                except Exception as _pb_exc:
+                    import logging as _logging
+                    _logging.getLogger("zonata.coworker.engine").warning("Failed to persist verified playbook: %s", _pb_exc)
             return exec_res, verification, ExecutionState.SUCCESS
 
         elif verification.status == VerificationStatus.UNCERTAIN:

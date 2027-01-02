@@ -1109,6 +1109,24 @@
       }
       return;
     }
+    var msnCancel = e.target.closest('[data-msn-cancel]');
+    if (msnCancel) {
+      e.preventDefault();
+      var cId = msnCancel.getAttribute('data-msn-cancel');
+      if (!cId) return;
+      msnCancel.disabled = true;
+      C.api('/api/missions/durable/' + encodeURIComponent(cId) + '/cancel', { method: 'POST', body: { reason: 'Stopped by owner from phone/desktop UI' } })
+        .then(function () {
+          C.toast('Mission stopped', 'success');
+          var mView = document.getElementById('view-operations');
+          if (mView && mView.querySelector('#uraMissionsBody')) paintMissions(mView);
+        })
+        .catch(function (err) {
+          msnCancel.disabled = false;
+          C.toast((err && err.message) || 'Could not stop mission', 'error');
+        });
+      return;
+    }
     var msnApprove = e.target.closest('[data-msn-approve]');
     if (msnApprove) {
       e.preventDefault();
@@ -1290,17 +1308,35 @@
             '<h3 style="margin:0 0 4px;font-size:0.95rem;">' + h(m.objective) + '</h3>' +
             '<div style="font-size:12px;color:var(--ura-fg-2);display:grid;gap:2px;">' +
               '<div><b>To:</b> ' + h((m.to || []).join(', ')) + ' · <b>Subject:</b> ' + h(m.subject || '') + '</div>' +
-              '<div><b>Step:</b> ' + h(m.current_step || '') + '</div>' +
+              '<div><b>Step:</b> ' + h(m.current_step || '') +
+                (function () {
+                  var rawCost = (m.actual_cost_usd !== undefined && m.actual_cost_usd !== null) ? m.actual_cost_usd : m.estimated_cost_usd;
+                  if (rawCost === undefined || rawCost === null || rawCost === '') return '';
+                  var numCost = Number(rawCost);
+                  return isNaN(numCost) ? '' : (' · <b>Cost:</b> $' + h(numCost.toFixed(4)));
+                })() +
+              '</div>' +
               (m.research_summary ? '<div><b>Research:</b> ' + h(m.research_summary) + '</div>' : '') +
               (m.error_message ? '<div style="color:var(--ura-bad);"><b>Error:</b> ' + h(m.error_message) + '</div>' : '') +
               (ver ? '<div><b>Result:</b> draft ' + h(ver.draft_status || '') + ' · approval ' + h(ver.approval_status || '') + (ver.message_id ? ' · ' + h(ver.message_id) : '') + '</div>' : '') +
             '</div>' +
-            (st === 'WAITING_APPROVAL' && m.approval_id ? (
-              '<div class="ura-head-actions" style="margin-top:10px;">' +
+            '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:8px;font-size:11px;color:var(--ura-fg-2);">' +
+              ['RESEARCH', 'DRAFT', 'APPROVE', 'SEND', 'VERIFY'].map(function (stage) {
+                var cur = String(m.current_step || '').toUpperCase();
+                var failedOrCancelled = (st === 'CANCELLED' || st === 'FAILED' || st === 'NOT_CONFIGURED' || st === 'NOT_IMPLEMENTED' || st === 'UNKNOWN_OUTCOME');
+                var done = (st === 'COMPLETED' && vs === 'VERIFIED') || (!failedOrCancelled && ((stage === 'RESEARCH' && !!m.research_summary) || (stage === 'DRAFT' && (st === 'WAITING_APPROVAL' || st === 'COMPLETED'))));
+                return '<span class="ura-pill ' + (done ? 'good' : (cur.indexOf(stage) !== -1 ? 'warn' : '')) + '" style="font-size:10px;padding:1px 6px;">' + h(stage) + '</span>';
+              }).join('') +
+            '</div>' +
+            '<div class="ura-head-actions" style="margin-top:10px;flex-wrap:wrap;">' +
+              (st === 'WAITING_APPROVAL' && m.approval_id ? (
                 '<button class="ura-btn primary small" type="button" data-msn-approve="' + h(m.approval_id) + '">' + icon('check') + 'Approve</button>' +
-                '<button class="ura-btn small" type="button" data-msn-decline="' + h(m.approval_id) + '">' + icon('x') + 'Decline</button>' +
-              '</div>'
-            ) : '') +
+                '<button class="ura-btn small" type="button" data-msn-decline="' + h(m.approval_id) + '">' + icon('x') + 'Decline</button>'
+              ) : '') +
+              ((st === 'QUEUED' || st === 'RUNNING' || st === 'WAITING_APPROVAL') ? (
+                '<button class="ura-btn small danger" type="button" data-msn-cancel="' + h(m.mission_id) + '">' + icon('x') + 'Stop</button>'
+              ) : '') +
+            '</div>' +
           '</div>';
         }).join('') + '</div>' : emptyCard('No durable missions yet', 'Start a mission above. It will research, draft, wait for your approval, send once, and verify.'));
       if (needsPoll && el.classList.contains('active')) {

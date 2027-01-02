@@ -429,12 +429,50 @@ class PlaywrightBrowserProvider(BaseBrowserProvider):
         self._contexts: Dict[Tuple[str, str], Any] = {}
         self._pages: Dict[Tuple[str, str], Any] = {}
         self._tabs: Dict[str, Tuple[Any, Tuple[str, str]]] = {}
+        self._egress_allowlist: Dict[Tuple[str, str], set] = {}
         self._executor = None
         try:
             import playwright  # noqa: F401
             self._playwright_available = True
         except ImportError:
             self._playwright_available = False
+
+    def set_egress_allowlist(self, tenant_id: str, company_id: str, hosts: List[str]) -> None:
+        """Restricts Playwright egress for (tenant_id, company_id) to explicit hosts (default: deny all external)."""
+        tid = str(tenant_id or "").strip()
+        cid = str(company_id or "").strip()
+        if not tid or not cid:
+            raise ValueError("tenant_id and company_id are mandatory for set_egress_allowlist.")
+        scope = (tid, cid)
+        self._egress_allowlist[scope] = {str(h).strip().lower() for h in (hosts or []) if str(h).strip()}
+
+    def _validate_target_url(self, url: str, tenant_id: str, company_id: str) -> Optional[str]:
+        """Returns error string if URL violates scheme, SSRF, or default-deny tenant egress policy."""
+        import urllib.parse
+        from core.runtime_env import is_dev_environment
+        parsed = urllib.parse.urlparse(str(url or ""))
+        if parsed.scheme not in ("http", "https"):
+            return f"BLOCKED_SCHEME: '{parsed.scheme}' is forbidden; only http/https allowed."
+        host = (parsed.hostname or "").strip().lower()
+        if not host:
+            return "BLOCKED_EMPTY_HOST"
+        tid = str(tenant_id or "").strip()
+        cid = str(company_id or "").strip()
+        if not tid or not cid:
+            return "MISSING_TENANT_SCOPE"
+        scope = (tid, cid)
+        allowed = self._egress_allowlist.get(scope, set())
+        if host not in allowed:
+            return f"EGRESS_DENIED: host '{host}' is not in tenant/mission egress allowlist."
+        is_loopback = is_dev_environment() and host in ("localhost", "127.0.0.1", "::1")
+        try:
+            from core.net_safety import resolve_and_validate_target
+            err_code, _meta = resolve_and_validate_target(url, allow_loopback=is_loopback)
+            if err_code is not None:
+                return f"SSRF_BLOCKED: {err_code}"
+        except Exception as exc:
+            return f"SSRF_BLOCKED: {exc}"
+        return None
 
     def _run_on_pw_thread(self, fn):
         import concurrent.futures
@@ -461,7 +499,19 @@ class PlaywrightBrowserProvider(BaseBrowserProvider):
             self._playwright = sync_playwright().start()
         if self._browser is None:
             self._browser = self._playwright.chromium.launch(headless=True)
-        ctx = self._browser.new_context()
+        ctx = self._browser.new_context(accept_downloads=True)
+
+        def _egress_guard(route):
+            req_url = route.request.url
+            err = self._validate_target_url(req_url, tenant_id, company_id)
+            if err is not None:
+                logger.warning("Playwright egress aborted (%s): %s", scope, err)
+                route.abort("blockedbyclient")
+                return
+            route.continue_()
+
+        # Context-level route intercepts ALL tabs, iframes, and popups (not just the initial page).
+        ctx.route("**/*", _egress_guard)
         page = ctx.new_page()
         self._contexts[scope] = ctx
         self._pages[scope] = page
@@ -477,6 +527,15 @@ class PlaywrightBrowserProvider(BaseBrowserProvider):
 
     def navigate(self, url: str, tenant_id: str, company_id: str) -> BrowserExecutionResult:
         start_time = time.time()
+        guard_err = self._validate_target_url(url, tenant_id, company_id)
+        if guard_err is not None:
+            return BrowserExecutionResult(
+                status=PortStatus.FAILED,
+                provider=self.name,
+                latency_ms=(time.time() - start_time) * 1000.0,
+                blocked_reason=guard_err.split(":", 1)[0],
+                error=guard_err,
+            )
         try:
             def _op():
                 page = self._ensure_page_sync(tenant_id, company_id)
@@ -594,6 +653,14 @@ class PlaywrightBrowserProvider(BaseBrowserProvider):
         tenant_id: str = "default",
         company_id: str = "default",
     ) -> BrowserExecutionResult:
+        guard_err = self._validate_target_url(url_or_filename, tenant_id, company_id)
+        if guard_err is not None:
+            return BrowserExecutionResult(
+                status=PortStatus.FAILED,
+                provider=self.name,
+                blocked_reason=guard_err.split(":", 1)[0],
+                error=guard_err,
+            )
         try:
             def _op():
                 page = self._ensure_page_sync(tenant_id, company_id)
@@ -636,6 +703,15 @@ class PlaywrightBrowserProvider(BaseBrowserProvider):
             return BrowserExecutionResult(status=PortStatus.FAILED, provider=self.name, error=f"Playwright screenshot failed: {exc}")
 
     def open_tab(self, url: str = "about:blank", tenant_id: str = "default", company_id: str = "default") -> BrowserExecutionResult:
+        if url and url != "about:blank":
+            guard_err = self._validate_target_url(url, tenant_id, company_id)
+            if guard_err is not None:
+                return BrowserExecutionResult(
+                    status=PortStatus.FAILED,
+                    provider=self.name,
+                    blocked_reason=guard_err.split(":", 1)[0],
+                    error=guard_err,
+                )
         try:
             scope = (tenant_id or "default", company_id or "default")
             def _op():

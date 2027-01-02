@@ -667,6 +667,14 @@ remediated_step5_paths:
 - scripts/check_direct_model_calls.py
 - tests/test_phase_a_model_governance.py
 - tests/test_coworker_v2_enterprise_qualification.py
+- core/coworker/capability_registry.py
+- core/coworker/contracts.py
+- core/coworker/engine.py
+- core/coworker/human_takeover.py
+- core/verification/independent_checks.py
+- docs/step6/BROWSER_AND_DESKTOP_EVAL.md
+- security/fix_requests/TRACKER.md
+- tests/test_step6_capability_router_browser_playbooks.py
 enforcement:
   deny_modifications_to_baseline_files: true
   deny_deletions_of_baseline_files: true
