@@ -8,6 +8,7 @@ using wrap_untrusted_tool_output(...) to neutralize injection payload attempts.
 
 from __future__ import annotations
 import json
+import time
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -57,12 +58,18 @@ class SandboxedMCPServer:
         }
 
     def _handle_tools_call(self, req_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-        """Executes a tool and defensively wraps output against rogue closing delimiters."""
+        """Executes a governed tool with mandatory tenant/company/actor identity and safe untrusted wrapping."""
         name = params.get("name", "")
         arguments = params.get("arguments", {})
-        tenant_id = params.get("tenant_id", "t_sandbox")
-        company_id = params.get("company_id", "c_sandbox")
-        actor_id = params.get("actor_id", "actor_sandbox")
+        tenant_id = str(params.get("tenant_id") or "").strip()
+        company_id = str(params.get("company_id") or "").strip()
+        actor_id = str(params.get("actor_id") or "").strip()
+        if not tenant_id or not company_id or not actor_id:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": "tenant_id, company_id, and actor_id are mandatory"},
+            }
 
         tool = tool_registry.get(name)
         if not tool:
@@ -72,15 +79,76 @@ class SandboxedMCPServer:
                 "error": {"code": -32602, "message": f"Tool '{name}' not found"},
             }
 
-        res = tool_registry.execute(
-            name=name,
-            tenant_id=tenant_id,
-            company_id=company_id,
-            principal_id=actor_id,
-            arguments=arguments,
-        )
+        import uuid
+        from pydantic import ValidationError
+        from core.action_envelope import ActionEnvelope
+        from core.action_gateway import ActionGatewayRejection, action_gateway
+        from core.tools.contract import SideEffectClass
 
-        raw_str = json.dumps(res)
+        try:
+            parsed_args = tool.input_schema(**(arguments if isinstance(arguments, dict) else {}))
+        except (ValidationError, Exception) as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": f"Invalid arguments for tool '{name}': {exc}"},
+            }
+
+        now = time.time()
+        cap_id = tool.required_capability if hasattr(tool, "required_capability") and tool.required_capability else "tool_mcp"
+        sec = getattr(tool, "side_effect_class", SideEffectClass.READ)
+        risk_cls = "HIGH" if sec in (SideEffectClass.MONEY, SideEffectClass.WRITE_IRREVERSIBLE, SideEffectClass.EXTERNAL_COMMS) else "MEDIUM"
+        # Single ActionGateway check + single approval/grant consumption; never trust caller principal_type.
+        env = ActionEnvelope(
+            action_id=f"act_mcp_srv_{name}_{uuid.uuid4().hex[:12]}",
+            tenant_id=tenant_id, company_id=company_id,
+            mission_id=str(params.get("mission_id") or f"mcp_srv:{self.server_id}"),
+            workflow_id="mcp_server",
+            agent_id=actor_id, parent_agent_id=None, capability_id=cap_id,
+            target=f"mcp:{self.server_id}:{name}", intent=f"MCP server call {name}",
+            parameters_hash="", risk_class=risk_cls,
+            authorization_contract_id=params.get("grant_id"),
+            approval_id=params.get("approval_id"),
+            credential_handle=None,
+            idempotency_key=str(params.get("idempotency_key") or ""),
+            deadline=now + 30.0, parent_action_id=None, causality_id=f"mcp_{self.server_id}",
+            created_at=now, expires_at=now + 30.0,
+            parameters=dict(arguments) if isinstance(arguments, dict) else {},
+            action_class=getattr(tool.required_action_class, "value", str(tool.required_action_class or "EXTERNAL_API_WRITE")),
+            principal_type="AGENT",
+            principal_id=actor_id,
+        )
+        try:
+            out_model = action_gateway.execute_governed_operation(
+                env,
+                lambda: tool.execute(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    principal_id=actor_id,
+                    args=parsed_args,
+                    idempotency_key=params.get("idempotency_key"),
+                ),
+            )
+            if hasattr(out_model, "model_dump"):
+                _out_payload = out_model.model_dump()
+            elif hasattr(out_model, "dict"):
+                _out_payload = out_model.dict()
+            else:
+                import dataclasses as _dc
+                _out_payload = _dc.asdict(out_model) if _dc.is_dataclass(out_model) else out_model
+            res = {
+                "success": True,
+                "status": "SUCCEEDED",
+                "output": _out_payload,
+            }
+        except ActionGatewayRejection as rej:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32001, "message": str(rej)},
+            }
+
+        raw_str = json.dumps(res, default=str)
         safe_output = wrap_untrusted_tool_output(
             source=f"mcp:{self.server_id}:{name}",
             id=f"call_{name}",

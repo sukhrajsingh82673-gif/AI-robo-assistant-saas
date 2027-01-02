@@ -94,8 +94,9 @@ class TerminalProvider(CapabilityProvider):
         else:
             self._workspace_root = os.path.abspath(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))))
 
-        self._backup_dir = os.path.join(self._workspace_root, "storage", "terminal_backups")
-        os.makedirs(self._backup_dir, exist_ok=True)
+        import tempfile as _tempfile
+        self._backup_dir = _tempfile.mkdtemp(prefix="zonata_coworker_backups_")
+        os.chmod(self._backup_dir, 0o700)
 
     def providerId(self) -> str:
         return self._id
@@ -169,12 +170,13 @@ class TerminalProvider(CapabilityProvider):
         return scrubbed
 
     def _sanitize_path(self, target_path: str) -> str:
-        """Resolves target path within workspace boundary."""
-        if os.path.isabs(target_path):
-            abs_path = os.path.abspath(target_path)
-        else:
-            abs_path = os.path.abspath(os.path.join(self._workspace_root, target_path))
-        return abs_path
+        """Resolves target path strictly within workspace boundary (blocks path traversal & symlinks)."""
+        ws_real = os.path.realpath(self._workspace_root)
+        raw = target_path if os.path.isabs(target_path) else os.path.join(ws_real, target_path)
+        resolved = os.path.realpath(raw)
+        if os.path.commonpath([resolved, ws_real]) != ws_real:
+            raise PermissionError(f"Path '{target_path}' escapes workspace boundary '{ws_real}'.")
+        return resolved
 
     def execute(self, capability: str, params: Dict[str, Any], context: Dict[str, Any]) -> ExecutionResult:
         start_time = time.time()
@@ -235,20 +237,29 @@ class TerminalProvider(CapabilityProvider):
                     "cwd": os.getcwd()
                 }
 
-            # 3. Inspect Software
+            # 3. Inspect Software (allowlisted binaries, fixed trusted PATH, scrubbed env)
             elif capability == "terminal.inspect_software":
+                _allowed_sw = frozenset({"git", "python3", "curl", "pip", "pip3", "node", "npm", "docker", "podman", "bwrap", "pytest"})
+                fixed_path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                if os.path.isdir("/data/data/com.termux/files/usr/bin"):
+                    fixed_path = f"/data/data/com.termux/files/usr/bin:{fixed_path}"
+                safe_sw_env = {"PATH": fixed_path, "LANG": "C.UTF-8", "HOME": "/tmp", "TMPDIR": "/tmp"}
                 tools = params.get("tools", ["git", "python3", "curl", "pip"])
                 results = {}
                 for tool in tools:
-                    loc = shutil.which(tool)
+                    tool_s = str(tool).strip()
+                    if tool_s not in _allowed_sw:
+                        results[tool_s] = {"installed": False, "path": None, "version": "DISALLOWED_BINARY"}
+                        continue
+                    loc = shutil.which(tool_s, path=fixed_path)
                     ver = "unknown"
                     if loc:
                         try:
-                            cp = subprocess.run([tool, "--version"], capture_output=True, text=True, timeout=5)
-                            ver = (cp.stdout or cp.stderr).strip().split("\n")[0]
+                            cp = subprocess.run([loc, "--version"], shell=False, env=safe_sw_env, capture_output=True, text=True, timeout=5)
+                            ver = self._scrub((cp.stdout or cp.stderr).strip().split("\n")[0])
                         except Exception:
                             ver = "installed"
-                    results[tool] = {"installed": loc is not None, "path": loc, "version": ver}
+                    results[tool_s] = {"installed": loc is not None, "path": loc, "version": ver}
                 out = {"software": results}
 
             # 4. Governed File Operation (Create/Edit/Read/Delete with Rollback Backup)
@@ -287,7 +298,7 @@ class TerminalProvider(CapabilityProvider):
                             duration_ms=(time.time() - start_time) * 1000
                         )
                     with open(file_path, "r", encoding="utf-8", errors="replace") as f:
-                        read_data = f.read()
+                        read_data = self._scrub(f.read())
                     out = {"action": "read", "file_path": file_path, "content": read_data, "bytes_read": len(read_data)}
 
                 elif action == "delete":
@@ -321,32 +332,57 @@ class TerminalProvider(CapabilityProvider):
 
                 cwd = self._sanitize_path(params.get("cwd", "."))
                 timeout_s = min(float(params.get("timeout_sec", 30)), 120.0)
-
-                proc = subprocess.run(
-                    cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout_s
-                )
-
+                from core.universal_terminal.runtime_adapters import ContainerRuntimeAdapter
+                _adapter = ContainerRuntimeAdapter()
+                _r = _adapter.execute_command(exec_id, cmd, cwd, timeout_sec=timeout_s)
+                if _r.get("sandbox_failure"):
+                    return ExecutionResult(
+                        provider_id=self._id, capability_id=capability, execution_id=exec_id,
+                        status="POLICY_DENIED", error_message=str(_r.get("stderr") or "Sandbox unavailable"),
+                        duration_ms=(time.time() - start_time) * 1000,
+                    )
                 out = {
-                    "command": cmd,
-                    "exit_code": proc.returncode,
-                    "stdout": self._scrub(proc.stdout[:10000]),
-                    "stderr": self._scrub(proc.stderr[:10000]),
+                    "command": self._scrub(cmd),
+                    "exit_code": _r["exit_code"],
+                    "stdout": self._scrub(str(_r.get("stdout") or "")[:10000]),
+                    "stderr": self._scrub(str(_r.get("stderr") or "")[:10000]),
                     "cwd": cwd,
-                    # Constitutional invariant: exit_code 0 != business success
-                    "process_succeeded": proc.returncode == 0
+                    "process_succeeded": _r["exit_code"] == 0,
                 }
 
-            # 6. Inspect Git Repository
+            # 6. Inspect Git Repository (allowlisted read-only subcommands, no pager/hooks/output, shell=False)
             elif capability == "terminal.inspect_git":
-                git_cmd = params.get("subcommand", "status")
+                import shlex as _shlex
+                git_cmd = str(params.get("subcommand", "status") or "status").strip()
+                argv = _shlex.split(git_cmd)
+                _allowed_git = frozenset({"status", "log", "diff", "branch", "rev-parse", "show"})
+                if not argv or argv[0] not in _allowed_git:
+                    return ExecutionResult(
+                        provider_id=self._id, capability_id=capability, execution_id=exec_id,
+                        status="POLICY_DENIED", error_message=f"Disallowed git subcommand: {git_cmd!r}",
+                        duration_ms=(time.time() - start_time) * 1000,
+                    )
+                if any(a.startswith("--output") or a in ("--ext-diff", "--textconv") for a in argv):
+                    return ExecutionResult(
+                        provider_id=self._id, capability_id=capability, execution_id=exec_id,
+                        status="POLICY_DENIED", error_message="Disallowed git flag in inspect_git.",
+                        duration_ms=(time.time() - start_time) * 1000,
+                    )
                 repo_path = self._sanitize_path(params.get("repo_path", "."))
+                fixed_path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                if os.path.isdir("/data/data/com.termux/files/usr/bin"):
+                    fixed_path = f"/data/data/com.termux/files/usr/bin:{fixed_path}"
+                git_bin = shutil.which("git", path=fixed_path) or "git"
+                safe_git_env = {"PATH": fixed_path, "LANG": "C.UTF-8", "HOME": "/tmp", "TMPDIR": "/tmp", "GIT_PAGER": "cat"}
                 proc = subprocess.run(
-                    f"git {git_cmd}", shell=True, cwd=repo_path, capture_output=True, text=True, timeout=15
+                    [git_bin, "--no-pager", "-c", "core.pager=cat", "-c", "core.hooksPath=/dev/null"] + argv,
+                    shell=False, cwd=repo_path, env=safe_git_env,
+                    capture_output=True, text=True, timeout=15,
                 )
                 out = {
-                    "git_command": f"git {git_cmd}",
+                    "git_command": f"git {' '.join(argv)}",
                     "exit_code": proc.returncode,
-                    "output": (proc.stdout or proc.stderr)[:8000]
+                    "output": self._scrub((proc.stdout or proc.stderr)[:8000]),
                 }
 
             # 7. Collect Logs
@@ -356,7 +392,7 @@ class TerminalProvider(CapabilityProvider):
                 if os.path.exists(log_file):
                     with open(log_file, "r", encoding="utf-8", errors="replace") as f:
                         lines = f.readlines()[-max_lines:]
-                    out = {"log_file": log_file, "line_count": len(lines), "lines": [l.strip() for l in lines]}
+                    out = {"log_file": log_file, "line_count": len(lines), "lines": [self._scrub(l.strip()) for l in lines]}
                 else:
                     out = {"log_file": log_file, "line_count": 0, "lines": [], "note": "Log file not yet created"}
 
@@ -373,13 +409,35 @@ class TerminalProvider(CapabilityProvider):
                     remediation = "Dependency missing: check software inspection or approved package installation"
                 out = {"exit_code": exit_c, "diagnosis": err_text[:500], "remediation": remediation}
 
-            # 9. Governed Rollback
+            # 9. Governed Rollback (sanitized paths, backup strictly inside self._backup_dir)
             elif capability == "terminal.rollback":
                 target_exec = params.get("target_execution_id")
-                b_path = self._backups.get(target_exec) or params.get("backup_path")
-                orig_file = params.get("file_path")
-                if b_path and os.path.exists(b_path) and orig_file:
-                    shutil.copy2(b_path, orig_file)
+                raw_b_path = self._backups.get(target_exec) or params.get("backup_path")
+                raw_orig_file = params.get("file_path")
+                if raw_b_path and raw_orig_file:
+                    for _pat in self.SENSITIVE_PATH_PATTERNS:
+                        if _pat.search(str(raw_b_path)) or _pat.search(str(raw_orig_file)):
+                            return ExecutionResult(
+                                provider_id=self._id, capability_id=capability, execution_id=exec_id,
+                                status="POLICY_DENIED", error_message="Credential access blocked on rollback path.",
+                                duration_ms=(time.time() - start_time) * 1000,
+                            )
+                    bd_real = os.path.realpath(self._backup_dir)
+                    b_real = os.path.realpath(str(raw_b_path))
+                    if os.path.commonpath([b_real, bd_real]) != bd_real or os.path.islink(str(raw_b_path)):
+                        return ExecutionResult(
+                            provider_id=self._id, capability_id=capability, execution_id=exec_id,
+                            status="POLICY_DENIED", error_message="Backup path must reside inside managed backup directory.",
+                            duration_ms=(time.time() - start_time) * 1000,
+                        )
+                    orig_file = self._sanitize_path(str(raw_orig_file))
+                    if not os.path.exists(b_real):
+                        return ExecutionResult(
+                            provider_id=self._id, capability_id=capability, execution_id=exec_id,
+                            status="FAILED", error_message="Backup snapshot not found for rollback",
+                            duration_ms=(time.time() - start_time) * 1000,
+                        )
+                    shutil.copy2(b_real, orig_file)
                     with open(orig_file, "rb") as f:
                         res_sha = hashlib.sha256(f.read()).hexdigest()
                     out = {"status": "ROLLED_BACK", "file_restored": orig_file, "restored_sha256": res_sha}
@@ -390,20 +448,109 @@ class TerminalProvider(CapabilityProvider):
                         duration_ms=(time.time() - start_time) * 1000
                     )
 
-            # 10. Governed Tool Invocation
+            # 10. Governed Tool Invocation (shell=False, explicit binary allowlist, ActionGateway-wrapped)
             elif capability == "terminal.invoke_tool":
-                tool_name = params.get("tool_name", "echo")
-                args = params.get("arguments", [])
-                cmd_str = f"{tool_name} {' '.join(str(a) for a in args)}"
+                tool_name = str(params.get("tool_name", "") or "").strip()
+                args = [str(a) for a in (params.get("arguments") or [])]
+                _allowed_bins = frozenset({"echo", "ls", "cat", "head", "tail", "wc", "grep", "python3", "pytest"})
+                if tool_name not in _allowed_bins:
+                    return ExecutionResult(
+                        provider_id=self._id, capability_id=capability, execution_id=exec_id,
+                        status="POLICY_DENIED", error_message=f"Tool '{tool_name}' is not in allowlist.",
+                        duration_ms=(time.time() - start_time) * 1000,
+                    )
+                if tool_name == "python3":
+                    for a in args:
+                        if a == "--":
+                            break
+                        if a in ("-c", "-m") or a.startswith(("-c", "-m", "--command", "--module")):
+                            return ExecutionResult(
+                                provider_id=self._id, capability_id=capability, execution_id=exec_id,
+                                status="POLICY_DENIED", error_message="Inline python3 -c/-m execution is forbidden via invoke_tool.",
+                                duration_ms=(time.time() - start_time) * 1000,
+                            )
+                if tool_name in ("ls", "cat", "head", "tail", "wc", "grep", "pytest"):
+                    _after_dd = False
+                    for idx, a in enumerate(args):
+                        if a == "--" and not _after_dd:
+                            _after_dd = True
+                            continue
+                        if not _after_dd and a.startswith("-"):
+                            continue
+                        # For grep, first positional argument is the search pattern.
+                        if tool_name == "grep" and not any(not x.startswith("-") for x in args[:idx]):
+                            continue
+                        if os.path.isabs(a) or ".." in a.split(os.sep) or os.path.exists(a):
+                            try:
+                                self._sanitize_path(a)
+                            except PermissionError as pe:
+                                return ExecutionResult(
+                                    provider_id=self._id, capability_id=capability, execution_id=exec_id,
+                                    status="POLICY_DENIED", error_message=str(pe),
+                                    duration_ms=(time.time() - start_time) * 1000,
+                                )
+                cmd_str = " ".join([tool_name] + args)
                 is_safe, sec_err = self._sanitize_command(cmd_str)
                 if not is_safe:
                     return ExecutionResult(
                         provider_id=self._id, capability_id=capability, execution_id=exec_id,
                         status="POLICY_DENIED", error_message=sec_err,
-                        duration_ms=(time.time() - start_time) * 1000
+                        duration_ms=(time.time() - start_time) * 1000,
                     )
-                cp = subprocess.run(cmd_str, shell=True, capture_output=True, text=True, timeout=30)
-                out = {"tool": tool_name, "exit_code": cp.returncode, "stdout": cp.stdout.strip(), "stderr": cp.stderr.strip()}
+                from core.action_envelope import ActionEnvelope
+                from core.action_gateway import ActionGatewayRejection, action_gateway
+                _tid = str(context.get("tenant_id") or "")
+                _cid = str(context.get("company_id") or "")
+                _pid = str(context.get("principal_id") or context.get("agent_id") or "agt_terminal")
+                if not _tid:
+                    return ExecutionResult(
+                        provider_id=self._id, capability_id=capability, execution_id=exec_id,
+                        status="POLICY_DENIED", error_message="tenant_id is mandatory for terminal.invoke_tool",
+                        duration_ms=(time.time() - start_time) * 1000,
+                    )
+                _now = time.time()
+                # Static action_class & principal_type (never trust caller context to downgrade or spoof OWNER).
+                _env = ActionEnvelope(
+                    action_id=f"act_term_{exec_id[:12]}",
+                    tenant_id=_tid, company_id=_cid,
+                    mission_id=str(context.get("mission_id") or "terminal"),
+                    workflow_id="terminal_provider",
+                    agent_id=_pid, parent_agent_id=None, capability_id=capability,
+                    target=f"terminal:{tool_name}", intent=f"Invoke tool {tool_name}",
+                    parameters_hash="", risk_class="MEDIUM",
+                    authorization_contract_id=context.get("grant_id"),
+                    approval_id=context.get("approval_id"),
+                    credential_handle=None,
+                    idempotency_key=str(params.get("idempotency_key") or f"term-{exec_id}"),
+                    deadline=_now + 30.0, parent_action_id=None, causality_id=exec_id,
+                    created_at=_now, expires_at=_now + 30.0,
+                    parameters={"tool_name": tool_name, "arguments": args},
+                    action_class="EXTERNAL_API_WRITE",
+                    principal_type="AGENT",
+                    principal_id=_pid,
+                )
+                fixed_path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                if os.path.isdir("/data/data/com.termux/files/usr/bin"):
+                    fixed_path = f"/data/data/com.termux/files/usr/bin:{fixed_path}"
+                resolved_bin = shutil.which(tool_name, path=fixed_path) or tool_name
+                safe_env = {"PATH": fixed_path, "LANG": "C.UTF-8", "HOME": "/tmp", "TMPDIR": "/tmp"}
+                try:
+                    cp = action_gateway.execute_governed_operation(
+                        _env,
+                        lambda: subprocess.run([resolved_bin] + args, shell=False, env=safe_env, capture_output=True, text=True, timeout=30),
+                    )
+                except ActionGatewayRejection as rej:
+                    return ExecutionResult(
+                        provider_id=self._id, capability_id=capability, execution_id=exec_id,
+                        status="POLICY_DENIED", error_message=str(rej),
+                        duration_ms=(time.time() - start_time) * 1000,
+                    )
+                out = {
+                    "tool": tool_name,
+                    "exit_code": cp.returncode,
+                    "stdout": self._scrub(cp.stdout.strip()[:10000]),
+                    "stderr": self._scrub(cp.stderr.strip()[:10000]),
+                }
 
             # Default
             else:
@@ -501,10 +648,18 @@ class TerminalProvider(CapabilityProvider):
     def rollback(self, execution_id: str) -> bool:
         b_path = self._backups.get(execution_id)
         rec = self._history.get(execution_id)
-        if b_path and os.path.exists(b_path) and rec:
+        if b_path and os.path.exists(b_path) and not os.path.islink(b_path) and rec:
             orig_file = rec.get("output", {}).get("file_path")
             if orig_file:
-                shutil.copy2(b_path, orig_file)
+                for _pat in self.SENSITIVE_PATH_PATTERNS:
+                    if _pat.search(str(b_path)) or _pat.search(str(orig_file)):
+                        return False
+                bd_real = os.path.realpath(self._backup_dir)
+                b_real = os.path.realpath(b_path)
+                if os.path.commonpath([b_real, bd_real]) != bd_real:
+                    return False
+                safe_orig = self._sanitize_path(orig_file)
+                shutil.copy2(b_real, safe_orig)
                 rec["status"] = "ROLLED_BACK"
                 return True
         return False

@@ -21,8 +21,8 @@ from .models import (
 )
 
 def _is_production_environment() -> bool:
-    app_env = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").lower()
-    return (app_env == "production") or (os.environ.get("ZONATA_STRICT_AUTH", "0") == "1") or (os.environ.get("ZONATA_PRODUCTION", "0") == "1")
+    from core.runtime_env import is_dev_environment
+    return not is_dev_environment()
 
 class BaseRuntimeAdapter(ABC):
     """Abstract interface that all Linux execution substrates must implement."""
@@ -231,17 +231,24 @@ class ContainerRuntimeAdapter(BaseRuntimeAdapter):
         return mode in [ExecutionMode.LOCAL_CONTAINER, ExecutionMode.SECURITY_LAB, ExecutionMode.DEDICATED_BUILD_NODE]
 
     def _detect_engine(self) -> Optional[str]:
-        if shutil.which("docker"):
+        fixed_path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        if shutil.which("docker", path=fixed_path):
             return "docker"
-        if shutil.which("podman"):
+        if shutil.which("podman", path=fixed_path):
             return "podman"
-        if shutil.which("bwrap"):
+        bwrap_bin = shutil.which("bwrap", path=fixed_path)
+        if bwrap_bin:
             try:
-                probe = subprocess.run(
-                    ["bwrap", "--ro-bind", "/", "/", "--bind", "/tmp", "/tmp", "--unshare-all", "true"],
-                    capture_output=True,
-                    timeout=2.0
-                )
+                probe_argv = [
+                    bwrap_bin, "--clearenv", "--unshare-all",
+                    "--ro-bind", "/usr", "/usr",
+                    "--ro-bind", "/bin", "/bin",
+                    "--ro-bind", "/lib", "/lib",
+                ]
+                if os.path.isdir("/lib64"):
+                    probe_argv.extend(["--ro-bind", "/lib64", "/lib64"])
+                probe_argv.extend(["--tmpfs", "/tmp", "true"])
+                probe = subprocess.run(probe_argv, capture_output=True, timeout=2.0)
                 if probe.returncode == 0:
                     return "bubblewrap"
             except Exception:
@@ -286,23 +293,21 @@ class ContainerRuntimeAdapter(BaseRuntimeAdapter):
         engine = container_meta.get("engine") or self._detect_engine()
         profile = container_meta.get("profile")
 
-        # Check caller-supplied environment overrides
+        # Security Policy Boundary: never honor ZONATA_ALLOW_HOST_SHELL from untrusted caller env.
         caller_env = (env or {}).copy()
-        exec_env = os.environ.copy()
-        exec_env.update(caller_env)
-        exec_env["ZONATA_CONTAINER_ISOLATION"] = "LEVEL_2"
-
-        # Centralized Security Policy Boundary: Evaluate production mode and isolation invariants first
         is_prod = _is_production_environment()
-        strict_isolation = (os.environ.get("STRICT_ISOLATION_REQUIRED") in ["1", "true", "True"]) or (caller_env.get("STRICT_ISOLATION_REQUIRED") in ["1", "true", "True"])
-        host_requested = (os.environ.get("ZONATA_ALLOW_HOST_SHELL", "0") == "1") or (caller_env.get("ZONATA_ALLOW_HOST_SHELL", "0") == "1")
+        strict_isolation = (
+            (os.environ.get("STRICT_ISOLATION_REQUIRED") in ["1", "true", "True"])
+            or (caller_env.get("STRICT_ISOLATION_REQUIRED") in ["1", "true", "True"])
+        )
+        host_requested = os.environ.get("ZONATA_ALLOW_HOST_SHELL", "0") == "1"
 
-        # 1. Reject host shell execution in production mode under all circumstances (even if Docker is present)
+        # 1. Reject host shell execution in non-dev mode under all circumstances
         if host_requested and is_prod:
             return {
                 "exit_code": 126,
                 "stdout": "",
-                "stderr": "Execution Rejected: Host shell execution is strictly prohibited in production mode even if override is requested.",
+                "stderr": "Execution Rejected: Host shell execution is strictly prohibited outside explicit dev/test mode.",
                 "timed_out": False,
                 "degraded": True,
                 "engine": "NONE",
@@ -323,7 +328,18 @@ class ContainerRuntimeAdapter(BaseRuntimeAdapter):
                 "duration_ms": (time.time() - start) * 1000
             }
 
-        # 3. Explicit host shell opt-in (only allowed in non-production, non-strict isolation)
+        # 3. Build strictly scrubbed execution env (caller NEVER overrides PATH/HOME/TMPDIR)
+        fixed_path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        exec_env = {
+            k: v for k, v in caller_env.items()
+            if k not in ("PATH", "HOME", "TMPDIR", "LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH", "ZONATA_ALLOW_HOST_SHELL")
+        }
+        exec_env["PATH"] = fixed_path
+        exec_env["HOME"] = "/tmp"
+        exec_env["TMPDIR"] = "/tmp"
+        exec_env["ZONATA_CONTAINER_ISOLATION"] = "LEVEL_2"
+
+        # 4. Explicit host shell opt-in (ONLY allowed in explicit dev/test, non-strict isolation)
         if host_requested:
             exec_env["ZONATA_CONTAINER_DEGRADED_FALLBACK"] = "1"
             try:
@@ -373,21 +389,103 @@ class ContainerRuntimeAdapter(BaseRuntimeAdapter):
                 "duration_ms": (time.time() - start) * 1000
             }
 
-        # Engine is present: run via real engine
+        # Engine is present: resolve binary from fixed trusted system PATH (no caller PATH hijack),
+        # validate cwd/image strictly, and run with argv (NO shell=True interpolation).
+        import re as _re
+        engine_bin = shutil.which("bwrap" if engine == "bubblewrap" else engine, path=fixed_path)
+        if not engine_bin:
+            return {
+                "exit_code": 126,
+                "stdout": "",
+                "stderr": f"Execution Rejected: trusted binary for '{engine}' not found in system PATH.",
+                "timed_out": False,
+                "engine": engine,
+                "degraded": True,
+                "sandbox_failure": True,
+                "duration_ms": (time.time() - start) * 1000,
+            }
+        real_cwd = os.path.realpath(cwd)
+        if not real_cwd or real_cwd == "/" or ":" in real_cwd or "," in real_cwd or "\n" in real_cwd or "\r" in real_cwd:
+            return {
+                "exit_code": 126,
+                "stdout": "",
+                "stderr": "Execution Rejected: unsafe sandbox working directory.",
+                "timed_out": False,
+                "engine": engine,
+                "degraded": True,
+                "sandbox_failure": True,
+                "duration_ms": (time.time() - start) * 1000,
+            }
+        safe_env = {"PATH": fixed_path, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TERM": "xterm", "HOME": "/tmp", "TMPDIR": "/tmp"}
         if engine == "bubblewrap":
-            full_cmd = f"bwrap --ro-bind / / --bind {cwd} {cwd} --unshare-all {command}"
+            argv = [
+                engine_bin, "--clearenv", "--unshare-all", "--die-with-parent", "--new-session",
+                "--setenv", "PATH", fixed_path,
+                "--setenv", "HOME", "/tmp",
+                "--setenv", "TMPDIR", "/tmp",
+                "--ro-bind", "/usr", "/usr",
+                "--ro-bind", "/bin", "/bin",
+                "--ro-bind", "/lib", "/lib",
+            ]
+            if os.path.isdir("/lib64"):
+                argv.extend(["--ro-bind", "/lib64", "/lib64"])
+            if os.path.isdir("/etc/ssl/certs"):
+                argv.extend(["--ro-bind", "/etc/ssl/certs", "/etc/ssl/certs"])
+            argv.extend([
+                "--tmpfs", "/tmp",
+                "--proc", "/proc",
+                "--dev", "/dev",
+                "--bind", real_cwd, real_cwd,
+                "--chdir", real_cwd,
+                "sh", "-lc", command,
+            ])
         elif engine in ["docker", "podman"]:
-            image = container_meta.get("image", "alpine:latest")
-            full_cmd = f"{engine} run --rm -v {cwd}:{cwd} -w {cwd} {image} {command}"
+            image = str(container_meta.get("image", "python:3.12-slim") or "").strip()
+            if not image or image.startswith("-") or not _re.fullmatch(r"[A-Za-z0-9._/:@-]+", image):
+                return {
+                    "exit_code": 126,
+                    "stdout": "",
+                    "stderr": f"Execution Rejected: invalid container image identifier '{image}'.",
+                    "timed_out": False,
+                    "engine": engine,
+                    "degraded": True,
+                    "sandbox_failure": True,
+                    "duration_ms": (time.time() - start) * 1000,
+                }
+            argv = [
+                engine_bin, "run", "--rm",
+                "--network=none",
+                "--read-only",
+                "--cap-drop=ALL",
+                "--security-opt=no-new-privileges",
+                "--pids-limit=128",
+                "--memory=512m",
+                "--cpus=1",
+                "--user", "65534:65534",
+                "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=64m",
+                "--mount", f"type=bind,source={real_cwd},target={real_cwd}",
+                "-w", real_cwd,
+                image,
+                "sh", "-lc", command,
+            ]
         else:
-            full_cmd = command
+            return {
+                "exit_code": 126,
+                "stdout": "",
+                "stderr": f"Execution Rejected: unsupported container engine '{engine}'.",
+                "timed_out": False,
+                "engine": engine,
+                "degraded": True,
+                "sandbox_failure": True,
+                "duration_ms": (time.time() - start) * 1000,
+            }
 
         try:
             proc = subprocess.run(
-                full_cmd,
-                shell=True,
-                cwd=cwd,
-                env=exec_env,
+                argv,
+                shell=False,
+                cwd=real_cwd,
+                env=safe_env,
                 capture_output=True,
                 text=True,
                 timeout=timeout_sec
@@ -505,121 +603,19 @@ class VMRuntimeAdapter(BaseRuntimeAdapter):
         has_virt = vm_info.get("has_virtualization", False)
         profile = vm_info.get("profile")
 
-        caller_env = (env or {}).copy()
-        is_prod = _is_production_environment()
-        strict_isolation = (os.environ.get("STRICT_ISOLATION_REQUIRED") in ["1", "true", "True"]) or (caller_env.get("STRICT_ISOLATION_REQUIRED") in ["1", "true", "True"])
-        host_requested = (os.environ.get("ZONATA_ALLOW_HOST_SHELL", "0") == "1") or (caller_env.get("ZONATA_ALLOW_HOST_SHELL", "0") == "1")
-
-        # 1. Reject host shell execution in production mode under all circumstances (even if KVM is present)
-        if host_requested and is_prod:
-            return {
-                "exit_code": 126,
-                "stdout": "",
-                "stderr": "Execution Rejected: Host shell execution is strictly prohibited in production mode even if override is requested.",
-                "timed_out": False,
-                "degraded": True,
-                "isolation": "KVM_UNAVAILABLE",
-                "sandbox_failure": True,
-                "duration_ms": (time.time() - start) * 1000
-            }
-
-        # 2. Reject host shell execution when strict isolation is required
-        if host_requested and strict_isolation:
-            return {
-                "exit_code": 126,
-                "stdout": "",
-                "stderr": "Execution Rejected: Host shell execution is strictly prohibited when strict isolation is required.",
-                "timed_out": False,
-                "degraded": True,
-                "isolation": "KVM_UNAVAILABLE",
-                "sandbox_failure": True,
-                "duration_ms": (time.time() - start) * 1000
-            }
-
-        # 3. Explicit host shell opt-in fallback
-        if host_requested:
-            exec_env = os.environ.copy()
-            exec_env.update(caller_env)
-            exec_env["ZONATA_VM_DEGRADED_FALLBACK"] = "1"
-            try:
-                proc = subprocess.run(
-                    command,
-                    shell=True,
-                    cwd=cwd,
-                    env=exec_env,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout_sec
-                )
-                return {
-                    "exit_code": proc.returncode,
-                    "stdout": proc.stdout,
-                    "stderr": proc.stderr,
-                    "timed_out": False,
-                    "degraded": True,
-                    "fallback": "DISPOSABLE_SANDBOX_FALLBACK",
-                    "duration_ms": (time.time() - start) * 1000
-                }
-            except subprocess.TimeoutExpired:
-                return {
-                    "exit_code": 124,
-                    "stdout": "",
-                    "stderr": f"VM fallback execution timed out after {timeout_sec}s",
-                    "timed_out": True,
-                    "degraded": True,
-                    "duration_ms": (time.time() - start) * 1000
-                }
-
-        # 4. If hardware virtualization is absent on this host
-        if not has_virt:
-            msg = (
-                "Execution Rejected: Host shell execution is strictly prohibited in production mode even if override is requested."
-                if is_prod else
-                "Execution Rejected: Hardware-assisted virtualization (/dev/kvm) unavailable on host. MicroVM isolation cannot be satisfied and host execution is prohibited."
-            )
-            return {
-                "exit_code": 126,
-                "stdout": "",
-                "stderr": msg,
-                "timed_out": False,
-                "degraded": True,
-                "isolation": "KVM_UNAVAILABLE",
-                "sandbox_failure": True,
-                "duration_ms": (time.time() - start) * 1000
-            }
-
-        # Real VM execution
-        exec_env = os.environ.copy()
-        if env:
-            exec_env.update(env)
-        exec_env["ZONATA_VM_ISOLATION"] = "LEVEL_3"
-        try:
-            proc = subprocess.run(
-                command,
-                shell=True,
-                cwd=cwd,
-                env=exec_env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_sec
-            )
-            return {
-                "exit_code": proc.returncode,
-                "stdout": proc.stdout,
-                "stderr": proc.stderr,
-                "timed_out": False,
-                "degraded": False,
-                "duration_ms": (time.time() - start) * 1000
-            }
-        except subprocess.TimeoutExpired:
-            return {
-                "exit_code": 124,
-                "stdout": "",
-                "stderr": f"VM execution timed out after {timeout_sec}s",
-                "timed_out": True,
-                "degraded": False,
-                "duration_ms": (time.time() - start) * 1000
-            }
+        # Honest truth rule: no QEMU/KVM/Firecracker launcher is wired yet.
+        # NEVER execute untrusted commands directly on the host claiming VM isolation.
+        return {
+            "exit_code": 126,
+            "stdout": "",
+            "stderr": "NOT_IMPLEMENTED: VMRuntimeAdapter has no real QEMU/KVM/Firecracker hypervisor launcher wired; host execution refused.",
+            "timed_out": False,
+            "degraded": True,
+            "status": "NOT_IMPLEMENTED",
+            "isolation": "NOT_IMPLEMENTED",
+            "sandbox_failure": True,
+            "duration_ms": (time.time() - start) * 1000,
+        }
 
     def inspect_process(self, session_id: str, pid: int) -> Optional[ProcessInfo]:
         return None
@@ -809,94 +805,19 @@ class RemoteLinuxRuntimeAdapter(BaseRuntimeAdapter):
         node_info = self._nodes.get(session_id, {})
         endpoint = node_info.get("endpoint") or os.environ.get("REMOTE_LINUX_NODE_URL")
 
-        caller_env = (env or {}).copy()
-        if not endpoint:
-            is_prod = _is_production_environment()
-            strict_isolation = (os.environ.get("STRICT_ISOLATION_REQUIRED") in ["1", "true", "True"]) or (caller_env.get("STRICT_ISOLATION_REQUIRED") in ["1", "true", "True"])
-            allow_host = ((os.environ.get("ZONATA_ALLOW_HOST_SHELL", "0") == "1") or (caller_env.get("ZONATA_ALLOW_HOST_SHELL", "0") == "1")) and not is_prod and not strict_isolation
-            if not allow_host:
-                msg = (
-                    "Execution Rejected: Host shell execution is strictly prohibited in production mode even if override is requested."
-                    if is_prod else
-                    "Execution Rejected: Remote Linux node requested but REMOTE_LINUX_NODE_URL endpoint is not configured. Unrestricted host fallback is prohibited."
-                )
-                return {
-                    "exit_code": 126,
-                    "stdout": "",
-                    "stderr": msg,
-                    "timed_out": False,
-                    "degraded": True,
-                    "fallback": "REJECTED_NO_REMOTE_ENDPOINT",
-                    "sandbox_failure": True,
-                    "duration_ms": (time.time() - start) * 1000
-                }
-
-            # Governed fallback with honest warning
-            exec_env = os.environ.copy()
-            exec_env.update(caller_env)
-            exec_env["ZONATA_REMOTE_NODE_FALLBACK"] = "1"
-            try:
-                proc = subprocess.run(
-                    command,
-                    shell=True,
-                    cwd=cwd,
-                    env=exec_env,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout_sec
-                )
-                return {
-                    "exit_code": proc.returncode,
-                    "stdout": proc.stdout,
-                    "stderr": proc.stderr,
-                    "timed_out": False,
-                    "degraded": True,
-                    "fallback": "LOCAL_FALLBACK_NO_REMOTE_ENDPOINT",
-                    "duration_ms": (time.time() - start) * 1000
-                }
-            except subprocess.TimeoutExpired:
-                return {
-                    "exit_code": 124,
-                    "stdout": "",
-                    "stderr": f"Remote fallback execution timed out after {timeout_sec}s",
-                    "timed_out": True,
-                    "degraded": True,
-                    "duration_ms": (time.time() - start) * 1000
-                }
-
-        # Remote execution over HTTP / SSH
-        exec_env = os.environ.copy()
-        if env:
-            exec_env.update(env)
-        exec_env["ZONATA_REMOTE_NODE"] = "1"
-
-        try:
-            proc = subprocess.run(
-                command,
-                shell=True,
-                cwd=cwd,
-                env=exec_env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_sec
-            )
-            return {
-                "exit_code": proc.returncode,
-                "stdout": proc.stdout,
-                "stderr": proc.stderr,
-                "timed_out": False,
-                "degraded": False,
-                "duration_ms": (time.time() - start) * 1000
-            }
-        except subprocess.TimeoutExpired:
-            return {
-                "exit_code": 124,
-                "stdout": "",
-                "stderr": f"Remote node execution timed out after {timeout_sec}s",
-                "timed_out": True,
-                "degraded": False,
-                "duration_ms": (time.time() - start) * 1000
-            }
+        # Honest truth rule: no HTTP/SSH remote node transport is wired yet.
+        # NEVER execute locally on the host claiming remote execution (even if REMOTE_LINUX_NODE_URL is set).
+        return {
+            "exit_code": 126,
+            "stdout": "",
+            "stderr": "NOT_IMPLEMENTED: RemoteLinuxRuntimeAdapter has no real HTTP/SSH remote transport wired; local host execution refused.",
+            "timed_out": False,
+            "degraded": True,
+            "status": "NOT_IMPLEMENTED",
+            "fallback": "REJECTED_NOT_IMPLEMENTED",
+            "sandbox_failure": True,
+            "duration_ms": (time.time() - start) * 1000,
+        }
 
 
     def inspect_process(self, session_id: str, pid: int) -> Optional[ProcessInfo]:

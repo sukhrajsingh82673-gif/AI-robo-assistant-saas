@@ -188,6 +188,19 @@ class CapabilityTruthTable:
         if capability in ("browser", "desktop", "desktop_control", "install_software", "unsupported_device"):
             return PortStatus.NOT_IMPLEMENTED.value
 
+        if capability == "terminal.execute" or capability.startswith("terminal."):
+            from core.runtime_env import is_dev_environment
+            try:
+                from core.universal_terminal.runtime_adapters import ContainerRuntimeAdapter
+                if ContainerRuntimeAdapter()._detect_engine() is not None:
+                    return PortStatus.SANDBOX.value
+            except Exception:
+                pass
+            strict_iso = os.environ.get("STRICT_ISOLATION_REQUIRED") in ("1", "true", "True")
+            if is_dev_environment() and not strict_iso and os.environ.get("ZONATA_ALLOW_HOST_SHELL", "0") == "1":
+                return PortStatus.SANDBOX.value
+            return PortStatus.NOT_CONFIGURED.value
+
         # Domain-level database-backed capability prefixes map to primary database connectivity
         domain_prefixes = (
             "billing", "task", "policy", "data", "agent", "clinic",

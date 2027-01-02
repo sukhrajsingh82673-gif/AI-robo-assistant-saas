@@ -39,8 +39,6 @@ class EvidenceLedgerAdapter:
         Creates an EvidencePackage and records it to the Merkle Evidence Ledger.
         Returns the cryptographic digest of the recorded block.
         """
-        evidence_id = f"ev_cw_{task.task_id[:8]}_{int(time.time())}"
-
         # Construct physical verification entries
         phys_verifs: List[PhysicalVerification] = [
             PhysicalVerification(
@@ -73,29 +71,11 @@ class EvidenceLedgerAdapter:
             "verification_details": verification.evidence_details
         }
 
-        digest_payload = json.dumps(metadata, sort_keys=True).encode()
-        sha256_digest = hashlib.sha256(digest_payload).hexdigest()
-
-        status = EvidenceStatus.VERIFIED if verification.status.value == "VERIFIED" else EvidenceStatus.PENDING_EVIDENCE
-
-        pkg = EvidencePackage(
-            evidence_id=evidence_id,
+        pkg = self.ledger.seal_evidence(
             action_id=task.task_id,
             mission_id=mission_id,
             agent_id=f"coworker_{task.selected_provider or 'unknown'}",
-            timestamp=time.time(),
-            status=status,
-            physical_verifications=phys_verifs,
-            sha256_digest=sha256_digest,
-            signature=f"sig_coworker_{sha256_digest[:16]}",
-            merkle_index=0,
-            metadata=metadata
+            verifications=phys_verifs,
+            metadata=metadata,
         )
-
-        try:
-            self.ledger.append_evidence(pkg)
-        except Exception:
-            # Fallback if in-memory test or mock ledger
-            pass
-
-        return sha256_digest
+        return str(getattr(pkg, "sha256_digest", "") or getattr(pkg, "evidence_id", ""))

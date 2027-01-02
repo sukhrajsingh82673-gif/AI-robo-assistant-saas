@@ -39,6 +39,10 @@ class TestUniversalLinuxTerminalFabric(unittest.TestCase):
         self.test_dir = tempfile.mkdtemp(prefix="zonata_univ_term_")
         self.tenant_id = "tnt_test_univ"
         self.company_id = "comp_test_univ"
+        self._prev_env = {k: os.environ.get(k) for k in ("ZONATA_ENV", "ZONATA_ALLOW_HOST_SHELL")}
+        os.environ.setdefault("ZONATA_ENV", "test")
+        if not any(shutil.which(b) for b in ("docker", "podman", "bwrap")):
+            os.environ["ZONATA_ALLOW_HOST_SHELL"] = "1"
 
         self.terminal = UniversalTerminal(
             tenant_id=self.tenant_id,
@@ -51,7 +55,25 @@ class TestUniversalLinuxTerminalFabric(unittest.TestCase):
             workspace_root=self.test_dir
         )
 
+    def _issue_test_grant(self, identity_id: str, resource: str, operation: str = "EXTERNAL_API_WRITE") -> str:
+        from core.authority.grants import authority_gateway
+        g = authority_gateway.issue_grant(
+            tenant_id=self.tenant_id,
+            identity_id=identity_id,
+            operation=operation,
+            resource=resource,
+            granted_by="owner_test_univ",
+            granted_by_type="OWNER",
+            ttl_seconds=120.0,
+        )
+        return g.grant_id
+
     def tearDown(self):
+        for k, v in getattr(self, "_prev_env", {}).items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
         if os.path.exists(self.test_dir):
             shutil.rmtree(self.test_dir, ignore_errors=True)
 
@@ -173,10 +195,12 @@ class TestUniversalLinuxTerminalFabric(unittest.TestCase):
     # =========================================================================
 
     def test_11_aicu_to_terminal_handling_agent_e2e_objective(self):
+        gid = self._issue_test_grant(self.agent.agent_id, f"terminal:{os.path.realpath(self.test_dir)}")
         result = self.agent.process_objective(
             objective="Inspect Python environment and print version",
             explicit_command="python3 --version",
-            human_approved=True
+            human_approved=True,
+            grant_id=gid,
         )
         self.assertEqual(result.status, "SUCCESS")
         self.assertIn("python3", result.tools_used)
@@ -201,10 +225,12 @@ class TestUniversalLinuxTerminalFabric(unittest.TestCase):
         prov = term.provision_environment(sess.session_id, "profile_linux_dev")
         self.assertEqual(prov["status"], "PROVISIONED")
 
-        # 5. execute
+        # 5. execute (with valid AuthorityGateway grant)
+        gid = self._issue_test_grant(sess.agent_id, f"terminal:{os.path.realpath(self.test_dir)}")
         plan = CommandPlan(
             plan_id="plan_t12", objective="echo test", environment_profile_id="profile_linux_dev",
-            working_directory=self.test_dir, command="echo 'Universal Terminal Active'"
+            working_directory=self.test_dir, command="echo 'Universal Terminal Active'",
+            grant_id=gid,
         )
         res = term.execute(sess.session_id, plan)
         self.assertEqual(res["status"], "SUCCEEDED")
@@ -229,8 +255,9 @@ class TestUniversalLinuxTerminalFabric(unittest.TestCase):
         found = term.search_files(sess.session_id, "test_file")
         self.assertEqual(len(found), 1)
 
-        # 10. execute_script
-        s_res = term.execute_script(sess.session_id, "echo 'Script Run 42'")
+        # 10. execute_script (with fresh single-use AuthorityGateway grant)
+        gid_script = self._issue_test_grant(sess.agent_id, f"terminal:{os.path.realpath(self.test_dir)}")
+        s_res = term.execute_script(sess.session_id, "echo 'Script Run 42'", grant_id=gid_script)
         self.assertEqual(s_res["status"], "SUCCEEDED")
 
         # 11. collect_logs & collect_artifacts
@@ -251,10 +278,12 @@ class TestUniversalLinuxTerminalFabric(unittest.TestCase):
         self.assertTrue(term.destroy_environment(sess.session_id))
 
     def test_13_evidence_ledger_sealing_and_merkle_receipt(self):
+        gid = self._issue_test_grant(self.agent.agent_id, f"terminal:{os.path.realpath(self.test_dir)}")
         res = self.agent.process_objective(
             objective="Generate verification receipt",
             explicit_command="echo 'evidence verification receipt' | sha256sum",
-            human_approved=True
+            human_approved=True,
+            grant_id=gid,
         )
         self.assertEqual(res.status, "SUCCESS")
         self.assertIsNotNone(res.evidence_id)
@@ -409,22 +438,26 @@ class TestUniversalLinuxTerminalFabric(unittest.TestCase):
             )
         ]
 
+        gid = self._issue_test_grant(self.agent.agent_id, f"terminal:{os.path.realpath(self.test_dir)}")
         result = self.agent.process_objective(
             objective="Build and run unittest suite for calculator project",
             explicit_command=f"python3 {test_file}",
             human_approved=True,
             postconditions=postconditions,
-            custom_workspace=self.test_dir
+            custom_workspace=self.test_dir,
+            grant_id=gid,
         )
         self.assertEqual(result.status, "SUCCESS")
         self.assertTrue(result.verification["all_conditions_passed"])
 
     def test_25_real_git_repository_inspection_and_status(self):
+        gid = self._issue_test_grant(self.agent.agent_id, f"terminal:{os.path.realpath(BASE_DIR)}")
         res = self.agent.process_objective(
             objective="Inspect git repository status and branch HEAD",
             explicit_command="git status --short",
             human_approved=True,
-            custom_workspace=BASE_DIR
+            custom_workspace=BASE_DIR,
+            grant_id=gid,
         )
         self.assertEqual(res.status, "SUCCESS")
         self.assertIn("git", res.tools_used)

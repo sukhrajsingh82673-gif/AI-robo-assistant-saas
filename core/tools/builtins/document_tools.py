@@ -180,7 +180,10 @@ class DocumentCreateTool(ToolContract):
         now = time.time()
         with db.get_connection() as conn:
             cur = conn.cursor()
-            cur.execute("SELECT id FROM documents WHERE id = ?", (args.document_id,))
+            cur.execute(
+                "SELECT id FROM documents WHERE id = ? AND tenant_id = ? AND company_id = ?",
+                (args.document_id, tenant_id, company_id),
+            )
             if not cur.fetchone():
                 cur.execute(
                     """

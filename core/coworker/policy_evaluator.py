@@ -55,20 +55,20 @@ class CoworkerPolicyEvaluator:
         if worker.status != "ACTIVE":
             return False, False, RiskLevel.HIGH, f"Worker {worker.worker_id} is currently {worker.status}"
 
-        # 3. Classify dynamic risk
-        assessed_risk = RiskClassifier.classify(capability.capability_id, params)
-
-        # 4. Check worker risk limit
+        # 3. Classify dynamic risk (never lower than declared capability.risk_level)
         risk_hierarchy = {RiskLevel.LOW: 1, RiskLevel.MEDIUM: 2, RiskLevel.HIGH: 3, RiskLevel.CRITICAL: 4}
-        if risk_hierarchy[assessed_risk] > risk_hierarchy[worker.risk_limit]:
-            # Over worker's autonomous risk ceiling -> requires human approval or denial
-            if assessed_risk == RiskLevel.CRITICAL:
-                return True, True, assessed_risk, "Risk exceeds worker autonomous limit; requires mandatory human approval"
+        dyn_risk = RiskClassifier.classify(capability.capability_id, params)
+        assessed_risk = max(dyn_risk, capability.risk_level, key=lambda r: risk_hierarchy[r])
 
-        # 5. Check forbidden actions in worker authority scope
-        forbidden = worker.authority_scope.get("forbidden_actions", [])
-        if capability.capability_id in forbidden:
+        # 4. Check explicitly forbidden actions FIRST (case-insensitive, trimmed)
+        cap_norm = str(capability.capability_id or "").strip().lower()
+        forbidden = {str(a).strip().lower() for a in (worker.authority_scope.get("forbidden_actions") or [])}
+        if cap_norm in forbidden:
             return False, False, assessed_risk, f"Capability '{capability.capability_id}' is explicitly forbidden for worker {worker.worker_id}"
+
+        # 5. Check worker risk limit (ANY action above limit requires human approval)
+        if risk_hierarchy[assessed_risk] > risk_hierarchy[worker.risk_limit]:
+            return True, True, assessed_risk, "Risk exceeds worker autonomous limit; requires mandatory human approval"
 
         # 6. Check specific financial authority
         if assessed_risk == RiskLevel.CRITICAL:

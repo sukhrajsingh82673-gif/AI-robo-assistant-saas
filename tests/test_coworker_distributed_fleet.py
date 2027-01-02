@@ -441,17 +441,23 @@ class TestCoworkerDistributedFleet(unittest.TestCase):
         r2_rec, v2_rec, s2_rec = self.engine.execute_task(t2_recovered, worker)
         self.assertEqual(s2_rec, ExecutionState.SUCCESS)
 
-        # Step 3: Governed Terminal Report Generation
-        report_path = os.path.join(self.test_dir, "supplier_benchmark_matrix.json")
-        t3 = TaskNode(
-            task_id="tsk_bus_03",
-            mission_id="msn_bus_01",
-            title="Generate Signed Report",
-            capability_id="terminal.file_operation",
-            parameters={"action": "write", "file_path": report_path, "content": json.dumps({"vetted": 3, "best": "Supplier Beta"})}
-        )
-        r3, v3, s3 = self.engine.execute_task(t3, worker)
-        self.assertEqual(s3, ExecutionState.SUCCESS)
+        # Step 3: Governed Terminal Report Generation (scoped to test workspace root)
+        term_prov = self.engine.provider_reg.get_provider("provider_terminal")
+        orig_ws = term_prov._workspace_root
+        term_prov._workspace_root = self.test_dir
+        try:
+            report_path = os.path.join(self.test_dir, "supplier_benchmark_matrix.json")
+            t3 = TaskNode(
+                task_id="tsk_bus_03",
+                mission_id="msn_bus_01",
+                title="Generate Signed Report",
+                capability_id="terminal.file_operation",
+                parameters={"action": "write", "file_path": report_path, "content": json.dumps({"vetted": 3, "best": "Supplier Beta"})}
+            )
+            r3, v3, s3 = self.engine.execute_task(t3, worker)
+            self.assertEqual(s3, ExecutionState.SUCCESS)
+        finally:
+            term_prov._workspace_root = orig_ws
 
         # Step 4: Financial Purchase Software (Mandatory Human Approval Gate)
         t4 = TaskNode(
