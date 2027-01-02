@@ -76,7 +76,9 @@ class TerminalHandlingAgent:
         force_gui: bool = False,
         explicit_command: Optional[str] = None,
         postconditions: Optional[List[VerificationPostcondition]] = None,
-        custom_workspace: Optional[str] = None
+        custom_workspace: Optional[str] = None,
+        grant_id: Optional[str] = None,
+        approval_id: Optional[str] = None,
     ) -> TerminalResult:
         """
         Executes the full 16-step Terminal Handling Agent Lifecycle.
@@ -154,7 +156,9 @@ class TerminalHandlingAgent:
             filesystem_impact="LOCAL" if any(w in cmd_to_run for w in ["touch", "mkdir", "write", "cp", "rm"]) else "NONE",
             risk_level=risk_tier,
             timeout_sec=30.0,
-            expected_result="Command executes and verifies cleanly"
+            expected_result="Command executes and verifies cleanly",
+            grant_id=grant_id,
+            approval_id=approval_id,
         )
 
         # Record operation in Reversibility Engine

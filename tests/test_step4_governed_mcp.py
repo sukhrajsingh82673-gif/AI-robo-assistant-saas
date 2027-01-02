@@ -183,7 +183,7 @@ class TestStep4GovernedMCP(unittest.TestCase):
         self.assertEqual(list_res["id"], 1)
         self.assertIn("tools", list_res["result"])
 
-        # 2. tools/call
+        # 2. tools/call (with mandatory tenant/company/actor identity)
         call_req = {
             "jsonrpc": "2.0",
             "id": 2,
@@ -191,6 +191,9 @@ class TestStep4GovernedMCP(unittest.TestCase):
             "params": {
                 "name": "calculator",
                 "arguments": {"expression": "10 * 10"},
+                "tenant_id": self.tenant_id,
+                "company_id": self.company_id,
+                "actor_id": "user_ci",
             },
         }
         call_res = self.server.handle_request(call_req)

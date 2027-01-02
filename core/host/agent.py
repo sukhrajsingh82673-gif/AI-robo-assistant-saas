@@ -192,7 +192,10 @@ class ZonataHostAgent:
         return True
 
     def reset_kill_switch_for_test(self) -> None:
-        """Resets the kill switch flag for test environments only."""
+        """Resets the kill switch flag for explicit dev/test environments only."""
+        from core.runtime_env import is_dev_environment
+        if not is_dev_environment():
+            raise PermissionError("reset_kill_switch_for_test is forbidden outside dev/test environments.")
         self._kill_switch_engaged = False
         self.interaction_dispatcher.override_detector.reset()
 
@@ -332,6 +335,7 @@ class ZonataHostAgent:
                         if not folder_ok:
                             continue
                     elif folder_required:
+                        # Fail closed: scoped folder grants require an explicit target_folder for file ops.
                         continue
                 if grant.allowed_domains and "*" not in grant.allowed_domains:
                     if raw_domain:
@@ -342,6 +346,7 @@ class ZonataHostAgent:
                         if not dom_ok:
                             continue
                     elif domain_required:
+                        # Fail closed: scoped domain grants require an explicit domain for web/network ops.
                         continue
                 matching_grant = grant
                 break

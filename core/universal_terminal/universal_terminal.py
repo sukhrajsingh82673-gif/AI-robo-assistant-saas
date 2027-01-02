@@ -345,7 +345,7 @@ class UniversalTerminal:
         return matches
 
     # 18. execute_script()
-    def execute_script(self, session_id: str, script_content: str, interpreter: str = "bash") -> Dict[str, Any]:
+    def execute_script(self, session_id: str, script_content: str, interpreter: str = "bash", grant_id: Optional[str] = None, approval_id: Optional[str] = None) -> Dict[str, Any]:
         sess = self._sessions.get(session_id)
         if not sess:
             raise ValueError(f"Session {session_id} not found")
@@ -358,7 +358,9 @@ class UniversalTerminal:
             environment_profile_id=sess.environment_id,
             working_directory=sess.workspace,
             command=cmd,
-            risk_level=TerminalCommandRisk.LOCAL_MUTATION
+            risk_level=TerminalCommandRisk.LOCAL_MUTATION,
+            grant_id=grant_id,
+            approval_id=approval_id,
         )
         res = self.execute(session_id, plan)
         if os.path.exists(script_file):

@@ -73,6 +73,8 @@ class ToolRegistry:
         principal_id: str,
         arguments: Dict[str, Any],
         idempotency_key: Optional[str] = None,
+        approval_id: Optional[str] = None,
+        grant_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Validates arguments, enforces capability truth gate, and executes tool."""
         tool = self.get(name)
@@ -112,13 +114,69 @@ class ToolRegistry:
 
         t0 = time.perf_counter()
         try:
-            output_model = tool.execute(
-                tenant_id=tenant_id,
-                company_id=company_id,
-                principal_id=principal_id,
-                args=parsed_args,
-                idempotency_key=idempotency_key,
-            )
+            from core.tools.contract import SideEffectClass
+
+            is_mutating = getattr(tool, "side_effect_class", SideEffectClass.READ) != SideEffectClass.READ
+            if is_mutating:
+                from core.action_envelope import ActionEnvelope
+                from core.action_gateway import ActionGatewayRejection, action_gateway
+
+                now = time.time()
+                env = ActionEnvelope(
+                    action_id=f"act_tool_{name}_{int(now * 1000)}",
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    mission_id=f"tool:{name}",
+                    workflow_id="tool_registry",
+                    agent_id=principal_id,
+                    parent_agent_id=None,
+                    capability_id=f"tool:{name}",
+                    target=f"tool:{name}",
+                    intent=f"Execute mutating tool {name}",
+                    parameters_hash="",
+                    risk_class="HIGH" if tool.side_effect_class in (SideEffectClass.MONEY, SideEffectClass.WRITE_IRREVERSIBLE, SideEffectClass.EXTERNAL_COMMS) else "MEDIUM",
+                    authorization_contract_id=grant_id,
+                    approval_id=approval_id,
+                    credential_handle=None,
+                    idempotency_key=idempotency_key or "",
+                    deadline=now + float(getattr(tool, "timeout_seconds", 30.0) or 30.0),
+                    parent_action_id=None,
+                    causality_id=f"tool_reg:{name}",
+                    created_at=now,
+                    expires_at=now + float(getattr(tool, "timeout_seconds", 30.0) or 30.0),
+                    parameters=dict(arguments) if isinstance(arguments, dict) else {},
+                    action_class=getattr(tool.required_action_class, "value", str(tool.required_action_class or "EXTERNAL_API_WRITE")),
+                    principal_type="AGENT",
+                    principal_id=principal_id,
+                )
+                try:
+                    output_model = action_gateway.execute_governed_operation(
+                        env,
+                        lambda: tool.execute(
+                            tenant_id=tenant_id,
+                            company_id=company_id,
+                            principal_id=principal_id,
+                            args=parsed_args,
+                            idempotency_key=idempotency_key,
+                        ),
+                    )
+                except ActionGatewayRejection as rej:
+                    duration_ms = (time.perf_counter() - t0) * 1000.0
+                    return {
+                        "success": False,
+                        "error": str(rej),
+                        "rule": rej.rule,
+                        "duration_ms": duration_ms,
+                        "status": "POLICY_DENIED",
+                    }
+            else:
+                output_model = tool.execute(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    principal_id=principal_id,
+                    args=parsed_args,
+                    idempotency_key=idempotency_key,
+                )
             duration_ms = (time.perf_counter() - t0) * 1000.0
             return {
                 "success": True,

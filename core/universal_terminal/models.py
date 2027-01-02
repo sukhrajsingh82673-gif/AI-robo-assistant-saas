@@ -136,6 +136,8 @@ class CommandPlan:
     expected_result: str = ""
     verification_method: str = "EXIT_CODE_AND_ARTIFACT"
     rollback_strategy: str = "SNAPSHOT_RESTORE"  # NONE, SNAPSHOT_RESTORE, REVERSE_COMMAND
+    grant_id: Optional[str] = None
+    approval_id: Optional[str] = None
 
 @dataclass
 class ProcessInfo:

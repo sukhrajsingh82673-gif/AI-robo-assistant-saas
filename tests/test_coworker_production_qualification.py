@@ -634,12 +634,17 @@ def system_override():
         api_res = api.execute("api.crm_read", {"server_url": self.server.base_url, "customer_id": "cust_101"}, {})
         self.assertEqual(api_res.status, "SUCCESS")
 
-        # Step 3: Terminal File Generation
+        # Step 3: Terminal File Generation (scoped to test workspace root)
         term = self.engine.provider_reg.get_provider("provider_terminal")
-        rpt_file = os.path.join(self.test_dir, "compound_mission_report.json")
-        payload = json.dumps({"supplier_count": 3, "crm_status": "ACTIVE"})
-        file_res = term.execute("terminal.file_operation", {"action": "write", "file_path": rpt_file, "content": payload}, {})
-        self.assertEqual(file_res.status, "SUCCESS")
+        orig_ws = term._workspace_root
+        term._workspace_root = self.test_dir
+        try:
+            rpt_file = os.path.join(self.test_dir, "compound_mission_report.json")
+            payload = json.dumps({"supplier_count": 3, "crm_status": "ACTIVE"})
+            file_res = term.execute("terminal.file_operation", {"action": "write", "file_path": rpt_file, "content": payload}, {})
+            self.assertEqual(file_res.status, "SUCCESS")
+        finally:
+            term._workspace_root = orig_ws
 
         # Step 4: Independent Verification
         ver = self.engine.verifier.verify_execution("terminal.file_operation", file_res, {"output_file": rpt_file})

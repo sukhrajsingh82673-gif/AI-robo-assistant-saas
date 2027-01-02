@@ -96,26 +96,22 @@ class CalendarCreateTool(ToolContract):
         )
 
         now = time.time()
-        try:
-            with db.get_connection() as conn:
-                cur = conn.cursor()
-                cur.execute(
-                    """
-                    INSERT INTO calendar_events (
-                        id, tenant_id, company_id, uid, summary, description,
-                        start_time, end_time, status, ical_data, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        event_id, tenant_id, company_id, event_uid, args.summary,
-                        args.description, args.start_time, args.end_time,
-                        "CONFIRMED", ical_str, now, now
-                    )
+        with db.get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO calendar_events (
+                    id, tenant_id, company_id, uid, summary, description,
+                    start_time, end_time, status, ical_data, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    event_id, tenant_id, company_id, event_uid, args.summary,
+                    args.description, args.start_time, args.end_time,
+                    "CONFIRMED", ical_str, now, now
                 )
-                conn.commit()
-        except Exception:
-            # Table might not exist in standalone unit tests
-            pass
+            )
+            conn.commit()
 
         return CalendarCreateOutput(
             event_id=event_id,

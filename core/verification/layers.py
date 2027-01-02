@@ -5,12 +5,108 @@ OpenCode Step 2H: Five progressive verification layers (SCHEMA, DETERMINISTIC_CO
 
 from __future__ import annotations
 
+import ast
+import operator
 import re
 import time
 import json
 import uuid
 from typing import Dict, Any, List, Optional, Tuple
 from decimal import Decimal
+
+_SAFE_BINOPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+}
+_SAFE_UNARYOPS = {
+    ast.Not: operator.not_,
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+_SAFE_CMPOPS = {
+    ast.Eq: operator.eq,
+    ast.NotEq: operator.ne,
+    ast.Lt: operator.lt,
+    ast.LtE: operator.le,
+    ast.Gt: operator.gt,
+    ast.GtE: operator.ge,
+    ast.In: lambda a, b: a in b,
+    ast.NotIn: lambda a, b: a not in b,
+    ast.Is: operator.is_,
+    ast.IsNot: operator.is_not,
+}
+
+
+def _safe_eval_assertion(expr: str, scope: Dict[str, Any]) -> Any:
+    """Safely evaluate simple boolean/comparison/arithmetic assertions via AST (no eval/DoS/dunders)."""
+    if len(expr) > 512:
+        raise ValueError("Assertion expression exceeds 512 chars")
+    tree = ast.parse(expr, mode="eval")
+    node_count = 0
+
+    def _is_num(val: Any) -> bool:
+        return isinstance(val, (int, float, Decimal)) and not isinstance(val, bool)
+
+    def _eval(node: ast.AST) -> Any:
+        nonlocal node_count
+        node_count += 1
+        if node_count > 64:
+            raise ValueError("Assertion expression exceeds max AST node budget")
+        if isinstance(node, ast.Expression):
+            return _eval(node.body)
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Name):
+            if node.id in scope:
+                return scope[node.id]
+            raise ValueError(f"Disallowed name in assertion: {node.id}")
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            vals = [_eval(elt) for elt in node.elts]
+            return tuple(vals) if isinstance(node, ast.Tuple) else (set(vals) if isinstance(node, ast.Set) else vals)
+        if isinstance(node, ast.Subscript):
+            container = _eval(node.value)
+            key = _eval(node.slice)
+            return container[key]
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _SAFE_UNARYOPS:
+            return _SAFE_UNARYOPS[type(node.op)](_eval(node.operand))
+        if isinstance(node, ast.BinOp) and type(node.op) in _SAFE_BINOPS:
+            left = _eval(node.left)
+            right = _eval(node.right)
+            if isinstance(node.op, (ast.Mult, ast.Mod)) and not (_is_num(left) and _is_num(right)):
+                raise ValueError("Mult/Mod only permitted on numeric operands in assertions")
+            res = _SAFE_BINOPS[type(node.op)](left, right)
+            if isinstance(res, str) and len(res) > 4096:
+                raise ValueError("Assertion string result exceeds 4096 chars")
+            return res
+        if isinstance(node, ast.BoolOp):
+            if isinstance(node.op, ast.And):
+                return all(_eval(v) for v in node.values)
+            if isinstance(node.op, ast.Or):
+                return any(_eval(v) for v in node.values)
+        if isinstance(node, ast.Compare):
+            left = _eval(node.left)
+            for op, comparator in zip(node.ops, node.comparators):
+                fn = _SAFE_CMPOPS.get(type(op))
+                if fn is None:
+                    raise ValueError(f"Disallowed comparison op: {type(op).__name__}")
+                right = _eval(comparator)
+                if not fn(left, right):
+                    return False
+                left = right
+            return True
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "len" and len(node.args) == 1 and not node.keywords:
+            return len(_eval(node.args[0]))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id in scope and node.func.attr == "get" and not node.keywords and 1 <= len(node.args) <= 2:
+            target_obj = scope[node.func.value.id]
+            if isinstance(target_obj, dict):
+                return dict.get(target_obj, *[_eval(a) for a in node.args])
+        raise ValueError(f"Disallowed AST node in assertion: {type(node).__name__}")
+
+    return _eval(tree)
 
 from core.db import db
 from core.evidence_service import evidence_service
@@ -217,16 +313,14 @@ class DeterministicCodeVerificationLayer(BaseVerificationLayer):
                         evaluated_at=now,
                     )
 
-        # 4. Custom Unit Expression Checks
+        # 4. Custom Unit Expression Checks (safe AST evaluator — ZERO eval() RCE)
         custom_checks = config.get("custom_checks", [])
         for ccheck in custom_checks:
             expr = ccheck.get("expression")
             rule_name = ccheck.get("rule_name", "DETERMINISTIC_ASSERTION")
             if expr:
-                safe_globals = {"__builtins__": None}
-                safe_locals = {"data": deliverable, "submission": submission_data}
                 try:
-                    res = eval(expr, safe_globals, safe_locals)
+                    res = _safe_eval_assertion(str(expr), {"data": deliverable, "submission": submission_data})
                     if not bool(res):
                         return VerificationLayerResult(
                             layer=cls.layer,

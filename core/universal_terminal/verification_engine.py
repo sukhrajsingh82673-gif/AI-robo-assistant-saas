@@ -71,18 +71,18 @@ class TerminalVerificationEngine:
             passed = (actual_hash == expected_hash)
             return passed, actual_hash, f"Hash match={passed} (actual: {actual_hash[:8]}, expected: {expected_hash[:8]})"
 
-        # 3. BINARY_FUNCTIONAL_TEST
-        elif c_type == "BINARY_FUNCTIONAL_TEST":
-            # exp is (binary_name, test_arg, expected_substring)
+        _fp = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        if os.path.isdir("/data/data/com.termux/files/usr/bin"):
+            _fp = f"/data/data/com.termux/files/usr/bin:{_fp}"
+        _safe_env = {"PATH": _fp, "LANG": "C.UTF-8", "HOME": "/tmp"}
+
+        # 3. BINARY_FUNCTIONAL_TEST (shell=False, scrubbed env, no command chaining)
+        if c_type == "BINARY_FUNCTIONAL_TEST":
+            import shlex
             binary, test_arg, expected_sub = exp
             try:
-                proc = subprocess.run(
-                    f"{binary} {test_arg}",
-                    shell=True,
-                    capture_output=True,
-                    text=True,
-                    timeout=10
-                )
+                argv = [str(binary)] + shlex.split(str(test_arg))
+                proc = subprocess.run(argv, shell=False, env=_safe_env, capture_output=True, text=True, timeout=10)
                 output = proc.stdout + proc.stderr
                 passed = proc.returncode == 0 and (expected_sub in output)
                 return passed, proc.returncode, f"Binary test code={proc.returncode}, substring match={expected_sub in output}"
@@ -92,7 +92,6 @@ class TerminalVerificationEngine:
         # 4. PORT_LISTENING
         elif c_type == "PORT_LISTENING":
             port = int(exp)
-            # Try connecting to localhost port
             import socket
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(1.0)
@@ -101,22 +100,39 @@ class TerminalVerificationEngine:
             passed = (res == 0)
             return passed, res, f"Port {port} connection response={res} (0=connected)"
 
-        # 5. HEALTH_URL_OK
+        # 5. HEALTH_URL_OK (delegates to core.net_safety.pinned_http_request: DNS pin + redirect SSRF checks)
         elif c_type == "HEALTH_URL_OK":
+            import urllib.parse
             url = str(exp)
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": "ZONATA-Verifier/1.0"})
-                with urllib.request.urlopen(req, timeout=3.0) as resp:
-                    passed = (resp.status == 200)
-                    return passed, resp.status, f"HTTP {url} returned {resp.status}"
+                parsed = urllib.parse.urlparse(url)
+                if parsed.scheme not in ("http", "https"):
+                    return False, "BLOCKED_SCHEME", f"Unsupported URL scheme: {parsed.scheme}"
+                host = (parsed.hostname or "").strip().lower()
+                is_loopback = host in ("localhost", "127.0.0.1", "::1")
+                from core.net_safety import SSRFError, pinned_http_request
+                try:
+                    status_code, _hdrs, _body = pinned_http_request(
+                        url,
+                        headers={"User-Agent": "ZONATA-Verifier/1.0"},
+                        timeout=3.0,
+                        max_bytes=65536,
+                        allow_loopback=is_loopback,
+                    )
+                except SSRFError as se:
+                    return False, "SSRF_BLOCKED", f"SSRF blocked: {se}"
+                passed = (status_code == 200)
+                return passed, status_code, f"HTTP {url} returned {status_code}"
             except Exception as e:
                 return False, str(e), f"HTTP health check failed: {str(e)}"
 
-        # 6. COMMAND_OUTPUT_MATCH
+        # 6. COMMAND_OUTPUT_MATCH (shell=False, scrubbed env)
         elif c_type == "COMMAND_OUTPUT_MATCH":
+            import shlex
             cmd, expected_sub = exp
             try:
-                proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=10)
+                argv = list(cmd) if isinstance(cmd, (list, tuple)) else shlex.split(str(cmd))
+                proc = subprocess.run(argv, shell=False, env=_safe_env, capture_output=True, text=True, timeout=10)
                 output = proc.stdout + proc.stderr
                 passed = expected_sub in output
                 return passed, output[:200], f"Substring match={passed}"
@@ -147,12 +163,11 @@ class TerminalVerificationEngine:
             passed = (len(missing) == 0)
             return passed, list(actual_files)[:10], f"Directory contains required files. Missing={missing}"
 
-        # 9. PROCESS_RUNNING
+        # 9. PROCESS_RUNNING (shell=False, scrubbed env)
         elif c_type == "PROCESS_RUNNING":
             proc_identifier = str(exp)
-            # Check ps output
             try:
-                proc = subprocess.run("ps aux", shell=True, capture_output=True, text=True, timeout=5)
+                proc = subprocess.run(["ps", "aux"], shell=False, env=_safe_env, capture_output=True, text=True, timeout=5)
                 passed = proc_identifier in proc.stdout
                 return passed, passed, f"Process '{proc_identifier}' running={passed}"
             except Exception as e:
@@ -172,11 +187,12 @@ class TerminalVerificationEngine:
             except Exception as e:
                 return False, str(e), f"JSON check error: {str(e)}"
 
-        # 11. NO_FAILING_TESTS
+        # 11. NO_FAILING_TESTS (shell=False, scrubbed env)
         elif c_type == "NO_FAILING_TESTS":
-            cmd = str(exp)
+            import shlex
             try:
-                proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=30)
+                argv = list(exp) if isinstance(exp, (list, tuple)) else shlex.split(str(exp))
+                proc = subprocess.run(argv, shell=False, env=_safe_env, capture_output=True, text=True, timeout=30)
                 out = proc.stdout + proc.stderr
                 passed = (proc.returncode == 0) and ("FAILED" not in out) and ("ERROR" not in out)
                 return passed, proc.returncode, f"Test execution returned code={proc.returncode}, clean={passed}"
