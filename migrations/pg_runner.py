@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import os
 import pathlib
 import re
@@ -87,7 +88,19 @@ def _ensure_prereqs_for_migration(cur: Any, mig_name: str) -> None:
             """
         )
 
+def _parse_cache_ttl(raw: Optional[str], default: float = 5.0) -> float:
+    try:
+        val = float((raw or "").strip() or default)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(val) or val < 0:
+        return default
+    return min(val, 60.0)
+
+
 _LAST_RESULT: Optional[Dict[str, Any]] = None
+_STATUS_CACHE: Optional[tuple[float, str, tuple[str, ...], Dict[str, Any]]] = None
+_STATUS_CACHE_TTL_SEC = _parse_cache_ttl(os.environ.get("PG_MIGRATION_STATUS_CACHE_SEC"), 5.0)
 
 
 def list_pg_migrations(migrations_dir: Optional[pathlib.Path] = None) -> List[pathlib.Path]:
@@ -377,6 +390,8 @@ def apply_pending_migrations(
     if error_msg:
         result["error"] = error_msg
     _LAST_RESULT = result
+    global _STATUS_CACHE
+    _STATUS_CACHE = None
     return result
 
 
@@ -410,17 +425,39 @@ def get_migration_status(
             "error": "SCHEMA_NOT_READY: DATABASE_URL not configured",
         }
 
-    try:
-        import psycopg2
+    global _STATUS_CACHE
+    names_key = tuple(all_names)
+    eff_ttl = _parse_cache_ttl(str(_STATUS_CACHE_TTL_SEC), 0.0)
+    use_cache = (database_url is None and migrations_dir is None and eff_ttl > 0)
+    if use_cache and _STATUS_CACHE is not None:
+        cached_at, cached_dsn, cached_names, cached_out = _STATUS_CACHE
+        if (
+            cached_dsn == dsn
+            and cached_names == names_key
+            and (time.monotonic() - cached_at) < eff_ttl
+            and cached_out.get("status") == "OK"
+        ):
+            return {**cached_out, "pending": list(cached_out.get("pending") or [])}
 
-        probe_timeout = min(_positive_int_env("PG_MIGRATION_CONNECT_TIMEOUT_SEC", 5), 5)
-        conn = psycopg2.connect(dsn, connect_timeout=probe_timeout)
-        try:
-            with conn.cursor() as cur:
-                cur.execute("SET statement_timeout = '5000ms'")
-                applied = _query_applied_names(cur)
-        finally:
-            conn.close()
+    applied: Optional[List[str]] = None
+    try:
+        if database_url is None and db.dialect == DatabaseDialect.POSTGRESQL:
+            # Prefer pooled connection so /readyz does not open a raw TCP/TLS session every probe.
+            with db.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SET LOCAL statement_timeout = '5000ms'")
+                    applied = _query_applied_names(cur)
+        else:
+            import psycopg2
+
+            probe_timeout = min(_positive_int_env("PG_MIGRATION_CONNECT_TIMEOUT_SEC", 5), 5)
+            conn = psycopg2.connect(dsn, connect_timeout=probe_timeout)
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SET statement_timeout = '5000ms'")
+                    applied = _query_applied_names(cur)
+            finally:
+                conn.close()
     except Exception as exc:
         return {
             "status": "SCHEMA_NOT_READY",
@@ -453,7 +490,9 @@ def get_migration_status(
     }
     if pending and _LAST_RESULT and _LAST_RESULT.get("error"):
         out["error"] = _LAST_RESULT["error"]
-    return out
+    if use_cache and status == "OK":
+        _STATUS_CACHE = (time.monotonic(), dsn, names_key, {**out, "pending": list(out["pending"])})
+    return {**out, "pending": list(out["pending"])}
 
 
 if __name__ == "__main__":

@@ -48,11 +48,23 @@ def _normalize_dbos_url(url: str) -> str:
     return raw
 
 
+def _sanitize_dsn_error(exc: Exception) -> str:
+    import re
+    msg = f"{type(exc).__name__}: {exc}"
+    return re.sub(r"(postgres(?:ql)?(?:\+[a-z0-9_]+)?://)[^@\s]+@", r"\1***:***@", msg, flags=re.IGNORECASE)[:300]
+
+
 class DBOSWorkflowEngine(WorkflowEnginePort):
     """DBOS Transact durable workflow adapter implementing ``WorkflowEnginePort``."""
 
     def __init__(self, database_url: Optional[str] = None, app_name: str = "zonata"):
-        self.database_url = database_url or os.environ.get("DATABASE_URL") or os.environ.get("PG16_TEST_DATABASE_URL") or ""
+        # Prefer direct unpooled URL when configured (PgBouncer transaction poolers break DBOS psycopg3 prepared statements).
+        self.database_url = (
+            (database_url or "").strip()
+            or (os.environ.get("DATABASE_URL_UNPOOLED") or "").strip()
+            or (os.environ.get("DATABASE_URL") or "").strip()
+            or (os.environ.get("PG16_TEST_DATABASE_URL") or "").strip()
+        )
         self.app_name = app_name
         super().__init__(provider_name="dbos", sandbox=False)
 
@@ -147,7 +159,7 @@ class DBOSWorkflowEngine(WorkflowEnginePort):
                 logger.info("DBOS Transact launched on PostgreSQL 16 (version=%s)", getattr(dbos_mod, "__version__", "unknown"))
                 return dbos_mod
             except Exception as exc:
-                _DBOS_LAUNCH_ERROR = f"{type(exc).__name__}: {exc}"
+                _DBOS_LAUNCH_ERROR = _sanitize_dsn_error(exc)
                 logger.warning("DBOS launch unavailable: %s", _DBOS_LAUNCH_ERROR)
                 return None
 

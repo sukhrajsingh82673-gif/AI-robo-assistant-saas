@@ -8,6 +8,7 @@ import contextlib
 import contextvars
 import functools
 import inspect
+import queue
 import sqlite3
 import os
 import time
@@ -4300,6 +4301,16 @@ class PostgresCursorWrapper:
     def __getattr__(self, name):
         return getattr(self._raw_cursor, name)
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        try:
+            self._raw_cursor.close()
+        except Exception:
+            pass
+        return False
+
     def execute(self, sql: str, params: Any = ()):
         norm = self._normalize_fn(sql)
         if norm:
@@ -4975,6 +4986,23 @@ class PostgresConnectionWrapper:
         finally:
             self.close()
 
+    def __del__(self):
+        # Lock-free safety net: never acquire pool._cond or import modules inside __del__
+        # (cyclic GC can trigger __del__ while the current thread already holds pool._cond).
+        try:
+            if not getattr(self, "_is_closed", True):
+                self._is_closed = True
+                pool = getattr(self, "_pool", None)
+                raw = getattr(self, "raw_conn", None)
+                if raw is None:
+                    return
+                if pool is not None and hasattr(pool, "enqueue_leaked_connection"):
+                    pool.enqueue_leaked_connection(raw)
+                else:
+                    raw.close()
+        except Exception:
+            pass
+
 
 class DatabasePoolExhaustedError(RuntimeError):
     """Raised when the PostgreSQL connection pool is exhausted and timeout expires."""
@@ -5006,8 +5034,41 @@ class PostgresConnectionPool:
         self._cond = threading.Condition(self._lock)
         self._idle_connections: List[Tuple[Any, float]] = []  # List of (raw_conn, last_used_timestamp)
         self._checked_out: Set[Any] = set()
+        self._leaked_connections: "queue.SimpleQueue[Any]" = queue.SimpleQueue()
         self._total_count: int = 0
         self._is_closed: bool = False
+
+    def enqueue_leaked_connection(self, raw_conn: Any) -> None:
+        """Lock-free enqueue called from __del__ so GC can never deadlock on self._cond."""
+        self._leaked_connections.put(raw_conn)
+
+    def _drain_leaked_connections(self) -> None:
+        """Must be called with self._cond held. Reclaims any GC-recovered connections."""
+        while True:
+            try:
+                raw_conn = self._leaked_connections.get_nowait()
+            except queue.Empty:
+                break
+            if raw_conn not in self._checked_out:
+                continue
+            self._checked_out.remove(raw_conn)
+            if self._is_closed:
+                try:
+                    raw_conn.close()
+                except Exception:
+                    pass
+                self._total_count = max(0, self._total_count - 1)
+                continue
+            try:
+                raw_conn.rollback()
+                self._idle_connections.append((raw_conn, time.time()))
+                self._cond.notify()
+            except Exception:
+                try:
+                    raw_conn.close()
+                except Exception:
+                    pass
+                self._total_count = max(0, self._total_count - 1)
 
     def _validate_raw_connection(self, raw_conn: Any) -> bool:
         """Probes a raw connection to ensure it is healthy and responsive."""
@@ -5031,6 +5092,7 @@ class PostgresConnectionPool:
         deadline = time.time() + wait_timeout
 
         with self._cond:
+            self._drain_leaked_connections()
             if self._is_closed:
                 raise RuntimeError("Database connection pool is closed.")
 
@@ -5082,8 +5144,10 @@ class PostgresConnectionPool:
         Executes a safety rollback to ensure transaction isolation.
         """
         with self._cond:
-            if raw_conn in self._checked_out:
-                self._checked_out.remove(raw_conn)
+            self._drain_leaked_connections()
+            if raw_conn not in self._checked_out:
+                return
+            self._checked_out.remove(raw_conn)
 
             if self._is_closed or discard:
                 try:
@@ -5111,6 +5175,7 @@ class PostgresConnectionPool:
         """Closes all pooled connections immediately."""
         with self._cond:
             self._is_closed = True
+            self._drain_leaked_connections()
             for raw_conn, _ in self._idle_connections:
                 try:
                     raw_conn.close()
