@@ -1172,8 +1172,8 @@
     },
     "core/coworker/credential_authority.py": {
       "is_symlink": false,
-      "sha256": "e3042de6e8b1a49bb93ff294de9c1e403ea266fe5a8eed05839be56145b7ab82",
-      "size": 3545
+      "sha256": "db1867f529a52eb460abc2cb7fe0fdcc7f684cdcbf8dc51f6be2b8b5fd10cbc0",
+      "size": 5977
     },
     "core/coworker/credential_masking_tracker.py": {
       "is_symlink": false,
@@ -2422,8 +2422,8 @@
     },
     "core/llm/policy.py": {
       "is_symlink": false,
-      "sha256": "e6cffdafbcd37ab0e0ff36844924f43d2d739570362d36fced22d3c3bf95ff45",
-      "size": 8779
+      "sha256": "d7f1bf60e051c2be48db1ba785fc92e6d49c53a9d664e8a1f8ffff07e5bb463e",
+      "size": 9162
     },
     "core/llm/prompts.py": {
       "is_symlink": false,
@@ -2712,8 +2712,8 @@
     },
     "core/ports/llm.py": {
       "is_symlink": false,
-      "sha256": "8ad99149204f6bb2b86cb72aeab0ec1749fbadd090e4834b9ae26967423b7d4d",
-      "size": 74017
+      "sha256": "ec19c8177a503b5b46c8052fac8f73b290e781652732ce411ba5ac4e774a9560",
+      "size": 76722
     },
     "core/ports/ocr.py": {
       "is_symlink": false,
@@ -2727,8 +2727,8 @@
     },
     "core/ports/secrets.py": {
       "is_symlink": false,
-      "sha256": "4462d12299c4da950999bc2ebeb0dbbcb105b763a0dd97ac40480a2cd92f0c4f",
-      "size": 27133
+      "sha256": "f9387cb3b3eca6eb8af5ba584564398e6ef262ab489854f67ded12da76843d84",
+      "size": 28186
     },
     "core/ports/storage.py": {
       "is_symlink": false,
@@ -3272,8 +3272,8 @@
     },
     "core/tools/contract.py": {
       "is_symlink": false,
-      "sha256": "50c8cbba78e6f7f6a30f9a5144ee8246e52721d61040eb5908cd2d9679c2202d",
-      "size": 3705
+      "sha256": "aec1fd818073d3e204f456f6fad71635da01b0e0611787eb0a65577a5c3d256f",
+      "size": 4815
     },
     "core/tools/registry.py": {
       "is_symlink": false,
@@ -3437,8 +3437,8 @@
     },
     "core/vault/injector.py": {
       "is_symlink": false,
-      "sha256": "16c9d96c092af668951e2df5ace5807a0978eefddd613ea74ce50a55c3a92a13",
-      "size": 3037
+      "sha256": "e74f8b0377b5e2f2a593bed7b27aa1ef676ea9cd4eaa1606973b15e2ea3324d7",
+      "size": 3196
     },
     "core/vault/origin.py": {
       "is_symlink": false,
@@ -3452,8 +3452,8 @@
     },
     "core/vault/vault.py": {
       "is_symlink": false,
-      "sha256": "bf99d045af778b38b6b6492dd74425b50fde4f5126fe082881028bcc914130a7",
-      "size": 20392
+      "sha256": "d8ef8f0a843238c7ac5ea78ea185e800c0f245c78baff133c0f8df264ec99934",
+      "size": 24136
     },
     "core/vault_client.py": {
       "is_symlink": false,
@@ -8912,8 +8912,8 @@
     },
     "tests/test_step3_credential_vault.py": {
       "is_symlink": false,
-      "sha256": "bb1af5fc7778b073e93a776f0da0414e86bb001917d23fda1facba848fa4c8ba",
-      "size": 11362
+      "sha256": "5a22c870a679aae88d8ffa34d02eecb14dde90cd19c8c89e52b0f9090670d9d6",
+      "size": 12768
     },
     "tests/test_step3_desktop_control.py": {
       "is_symlink": false,
@@ -9597,8 +9597,8 @@
     },
     "web/ura_settings.js": {
       "is_symlink": false,
-      "sha256": "b5f84c344faf77ab1e7abcf46475c9d8031c8f90e40524fd8fe5146683a7289d",
-      "size": 83177
+      "sha256": "db57838753475df6fde5e518a0b31f1cf96faff2e9f323328bd6821ed3ba5d50",
+      "size": 84968
     },
     "web/ura_shell.js": {
       "is_symlink": false,

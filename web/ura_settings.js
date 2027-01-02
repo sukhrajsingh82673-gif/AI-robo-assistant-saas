@@ -736,7 +736,24 @@
     var catActiveCount = (cc.catalogue || []).filter(function (m) { return String(m.status || '').toUpperCase() !== 'RETIRED'; }).length;
     var catFreeCount = (cc.catalogue || []).filter(function (m) { return String(m.status || '').toUpperCase() !== 'RETIRED' && m.is_free; }).length;
     var evalScores = (cc.evals && Array.isArray(cc.evals.scores)) ? cc.evals.scores : [];
-    var dataClassVal = (cc.byKey.ai_tenant_data_class && cc.byKey.ai_tenant_data_class.value) || 'TEST';
+    var dataClassVal = (cc.byKey.ai_tenant_data_class && cc.byKey.ai_tenant_data_class.value) || 'CONFIDENTIAL';
+    var llmErrRaw = (cc.llmTestResult && !cc.llmTestResult.ok && cc.llmTestResult.error) ? String(cc.llmTestResult.error) : '';
+    var policyBannerHtml = '';
+    if (llmErrRaw.indexOf('DATA_CLASS_POLICY_BLOCKED') !== -1) {
+      policyBannerHtml += '<div class="ura-suggest" style="margin-top:8px;border-color:#dc2626;background:rgba(220,38,38,0.08);">' +
+        icon('alert-triangle') +
+        '<span><b>Blocked by Data Policy (' + esc(String(dataClassVal)) + '):</b> Free or non-confidential models cannot receive non-TEST company data. Choose a <b>Local (Ollama)</b> model, or for non-restricted data a <b>Paid Private</b> zero-retention provider below.</span></div>';
+    }
+    if (llmErrRaw.indexOf('FREE_ONLY_POLICY_BLOCKED') !== -1) {
+      policyBannerHtml += '<div class="ura-suggest" style="margin-top:8px;border-color:#d97706;background:rgba(217,119,6,0.08);">' +
+        icon('alert-triangle') +
+        '<span><b>Blocked by Cost Mode (free_only):</b> Paid model calls are disabled by server policy. Use a local Ollama model or switch cost mode with owner approval.</span></div>';
+    }
+    if (llmErrRaw.indexOf('FREE_QUOTA_EXHAUSTED') !== -1) {
+      policyBannerHtml += '<div class="ura-suggest" style="margin-top:8px;border-color:#d97706;background:rgba(217,119,6,0.08);">' +
+        icon('alert-triangle') +
+        '<span><b>Free-Tier Quota Exhausted:</b> Provider rate or daily limit reached. Wait for reset, switch to local Ollama, or configure a paid private key.</span></div>';
+    }
     var gatewayPanelHtml = '<div style="margin-top:10px;padding:10px;border:1px solid var(--ura-line-2);border-radius:10px;background:var(--ura-bg-2);">' +
       '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">' +
         '<div style="font-size:12.5px;"><b>LLM Gateway &amp; Live Catalogue:</b> ' +
@@ -750,8 +767,12 @@
         '</div>' +
       '</div>' +
       '<div style="margin-top:6px;font-size:12px;color:var(--ura-fg-2);">' +
-        'Free models are for testing (data class <b>TEST</b>). For real company data (<b>REAL</b>), select a local model (Ollama) or a paid provider with a no-training policy.' +
+        '<b>Model setup:</b> Default data class is <b>CONFIDENTIAL</b> (fail-closed). ' +
+        '<b>Local (Private):</b> point Ollama / vLLM / llama.cpp at a loopback or private address for $0 private inference. ' +
+        '<b>Paid Private:</b> configure Anthropic / OpenAI with zero-retention terms. ' +
+        'Free models are for testing only — allowed <b>only</b> when the company is explicitly marked <b>TEST</b>.' +
       '</div>' +
+      policyBannerHtml +
       (cc.catalogueMsg ? '<div style="margin-top:4px;font-size:12px;color:var(--ura-blue);">' + esc(cc.catalogueMsg) + '</div>' : '') +
       (cc.evalsMsg ? '<div style="margin-top:4px;font-size:12px;color:var(--ura-blue);">' + esc(cc.evalsMsg) + '</div>' : '') +
     '</div>';

@@ -204,15 +204,47 @@ class TestStep3CredentialVault(unittest.TestCase):
             )
         self.assertIn("HIGH PRIVILEGE GATE", str(ctx.exception))
 
-        # With human approval, injection succeeds
+        # Bare boolean without verified approval_id or grant_id MUST fail closed outside explicit dev mode
+        with self.assertRaises(HighPrivilegeApprovalRequiredError):
+            self.vault.inject_credential(
+                tenant_id=self.tenant_id,
+                company_id=self.company_id,
+                name="acme_treasury_wire",
+                target_url=target_treasury_url,
+                is_human_approved=True,
+            )
+
+        # With a real single-use OWNER-issued AuthorityGateway grant, injection succeeds once
+        from core.authority.grants import authority_gateway
+        grant = authority_gateway.issue_grant(
+            tenant_id=self.tenant_id,
+            identity_id="agent_vault_test",
+            operation="CREDENTIAL_INJECT",
+            resource="https://treasury.acme.example.com:443:acme_treasury_wire",
+            granted_by="owner_vault_test",
+            granted_by_type="OWNER",
+            ttl_seconds=120.0,
+        )
         user, sec = self.vault.inject_credential(
             tenant_id=self.tenant_id,
             company_id=self.company_id,
             name="acme_treasury_wire",
             target_url=target_treasury_url,
-            is_human_approved=True,
+            actor_id="agent_vault_test",
+            grant_id=grant.grant_id,
         )
         self.assertEqual(sec, self.high_priv_secret)
+
+        # Reusing the single-use grant MUST fail
+        with self.assertRaises(HighPrivilegeApprovalRequiredError):
+            self.vault.inject_credential(
+                tenant_id=self.tenant_id,
+                company_id=self.company_id,
+                name="acme_treasury_wire",
+                target_url=target_treasury_url,
+                actor_id="agent_vault_test",
+                grant_id=grant.grant_id,
+            )
 
     def test_06_zero_export_invariant(self):
         """Acceptance (f): Secret export is strictly forbidden."""

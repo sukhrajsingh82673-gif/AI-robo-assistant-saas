@@ -341,8 +341,8 @@ class LLMGatewayPort(Port):
                     "eval_score": float(item.get("eval_score") or 0.0),
                 }
                 self._model_registry[rec["registry_key"]] = rec
-                if price_in > 0 and price_out > 0:
-                    PRICE_CATALOG_MICRO_USD[mid] = (price_in, price_out)
+                # Do NOT mutate global PRICE_CATALOG_MICRO_USD from discovered/caller-supplied
+                # model lists — prevents cross-tenant price poisoning. Static catalog remains authoritative.
                 conn.execute(
                     """
                     INSERT INTO llm_model_registry (
@@ -627,6 +627,17 @@ class LLMGatewayPort(Port):
             return None
 
     @staticmethod
+    def _resolve_local_provider_base_url(provider_name: str) -> str:
+        """Single source of truth for resolving local-provider URLs across dispatch & firewalls."""
+        p = str(provider_name or "").strip().lower()
+        return {
+            "ollama": os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
+            "vllm": os.environ.get("VLLM_BASE_URL", "http://127.0.0.1:8000/v1"),
+            "llamacpp": os.environ.get("LLAMACPP_BASE_URL", "http://127.0.0.1:8081/v1"),
+            "local": os.environ.get("LOCAL_LLM_BASE_URL", os.environ.get("OPENAI_BASE_URL", "http://127.0.0.1:11434/v1")),
+        }.get(p, "")
+
+    @staticmethod
     def _is_verified_local_endpoint(base_url: str) -> bool:
         """Return True ONLY when base_url is empty (default localhost) or resolves solely to loopback/private IPs."""
         import ipaddress
@@ -694,12 +705,7 @@ class LLMGatewayPort(Port):
         is_local = p_norm in ("ollama", "local", "vllm", "llamacpp")
 
         if is_local:
-            eff_local_url = base_url or {
-                "ollama": os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
-                "vllm": os.environ.get("VLLM_BASE_URL", "http://127.0.0.1:8000/v1"),
-                "llamacpp": os.environ.get("LLAMACPP_BASE_URL", "http://127.0.0.1:8081/v1"),
-                "local": os.environ.get("LOCAL_LLM_BASE_URL", "http://127.0.0.1:11434/v1"),
-            }.get(p_norm, "")
+            eff_local_url = base_url or cls._resolve_local_provider_base_url(p_norm)
             if not cls._is_verified_local_endpoint(eff_local_url):
                 reason = (
                     f"DATA_CLASS_POLICY_BLOCKED: Provider '{provider}' marked local does not resolve to a loopback/private host "
@@ -976,10 +982,10 @@ class LLMGatewayPort(Port):
                 "openrouter_free": (os.environ.get("OPENROUTER_API_KEY", ""), os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")),
                 "groq_free": (os.environ.get("GROQ_API_KEY", ""), os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1")),
                 "openai_compatible": (os.environ.get("ZONATA_OPENAI_COMPAT_API_KEY", ""), os.environ.get("ZONATA_OPENAI_COMPAT_BASE_URL", "")),
-                "ollama": (os.environ.get("OLLAMA_API_KEY", "ollama-local"), os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")),
-                "vllm": (os.environ.get("VLLM_API_KEY", "vllm-local"), os.environ.get("VLLM_BASE_URL", "http://127.0.0.1:8000/v1")),
-                "llamacpp": (os.environ.get("LLAMACPP_API_KEY", "llamacpp-local"), os.environ.get("LLAMACPP_BASE_URL", "http://127.0.0.1:8081/v1")),
-                "local": ("local", os.environ.get("LOCAL_LLM_BASE_URL", os.environ.get("OPENAI_BASE_URL", "http://127.0.0.1:11434/v1"))),
+                "ollama": (os.environ.get("OLLAMA_API_KEY", "ollama-local"), self._resolve_local_provider_base_url("ollama")),
+                "vllm": (os.environ.get("VLLM_API_KEY", "vllm-local"), self._resolve_local_provider_base_url("vllm")),
+                "llamacpp": (os.environ.get("LLAMACPP_API_KEY", "llamacpp-local"), self._resolve_local_provider_base_url("llamacpp")),
+                "local": ("local", self._resolve_local_provider_base_url("local")),
             }
             api_key, base_url = cfg_map[provider_clean]
             text, usage = self.dispatch_http_completion(
@@ -1193,6 +1199,45 @@ class LLMGatewayPort(Port):
                     provider=provider,
                     document_sensitivities=document_sensitivities,
                 )
+                # Enforce canonical Step 3 data_flow_matrix for classified documents (fail closed).
+                if document_sensitivities is not None and not is_inproc_sandbox:
+                    if isinstance(document_sensitivities, (str, bytes)):
+                        raise DataPolicyViolationError(
+                            "DATA_FLOW_MATRIX_DENIED: document_sensitivities must be a list/sequence, not a string."
+                        )
+                    from core.security.data_flow_matrix import (
+                        DataClass as _DFClass,
+                        DataDestination as _DFDest,
+                        FlowAction as _DFAction,
+                        evaluate_data_flow as _eval_df,
+                    )
+                    _is_verified_local = (
+                        p_low in ("ollama", "vllm", "llamacpp", "local")
+                        and self._is_verified_local_endpoint(self._resolve_local_provider_base_url(p_low))
+                    )
+                    _dest = _DFDest.LOCAL_MODEL if _is_verified_local else _DFDest.HOSTED_MODEL
+                    _sens_map = {
+                        "PUBLIC": _DFClass.PUBLIC,
+                        "INTERNAL": _DFClass.INTERNAL,
+                        "CREDENTIALS": _DFClass.CREDENTIALS,
+                        "SECRET": _DFClass.CREDENTIALS,
+                        "PII": _DFClass.PII,
+                        "RESTRICTED": _DFClass.RESTRICTED_FINANCIAL,
+                        "RESTRICTED_FINANCIAL": _DFClass.RESTRICTED_FINANCIAL,
+                        "HIGHLY_RESTRICTED": _DFClass.RESTRICTED_FINANCIAL,
+                        "CONFIDENTIAL": _DFClass.CONFIDENTIAL_BUSINESS,
+                        "CONFIDENTIAL_BUSINESS": _DFClass.CONFIDENTIAL_BUSINESS,
+                    }
+                    for _s in document_sensitivities:
+                        _su = str(_s).strip().upper()
+                        _dfc = _sens_map.get(_su)
+                        if _dfc is None:
+                            raise DataPolicyViolationError(
+                                f"DATA_FLOW_MATRIX_DENIED: unrecognized sensitivity label '{_su}' fails closed."
+                            )
+                        _act, _df_reason = _eval_df(_dfc, _dest)
+                        if _act != _DFAction.ALLOW:
+                            raise DataPolicyViolationError(f"DATA_FLOW_MATRIX_DENIED: {_df_reason}")
 
                 # Reserve the worst-case cost of THIS attempt immediately before any
                 # network call, so a fallback provider cannot exceed the mission budget.

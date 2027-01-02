@@ -67,7 +67,7 @@ class TenantModelPolicyManager:
                     allow_degraded=bool(row[4]),
                 )
 
-        # Secure defaults: standard providers allowed, RESTRICTED blocked unless explicit
+        # Secure defaults: restrictive provider allow-list; opt-in for external aggregators/custom endpoints.
         return TenantModelPolicyConfig(
             tenant_id=tenant_id,
             company_id=company_id,
@@ -158,14 +158,14 @@ class TenantModelPolicyManager:
     ) -> None:
         """Validate whether a model dispatch is permitted under tenant policy and environment guards."""
         provider_clean = provider.lower()
-        env_name = (os.environ.get("APP_ENV") or os.environ.get("ZONATA_ENV") or "").strip().lower()
-        is_prod = env_name in ("production", "prod")
+        from core.runtime_env import is_staging_or_prod_environment
+        is_prod_or_staging = is_staging_or_prod_environment()
         allow_degraded_env = os.environ.get("ZONATA_ALLOW_DEGRADED") == "1"
 
-        # Production Guard: refuse embedded_free unless explicitly permitted
-        if provider_clean == "embedded_free" and is_prod and not allow_degraded_env:
+        # Production/Staging Guard: refuse embedded_free unless explicitly permitted
+        if provider_clean == "embedded_free" and is_prod_or_staging and not allow_degraded_env:
             raise DataPolicyViolationError(
-                "Production profile refuses 'embedded_free' provider. "
+                "Staging/production profile refuses 'embedded_free' provider. "
                 "Set ZONATA_ALLOW_DEGRADED=1 to run in degraded mode."
             )
 
@@ -178,9 +178,15 @@ class TenantModelPolicyManager:
         }
         is_external = (provider_clean not in sovereign_local) and not provider_clean.startswith("sandbox")
         if document_sensitivities and policy.block_restricted_docs and is_external:
+            if isinstance(document_sensitivities, (str, bytes)):
+                raise DataPolicyViolationError("Dispatch rejected: document_sensitivities must be a list/sequence.")
+            _blocked_sens = {
+                "RESTRICTED", "RESTRICTED_FINANCIAL", "HIGHLY_RESTRICTED",
+                "CONFIDENTIAL", "CONFIDENTIAL_BUSINESS", "PII", "CREDENTIALS", "SECRET",
+            }
             for s in document_sensitivities:
-                su = str(s).upper()
-                if su in ("RESTRICTED", "HIGHLY_RESTRICTED", "CONFIDENTIAL"):
+                su = str(s).strip().upper()
+                if su in _blocked_sens:
                     raise DataPolicyViolationError(
                         f"Dispatch rejected: Document with sensitivity '{su}' cannot be transmitted "
                         f"to external provider '{provider}' under tenant policy."

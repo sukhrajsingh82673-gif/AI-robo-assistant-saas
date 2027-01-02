@@ -187,11 +187,22 @@ class OpenBaoSecretsProvider(SecretsPort):
             return ProviderResult(status=PortStatus.OK, provider=self.provider_name, provider_ref="openbao://sys/seal-status"), resp
         return ProviderResult(status=PortStatus.FAILED, provider=self.provider_name, error=f"HTTP {code}"), {}
 
+    @staticmethod
+    def _safe_segment(seg: str, label: str) -> str:
+        import re as _re
+        import urllib.parse as _up
+        raw = str(seg or "").strip()
+        if not raw or raw in (".", "..") or not _re.fullmatch(r"[A-Za-z0-9._-]+", raw):
+            raise ValueError(f"Invalid OpenBao {label} path segment: {raw!r}")
+        return _up.quote(raw, safe="")
+
     def _resolve_path(self, key: str, tenant_id: Optional[str], company_id: Optional[str]) -> str:
+        safe_key = self._safe_segment(key, "key")
         if tenant_id:
-            comp = company_id or "default"
-            return f"/v1/secret/data/tenants/{tenant_id}/{comp}/{key}"
-        return f"/v1/secret/data/platform/{key}"
+            safe_tid = self._safe_segment(tenant_id, "tenant_id")
+            safe_cid = self._safe_segment(company_id or "default", "company_id")
+            return f"/v1/secret/data/tenants/{safe_tid}/{safe_cid}/{safe_key}"
+        return f"/v1/secret/data/platform/{safe_key}"
 
     def get_secret(
         self,
@@ -242,20 +253,23 @@ class OpenBaoSecretsProvider(SecretsPort):
         company_id: Optional[str] = None,
         client_token: Optional[str] = None,
     ) -> Tuple[ProviderResult, bool]:
+        safe_key = self._safe_segment(key, "key")
         if tenant_id:
-            comp = company_id or "default"
-            metadata_path = f"/v1/secret/metadata/tenants/{tenant_id}/{comp}/{key}"
+            safe_tid = self._safe_segment(tenant_id, "tenant_id")
+            safe_cid = self._safe_segment(company_id or "default", "company_id")
+            metadata_path = f"/v1/secret/metadata/tenants/{safe_tid}/{safe_cid}/{safe_key}"
         else:
-            metadata_path = f"/v1/secret/metadata/platform/{key}"
+            metadata_path = f"/v1/secret/metadata/platform/{safe_key}"
         code, _ = self._http_request("DELETE", metadata_path, client_token=client_token)
-        if code in (200, 204):
-            return ProviderResult(status=PortStatus.OK, provider=self.provider_name, provider_ref=f"openbao://kv{path}"), True
+        if code in (200, 204, 404):
+            return ProviderResult(status=PortStatus.OK, provider=self.provider_name, provider_ref=f"openbao://kv{metadata_path}"), True
         return ProviderResult(status=PortStatus.FAILED, provider=self.provider_name, error=f"HTTP {code}"), False
 
     def get_dynamic_db_credentials(
         self, role: str, tenant_id: Optional[str] = None
     ) -> Tuple[ProviderResult, Dict[str, Any]]:
-        path = f"/v1/database/creds/zonata_{role}"
+        safe_role = self._safe_segment(role, "role")
+        path = f"/v1/database/creds/zonata_{safe_role}"
         code, resp = self._http_request("GET", path)
         if code == 200:
             data = resp.get("data", {})
@@ -269,16 +283,22 @@ class OpenBaoSecretsProvider(SecretsPort):
         return ProviderResult(status=PortStatus.FAILED, provider=self.provider_name, error=f"HTTP {code}"), {}
 
     def destroy_tenant_keys(self, tenant_id: str) -> Tuple[ProviderResult, bool]:
-        transit_key_path = f"/v1/transit/keys/tenant-{tenant_id}"
+        safe_tid = self._safe_segment(tenant_id, "tenant_id")
+        transit_key_path = f"/v1/transit/keys/tenant-{safe_tid}"
         code, _ = self._http_request("DELETE", transit_key_path)
-        kv_prefix = f"/v1/secret/metadata/tenants/{tenant_id}"
+        kv_prefix = f"/v1/secret/metadata/tenants/{safe_tid}"
         self._http_request("DELETE", kv_prefix)
-        return ProviderResult(status=PortStatus.OK, provider=self.provider_name, provider_ref=f"openbao://transit/shred/{tenant_id}"), True
+        return ProviderResult(status=PortStatus.OK, provider=self.provider_name, provider_ref=f"openbao://transit/shred/{safe_tid}"), True
+
+    def _safe_transit_key(self, key_name: str, tenant_id: Optional[str]) -> str:
+        if tenant_id:
+            return f"tenant-{self._safe_segment(tenant_id, 'tenant_id')}"
+        return self._safe_segment(key_name, "key_name")
 
     def transit_encrypt(
         self, plaintext: bytes, key_name: str, tenant_id: Optional[str] = None
     ) -> Tuple[ProviderResult, str]:
-        t_key = f"tenant-{tenant_id}" if tenant_id else key_name
+        t_key = self._safe_transit_key(key_name, tenant_id)
         b64_plain = base64.b64encode(plaintext).decode("utf-8")
         code, resp = self._http_request("POST", f"/v1/transit/encrypt/{t_key}", payload={"plaintext": b64_plain})
         if code == 200:
@@ -289,7 +309,7 @@ class OpenBaoSecretsProvider(SecretsPort):
     def transit_decrypt(
         self, ciphertext: str, key_name: str, tenant_id: Optional[str] = None
     ) -> Tuple[ProviderResult, bytes]:
-        t_key = f"tenant-{tenant_id}" if tenant_id else key_name
+        t_key = self._safe_transit_key(key_name, tenant_id)
         code, resp = self._http_request("POST", f"/v1/transit/decrypt/{t_key}", payload={"ciphertext": ciphertext})
         if code == 200:
             b64_plain = resp.get("data", {}).get("plaintext", "")
@@ -299,7 +319,7 @@ class OpenBaoSecretsProvider(SecretsPort):
     def transit_rotate_key(
         self, key_name: str, tenant_id: Optional[str] = None
     ) -> Tuple[ProviderResult, int]:
-        t_key = f"tenant-{tenant_id}" if tenant_id else key_name
+        t_key = self._safe_transit_key(key_name, tenant_id)
         code, resp = self._http_request("POST", f"/v1/transit/keys/{t_key}/rotate")
         if code in (200, 204):
             return ProviderResult(status=PortStatus.OK, provider=self.provider_name, provider_ref=f"openbao://transit/{t_key}"), 1
@@ -308,7 +328,7 @@ class OpenBaoSecretsProvider(SecretsPort):
     def transit_rewrap(
         self, ciphertext: str, key_name: str, tenant_id: Optional[str] = None
     ) -> Tuple[ProviderResult, str]:
-        t_key = f"tenant-{tenant_id}" if tenant_id else key_name
+        t_key = self._safe_transit_key(key_name, tenant_id)
         code, resp = self._http_request("POST", f"/v1/transit/rewrap/{t_key}", payload={"ciphertext": ciphertext})
         if code == 200:
             new_ct = resp.get("data", {}).get("ciphertext", "")
